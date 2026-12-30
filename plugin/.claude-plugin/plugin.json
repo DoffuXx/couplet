@@ -1,0 +1,5 @@
+{
+  "name": "couplet",
+  "version": "0.2.0",
+  "description": "Connects a session to its item in the Couplet inbox."
+}

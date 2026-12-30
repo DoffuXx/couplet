@@ -1,0 +1,21 @@
+# Checks your apps while the inbox is closed.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp contrib/couplet.service ~/.config/systemd/user/
+#   systemctl --user enable --now couplet
+#
+# It reads your apps only when `every` or `[webhook]` is set in config.toml. Without them it
+# still wakes snoozed items and follows pull requests.
+
+[Unit]
+Description=Couplet, an inbox for work that needs you
+
+[Service]
+# `claude` has to be found too. Add its folder when it lives somewhere else.
+Environment=PATH=%h/.cargo/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.cargo/bin/couplet watch
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

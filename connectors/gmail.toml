@@ -1,0 +1,30 @@
+# Gmail, through the connector you add at claude.ai/customize/connectors.
+# It only reads. For a second account, copy this to connectors/<name>.toml and change `server`.
+
+label = "Gmail"
+tag = "GM"
+icon = "\U000f02ab" # nf-md-gmail
+color = "red"
+server = "claude.ai Gmail"
+hosts = ["mail.google.com"]
+
+# A check can call these tools and no others.
+read = ["search_threads", "get_thread"]
+
+instructions = """
+Call search_threads once with pageSize 30 and the query \
+"in:inbox -category:promotions -category:social -category:forums -category:updates after:YYYY/MM/DD", \
+with the date of the start time. Skip messages older than the start time. Read a thread with get_thread only \
+when a person wrote it and may expect something from the user. Skip newsletters, receipts and automatic mail.
+
+One item is one thread.
+- id: the thread ID.
+- place: the address or name of the sender.
+- title: the subject, in at most eight words.
+- url: the viewUrl of the thread.
+- people: everyone in the thread, with their email address as the ID.
+"""
+
+recheck = """
+Call get_thread for each item. A thread is also finished when the user wrote last and nobody owes an answer.
+"""

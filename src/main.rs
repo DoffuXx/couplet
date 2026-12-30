@@ -1,0 +1,86 @@
+//! Couplet is a terminal inbox for work that needs you.
+//!
+//! It reads `ClickUp`, Slack and Circleback through the connectors of Claude Code, lets
+//! Claude break each item down, and gives each one its own Claude Code session in tmux.
+//!
+//! Where to start reading:
+//!
+//! - [`inbox`] holds the items, the rules for how they change, and the database.
+//! - [`connector`] describes the apps. They are data, not code.
+//! - [`claude`] runs the binary for everything that gives an answer and ends.
+//! - [`session`] opens the sessions that a person works in, and follows them.
+//! - [`engine`] does what is due without a key press.
+//! - [`tui`] is the screen, [`commands`] is everything else on the command line.
+
+mod claude;
+mod cli;
+mod clock;
+mod commands;
+mod config;
+mod connector;
+mod demo;
+mod engine;
+mod error;
+mod inbox;
+mod paths;
+mod process;
+mod session;
+mod text;
+mod tui;
+mod workspace;
+
+use std::io::Write as _;
+use std::process::ExitCode;
+
+use clap::Parser;
+
+use cli::{Cli, Command};
+use error::Result;
+use paths::Paths;
+use workspace::Workspace;
+
+/// What changed in each version, for the screen and the command line.
+const CHANGE_LOG: &str = include_str!("../CHANGELOG.md");
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(code) => code,
+        // As in `couplet list | head`: whoever reads this has seen enough.
+        Err(error) if error.is_broken_pipe() => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("couplet: {}", text::single_line(&error.to_string()));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
+    let start = cli.start();
+    // The first ones have to work without a workspace.
+    match cli.command {
+        Some(Command::Hook(hook)) => return commands::hook(&hook),
+        Some(Command::DemoClaude { args }) => return demo::play_claude(&args),
+        Some(Command::Demo) => return demo::run(),
+        Some(Command::Changelog) => std::io::stdout().write_all(CHANGE_LOG.as_bytes())?,
+        Some(Command::Init) => commands::init(&Paths::discover()?)?,
+        Some(Command::Doctor) => return commands::doctor(Paths::discover()?),
+        command => {
+            let workspace = Workspace::open(Paths::discover()?)?;
+            match command {
+                None => tui::run(workspace, &start, cli.popup)?,
+                Some(Command::Check) => commands::check(&workspace)?,
+                Some(Command::Watch) => commands::watch(&workspace)?,
+                Some(Command::List(args)) => commands::list(&workspace, &args)?,
+                Some(Command::Add(args)) => commands::add(&workspace, args)?,
+                Some(Command::Status) => commands::status(&workspace)?,
+                Some(Command::Standup(args)) => commands::standup(&workspace, &args)?,
+                Some(Command::Log(args)) => commands::log(&workspace, &args)?,
+                Some(Command::Next) => commands::next(&workspace)?,
+                Some(Command::Tidy) => commands::tidy(&workspace)?,
+                Some(Command::Pane(args)) => commands::pane(&workspace, &args)?,
+                Some(_) => unreachable!("handled above"),
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}

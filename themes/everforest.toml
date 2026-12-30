@@ -1,0 +1,16 @@
+label = "Everforest"
+
+[colors]
+background = "#2d353b"
+text = "#d3c6aa"
+muted = "#adb7af"
+faint = "#aeb7b1"
+rule = "#475258"
+selection = "#3d484d"
+red = "#eda1a2"
+green = "#a7c080"
+yellow = "#dbbc7f"
+blue = "#87bfb8"
+purple = "#dba6bf"
+aqua = "#86c295"
+orange = "#e9a586"

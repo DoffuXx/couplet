@@ -1,0 +1,52 @@
+# ClickUp, through the connector you add at claude.ai/customize/connectors.
+
+label = "ClickUp"
+tag = "CU"
+icon = "\U000f013f" # nf-md-chevron_double_up
+color = "purple"
+server = "claude.ai ClickUp"
+hosts = ["app.clickup.com"]
+
+# A check can call these tools and no others.
+read = [
+    "clickup_get_user",
+    "clickup_filter_tasks",
+    "clickup_get_task",
+    "clickup_get_task_comments",
+    "clickup_get_threaded_comments",
+    # Your ClickUp inbox, and questions about many tasks at once. The same tool can also change
+    # things, so only these reading halves of it are allowed.
+    { tool = "clickup_execute_operator", only = { model = ["notification_bundle", "cql"], operator = ["list", "list_children", "query"] } },
+]
+
+instructions = """
+Find work for the user:
+1. Mentions. Call clickup_execute_operator with model "notification_bundle", operator "list" and body \
+{"filteredBy": {"mentioned": true, "dateRange": {"start": "<since>"}}, "needsMemberMap": true, "pagination": {"limit": 25}}. \
+If that fails, skip this step.
+2. Assigned tasks. Call clickup_filter_tasks with assignees ["me"], order_by "updated", include_closed true, page 0 \
+and fields ["status", "date_updated", "list"]. Look only at tasks updated since the start time.
+Many teams have finished statuses that ClickUp does not count as closed, so go by the name of the status. \
+For each task that is new or changed and not finished, read the task with git_links and description, and its \
+newest comments.
+
+One item is one task.
+- id: the task ID, not the custom ID.
+- reference: the custom ID such as WEB-142, or empty.
+- place: the list name.
+- people: everyone in the comments, with their numeric user ID.
+- pull_requests: addresses from git_links, the description and the comments.
+"""
+
+recheck = """
+Call clickup_execute_operator once with model "cql", operator "query" and body {"sql": "SELECT id, status, status_type, \
+status_changed_at, is_archived FROM cu.core.task WHERE id IN ('<id>', '<id>') LIMIT 100"}, with the IDs of all items. \
+Times are in milliseconds. If that fails, call clickup_get_task for each item. A task that is no longer there is \
+finished.
+"""
+
+[reply]
+tool = "clickup_create_comment"
+mention = "[@{name}](#user_mention#{id})"
+reserved = ["#user_mention"]
+arguments = { entity_type = "task", entity_id = "{id}", comment_text = "{text}" }

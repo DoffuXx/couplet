@@ -1,0 +1,16 @@
+label = "Gruvbox dark"
+
+[colors]
+background = "#282828"
+text = "#ebdbb2"
+muted = "#bdae93"
+faint = "#afa18d"
+rule = "#504945"
+selection = "#3c3836"
+red = "#fc7c6d"
+green = "#b8bb26"
+yellow = "#fabd2f"
+blue = "#89aa9d"
+purple = "#d68ea2"
+aqua = "#8ec07c"
+orange = "#fe8019"

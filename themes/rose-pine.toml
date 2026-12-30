@@ -1,0 +1,16 @@
+label = "Rosé Pine"
+
+[colors]
+background = "#191724"
+text = "#e0def4"
+muted = "#908caa"
+faint = "#8e8ba1"
+rule = "#403d52"
+selection = "#26233a"
+red = "#eb6f92"
+green = "#9ccfd8"
+yellow = "#f6c177"
+blue = "#6094a9"
+purple = "#c4a7e7"
+aqua = "#9ccfd8"
+orange = "#ebbcba"

@@ -1,0 +1,244 @@
+//! Draws the state. Nothing in here changes an item.
+
+mod activity;
+mod details;
+mod dialogs;
+mod footer;
+mod list;
+mod pages;
+
+use jiff::SignedDuration;
+use ratatui::Frame;
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use unicode_width::UnicodeWidthStr;
+
+use super::app::{App, Side, Tab};
+use super::icons;
+use super::theme::Theme;
+use crate::clock;
+use crate::text::for_screen;
+
+/// Columns from which list and details fit side by side.
+const SPLIT_FROM: u16 = 100;
+/// The smallest screen that shows something useful.
+const SMALLEST: (u16, u16) = (36, 8);
+/// After this time, the inbox may miss something.
+const OLD: SignedDuration = SignedDuration::from_hours(3);
+/// Below this height, everything gets tighter.
+const TALL_FROM: u16 = 16;
+
+/// Draws one frame, and notes the sizes that the keys need.
+pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
+    let area = frame.area();
+    app.sizes.is_usable = area.width >= SMALLEST.0 && area.height >= SMALLEST.1;
+    if !app.sizes.is_usable {
+        let text = Line::styled("Make this window a little larger", app.theme.muted());
+        let text = Paragraph::new(text).alignment(Alignment::Center).wrap(Wrap { trim: true });
+        frame.render_widget(text, area);
+        return;
+    }
+    let is_tall = area.height >= TALL_FROM;
+    let [header, body, footer] = Layout::vertical([
+        Constraint::Length(if is_tall { 2 } else { 1 }),
+        Constraint::Min(1),
+        Constraint::Length(if is_tall { 3 } else { 1 }),
+    ])
+    .areas(area);
+    draw_header(frame, app, header);
+
+    app.sizes.is_split = area.width >= SPLIT_FROM;
+    if app.sizes.is_split {
+        let width = (area.width * 2 / 5).clamp(40, 68);
+        let [list, details] =
+            Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
+        list::draw(frame, app, list, is_tall);
+        let divider = Block::new().borders(Borders::LEFT).border_style(app.theme.rule());
+        let inside = divider.inner(details);
+        frame.render_widget(divider, details);
+        details::draw(frame, app, inside);
+    } else if app.side == Side::Details {
+        details::draw(frame, app, body);
+    } else {
+        list::draw(frame, app, body, is_tall);
+    }
+    footer::draw(frame, app, footer);
+    // A dialog brings its own hints, so it covers the footer too.
+    dialogs::draw(frame, app, body.union(footer));
+    paint(frame, app.theme);
+}
+
+/// Puts the background of the theme behind everything that has none of its own. Last,
+/// because clearing the place of a dialog clears its colours too.
+fn paint(frame: &mut Frame<'_>, theme: Theme) {
+    let Some(background) = theme.background() else {
+        return;
+    };
+    for cell in &mut frame.buffer_mut().content {
+        if cell.bg == Color::Reset {
+            cell.bg = background;
+        }
+    }
+}
+
+/// The name, the tabs, and how fresh the inbox is.
+fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let theme = app.theme;
+    let mut left =
+        vec![Span::styled(" couplet", theme.strong()), Span::styled("▌ ", theme.accent())];
+    let right = vec![freshness(app)];
+    let width = usize::from(area.width);
+    let taken = Line::from(left.clone()).width() + Line::from(right.clone()).width();
+    let mut line = tabs(app, true);
+    if taken + line.width() >= width {
+        // The icons are the first thing that a narrow window can do without.
+        line = tabs(app, false);
+    }
+    if line.width() + 10 > width {
+        left = vec![" ".into()];
+    }
+    if line.width() >= width {
+        line = Line::styled(app.tab.label(), theme.strong());
+    }
+    left.extend(line.spans);
+    let mut lines = vec![between(left, right, width)];
+    if area.height > 1 {
+        lines.push(rule(theme.rule(), width));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// The tabs, and how many entries they have.
+fn tabs(app: &App, has_icons: bool) -> Line<'static> {
+    let theme = app.theme;
+    let mut tabs = Vec::new();
+    for tab in Tab::ALL {
+        let is_current = tab == app.tab && app.search.is_none();
+        let style = if is_current { theme.strong().underlined() } else { theme.muted() };
+        let start = tabs.len();
+        tabs.push(" ".into());
+        if has_icons {
+            let icon = match tab {
+                Tab::Inbox => theme.icons.inbox,
+                Tab::Waiting => theme.icons.waiting,
+                Tab::Later => theme.icons.later,
+                Tab::Done => theme.icons.finished,
+                Tab::Sessions => theme.icons.sessions,
+            };
+            let style = if is_current { theme.accent() } else { theme.faint() };
+            tabs.push(Span::styled(icons::before(icon), style));
+        }
+        tabs.push(Span::styled(tab.label(), style));
+        let count = app.count(tab);
+        if tab != Tab::Done && count > 0 {
+            let style = if is_current { theme.accent() } else { theme.faint() };
+            tabs.push(Span::styled(format!(" {count}"), style));
+        }
+        tabs.push(" ".into());
+        if is_current {
+            for span in &mut tabs[start..] {
+                span.style = span.style.patch(theme.selection());
+            }
+        }
+        tabs.push(" ".into());
+    }
+    Line::from(tabs)
+}
+
+/// That a check runs, or how long ago the last one was.
+fn freshness(app: &App) -> Span<'static> {
+    let theme = app.theme;
+    if let Some(check) = &app.check {
+        // At the bottom, a message can cover what the check is doing.
+        return Span::styled(format!("{} checking {} ", spinner(), check.age()), theme.accent());
+    }
+    match &app.last_check {
+        Some(check) => {
+            let ago = clock::ago(check.at, app.now.timestamp());
+            if check.error.is_some() {
+                Span::styled(format!("! check failed {ago} "), theme.bad())
+            } else if app.now.timestamp().duration_since(check.at) > OLD {
+                Span::styled(format!("checked {ago} "), theme.warn())
+            } else {
+                Span::styled(format!("checked {ago} "), theme.faint())
+            }
+        }
+        None => Span::styled("not checked yet ", theme.faint()),
+    }
+}
+
+/// Says in the last line of an area that there is more below it.
+fn draw_more(frame: &mut Frame<'_>, theme: Theme, area: Rect, hidden: usize, what: &str) {
+    if hidden == 0 || area.height < 4 {
+        return;
+    }
+    let line = Rect { y: area.bottom() - 1, height: 1, ..area };
+    // The line below it can leave its style behind.
+    frame.render_widget(Clear, line);
+    frame.render_widget(Line::styled(format!("↓ {} more {what}", hidden + 1), theme.faint()), line);
+}
+
+/// Text on the left and on the right of one line. The right side goes first when there
+/// is not enough room.
+fn between(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> Line<'static> {
+    let left_width: usize = left.iter().map(Span::width).sum();
+    let right_width: usize = right.iter().map(Span::width).sum();
+    let mut spans = left;
+    if left_width + right_width < width {
+        spans.push(" ".repeat(width - left_width - right_width).into());
+        spans.extend(right);
+    }
+    Line::from(spans)
+}
+
+/// Frames of the spinner, one per 100 ms.
+const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+
+fn spinner() -> &'static str {
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() / 100;
+    SPINNER[usize::try_from(now % SPINNER.len() as u128).unwrap_or(0)]
+}
+
+fn rule(style: Style, width: usize) -> Line<'static> {
+    Line::styled("─".repeat(width), style)
+}
+
+/// Wraps text. The first line starts with `first`, the others with as many spaces.
+fn wrap(text: &str, width: usize, first: Vec<Span<'static>>, style: Style) -> Vec<Line<'static>> {
+    let indent: usize = first.iter().map(|span| span.content.width()).sum();
+    let room = width.saturating_sub(indent).max(8);
+    let mut first = Some(first);
+    for_screen(text)
+        .lines()
+        .flat_map(|line| match textwrap::wrap(line, room) {
+            wrapped if wrapped.is_empty() => vec![String::new()],
+            wrapped => wrapped.into_iter().map(std::borrow::Cow::into_owned).collect(),
+        })
+        .map(|line| {
+            let mut spans = first.take().unwrap_or_else(|| vec![" ".repeat(indent).into()]);
+            spans.push(Span::styled(line, style));
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// A key and what it does.
+type Hint = (&'static str, &'static str);
+
+/// The hints that fit, most useful first. The space after the last one may stick out.
+fn hints(theme: Theme, hints: &[Hint], width: usize) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut used = 0;
+    for (key, does) in hints {
+        used += key.width() + 1 + does.width();
+        if used > width {
+            break;
+        }
+        used += 3;
+        spans.push(Span::styled(*key, theme.accent()));
+        spans.push(Span::styled(format!(" {does}   "), theme.muted()));
+    }
+    spans
+}

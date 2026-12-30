@@ -1,0 +1,16 @@
+label = "Gruvbox light"
+
+[colors]
+background = "#fbf1c7"
+text = "#3c3836"
+muted = "#504945"
+faint = "#665c54"
+rule = "#d5c4a1"
+selection = "#ebdbb2"
+red = "#9d0006"
+green = "#66620c"
+yellow = "#84560f"
+blue = "#076678"
+purple = "#8f3f71"
+aqua = "#396a4c"
+orange = "#ad3903"

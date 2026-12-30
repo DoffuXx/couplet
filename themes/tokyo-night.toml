@@ -1,0 +1,16 @@
+label = "Tokyo Night"
+
+[colors]
+background = "#1a1b26"
+text = "#c0caf5"
+muted = "#a9b1d6"
+faint = "#8f95b5"
+rule = "#3b4261"
+selection = "#292e42"
+red = "#f7768e"
+green = "#9ece6a"
+yellow = "#e0af68"
+blue = "#7aa2f7"
+purple = "#bb9af7"
+aqua = "#73daca"
+orange = "#ff9e64"

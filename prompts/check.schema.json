@@ -1,0 +1,216 @@
+{
+  "type": "object",
+  "properties": {
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "problem": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "ok"
+        ]
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "place": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mention",
+              "assigned",
+              "reply",
+              "direct",
+              "action_item",
+              "update"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "due": {
+            "type": "string"
+          },
+          "needs_me": {
+            "type": "boolean"
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "now",
+              "today",
+              "later"
+            ]
+          },
+          "why": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "avoid": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "draft": {
+            "type": "string"
+          },
+          "settled": {
+            "type": "boolean"
+          },
+          "finished": {
+            "type": "string"
+          },
+          "coding": {
+            "type": "boolean"
+          },
+          "warning": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "mine": {
+                  "type": "boolean"
+                },
+                "asks_me": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "from",
+                "at",
+                "text",
+                "mine",
+                "asks_me"
+              ]
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "id"
+              ]
+            }
+          },
+          "pull_requests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "id",
+          "title",
+          "kind",
+          "status",
+          "needs_me",
+          "urgency",
+          "why",
+          "next_step",
+          "steps",
+          "messages",
+          "settled",
+          "finished"
+        ]
+      }
+    },
+    "resolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "id",
+          "status",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "sources",
+    "items",
+    "resolved"
+  ]
+}

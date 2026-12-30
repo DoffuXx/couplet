@@ -1,0 +1,15 @@
+//! The inbox: what an item is, how new findings change it, and where it is stored.
+
+mod activity;
+mod item;
+mod merge;
+mod next;
+mod store;
+
+pub use activity::{Activity, ActivityKind};
+pub use item::{
+    Draft, DraftOrigin, Item, Kind, Message, Person, PullRequest, PullState, Session,
+    SessionStatus, State, Step, Triage, Urgency,
+};
+pub use merge::{Change, SENT_FROM_HERE};
+pub use store::{CheckRecord, LogEntry, LogKind, SourceRecord, Store, Usage};

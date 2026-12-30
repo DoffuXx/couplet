@@ -1,0 +1,568 @@
+//! Plays the demo in a real terminal, the way a person would.
+//!
+//! The demo is the real app: only `claude` and `gh` are stand-ins. tmux is the terminal,
+//! on a server of its own, so nothing here can touch the sessions of the person who runs
+//! the tests. Without tmux the tests say so and pass.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+
+/// How long the app may take to show something.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A tmux server with one window that plays the demo.
+struct Terminal {
+    dir: TempDir,
+}
+
+impl Terminal {
+    /// Opens the demo, or gives nothing where there is no tmux.
+    fn open(width: u16, height: u16) -> Option<Self> {
+        Self::open_with_editor(width, height, "echo 'Written in the editor.' > \"$1\"")
+    }
+
+    /// The same, with a shell command for an editor. It gets the file as `$1`.
+    fn open_with_editor(width: u16, height: u16, edit: &str) -> Option<Self> {
+        if Command::new("tmux").arg("-V").stdout(Stdio::null()).status().is_err() {
+            eprintln!("skipped, because tmux is not installed");
+            return None;
+        }
+        let dir = tempfile::tempdir().expect("a folder");
+        let editor = dir.path().join("editor");
+        fs::write(&editor, format!("#!/bin/sh\n{edit}\n")).expect("editor");
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o700)).expect("executable");
+
+        let terminal = Self { dir };
+        let (width, height) = (width.to_string(), height.to_string());
+        let program = format!("exec '{}' demo", env!("CARGO_BIN_EXE_couplet"));
+        let editor = format!("EDITOR={}", editor.display());
+        fs::create_dir(terminal.temporary()).expect("a folder");
+        let temporary = format!("TMPDIR={}", terminal.temporary().display());
+        // The demo takes its look from the person's settings. Here they are always the same.
+        let settings = terminal.dir.path().join("settings");
+        fs::create_dir(&settings).expect("a folder");
+        fs::write(settings.join("config.toml"), "[look]\nicons = 'plain'\n").expect("settings");
+        let settings = format!("COUPLET_HOME={}", settings.display());
+        terminal.tmux(&[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "demo",
+            "-x",
+            &width,
+            "-y",
+            &height,
+            "-e",
+            &editor,
+            "-e",
+            &temporary,
+            "-e",
+            &settings,
+            "-e",
+            "VISUAL=",
+            &program,
+        ]);
+        terminal.tmux(&["set-option", "-g", "remain-on-exit", "on"]);
+        terminal.sees("WEB-142");
+        Some(terminal)
+    }
+
+    /// The folder for temporary files, with a sign in its name that needs care.
+    fn temporary(&self) -> PathBuf {
+        self.dir.path().join("sam's")
+    }
+
+    /// The settings file of the demo.
+    fn settings(&self) -> String {
+        fs::read_to_string(self.home().join("config.toml")).expect("settings")
+    }
+
+    /// The folder that the demo made for itself.
+    fn home(&self) -> PathBuf {
+        let demo = fs::read_dir(self.temporary()).expect("a folder").next().expect("the demo");
+        demo.expect("a folder").path()
+    }
+
+    fn resize(&self, width: &str, height: &str) {
+        self.tmux(&["resize-window", "-t", "demo", "-x", width, "-y", height]);
+        thread::sleep(Duration::from_millis(300));
+    }
+
+    fn tmux(&self, args: &[&str]) -> Output {
+        let socket = self.dir.path().join("socket");
+        let mut command = Command::new("tmux");
+        command.env_remove("TMUX").arg("-S").arg(socket).args(args);
+        command.output().expect("tmux runs")
+    }
+
+    fn press(&self, keys: &[&str]) {
+        for key in keys {
+            self.tmux(&["send-keys", "-t", "demo:0.0", key]);
+            thread::sleep(Duration::from_millis(60));
+        }
+    }
+
+    fn screen(&self) -> String {
+        let output = self.tmux(&["capture-pane", "-p", "-t", "demo:0.0"]);
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// Waits until the screen shows a text.
+    fn sees(&self, text: &str) {
+        self.wait(text, |screen| screen.contains(text));
+    }
+
+    /// Waits until the screen no longer shows a text.
+    fn misses(&self, text: &str) {
+        self.wait(text, |screen| !screen.contains(text));
+    }
+
+    fn wait(&self, what: &str, is_there: impl Fn(&str) -> bool) {
+        let started = Instant::now();
+        while !is_there(&self.screen()) {
+            let screen = self.screen();
+            assert!(started.elapsed() < PATIENCE, "waited in vain for {what:?}:\n{screen}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Waits until the program has ended.
+    fn ends(&self) {
+        let started = Instant::now();
+        loop {
+            let output = self.tmux(&["display-message", "-p", "-t", "demo:0.0", "#{pane_dead}"]);
+            if output.stdout.starts_with(b"1") {
+                return;
+            }
+            assert!(started.elapsed() < PATIENCE, "still runs:\n{}", self.screen());
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The folders that a demo left behind.
+    fn leftovers(&self) -> usize {
+        let entries = fs::read_dir(self.temporary()).expect("readable");
+        let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+        names.filter(|name| name.starts_with("couplet-demo-")).count()
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        self.tmux(&["kill-server"]);
+    }
+}
+
+#[test]
+fn a_reply_is_sent_once_and_only_after_the_question() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "s"]);
+    terminal.sees("Send this to ClickUp WEB-142?");
+    terminal.press(&["Escape"]);
+    terminal.misses("Send this to");
+    // A number only chooses. Enter sends, and a second try finds it on its way.
+    terminal.press(&["s", "1"]);
+    terminal.sees("Send this to");
+    terminal.press(&["Enter", "s"]);
+    terminal.sees("on the way");
+    terminal.sees("Sent");
+    terminal.press(&["Escape", "Escape", "2"]);
+    terminal.sees("Sticky header");
+    terminal.press(&["s"]);
+    terminal.sees("No reply yet");
+}
+
+#[test]
+fn keys_still_work_after_the_editor() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "v", "o", "u", "c", "h", "e", "r", "Enter", "e"]);
+    terminal.sees("Written in the editor.");
+    terminal.press(&["?"]);
+    terminal.sees("Open its Claude session");
+    terminal.press(&["Escape", "q"]);
+    terminal.ends();
+    assert_eq!(terminal.leftovers(), 0);
+}
+
+#[test]
+fn finishing_can_be_undone() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.sees("Inbox 7");
+    terminal.press(&["Space", "Space", "d"]);
+    terminal.sees("Inbox 5");
+    terminal.press(&["u"]);
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn a_session_opens_in_tmux_and_the_inbox_follows_it() {
+    let Some(terminal) = Terminal::open(200, 50) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "a"]);
+    let started = Instant::now();
+    while terminal.tmux(&["list-panes", "-s", "-t", "demo"]).stdout.split(|it| *it == b'\n').count()
+        < 3
+    {
+        assert!(started.elapsed() < PATIENCE, "no second pane:\n{}", terminal.screen());
+        thread::sleep(Duration::from_millis(50));
+    }
+    terminal.sees("Sessions 2");
+}
+
+#[test]
+fn nothing_is_sent_that_was_not_on_the_screen() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "s"]);
+    terminal.sees("Send this to");
+    for (width, height) in [("40", "10"), ("20", "5")] {
+        terminal.resize(width, height);
+        terminal.press(&["Enter", "Enter", "Enter"]);
+    }
+    // Esc and a quick next key arrive as one key with Alt.
+    terminal.resize("120", "40");
+    terminal.sees("Send this to");
+    terminal.press(&["M-1"]);
+    terminal.misses("Send this to");
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "s"]);
+    terminal.sees("Send this to");
+}
+
+#[test]
+fn every_word_was_on_the_screen_before_it_is_sent() {
+    let edit = "seq -f 'w%g' 330 | tr '\\n' ' ' > \"$1\"";
+    let Some(terminal) = Terminal::open_with_editor(50, 20, edit) else { return };
+    let mut seen = BTreeSet::new();
+    let mut look = || {
+        thread::sleep(Duration::from_millis(150));
+        for line in terminal.screen().lines().filter_map(|line| line.trim().strip_prefix("│ w")) {
+            seen.extend(
+                line.split_whitespace().map(|word| word.trim_start_matches('w').to_owned()),
+            );
+        }
+    };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "e"]);
+    thread::sleep(Duration::from_millis(500));
+    terminal.press(&["s"]);
+    terminal.sees("Send this to");
+    look();
+    // The lines break at other words after each of these, so reading starts again.
+    for (width, height) in [("50", "20"), ("150", "20"), ("70", "22")] {
+        terminal.resize(width, height);
+        look();
+        for _ in 0..4 {
+            terminal.press(&["Space"]);
+            look();
+        }
+    }
+    while terminal.screen().contains("Send this to") {
+        terminal.press(&["Enter"]);
+        look();
+    }
+    terminal.sees("Sent");
+    let missing: Vec<_> = (1..=330).filter(|word| !seen.contains(&word.to_string())).collect();
+    assert!(missing.is_empty(), "never shown: {missing:?}");
+}
+
+#[test]
+fn news_is_told_before_a_reply_that_does_not_know_it() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter"]);
+    // The check finds a message that is older than this reply.
+    terminal.press(&["w", "s", "o", "o", "n", "Enter"]);
+    terminal.sees("from your words");
+    terminal.press(&["r", "s"]);
+    terminal.sees("Send this to");
+    terminal.sees("does not know");
+    // Enter may have been on its way already, so it must not send now.
+    terminal.sees("❯ 4. Edit it first");
+}
+
+#[test]
+fn a_check_never_hands_a_key_to_the_next_item() {
+    let Some(terminal) = Terminal::open(150, 40) else { return };
+    let hosting = ["/", "h", "o", "s", "t", "i", "n", "g", "Enter"];
+    // While the question is open, the check finds that this item is finished.
+    terminal.press(&hosting);
+    terminal.press(&["r", "z"]);
+    terminal.sees("When should \"Send the hosting costs");
+    terminal.sees("Inbox 6");
+    terminal.press(&["Enter"]);
+    terminal.sees("It changed in the meantime");
+    terminal.sees("Later 1");
+}
+
+#[test]
+fn a_mark_goes_when_its_item_leaves_the_list() {
+    let Some(terminal) = Terminal::open(150, 40) else { return };
+    terminal.press(&["j", "j", "j", "Space"]);
+    terminal.sees("1 marked");
+    terminal.press(&["r"]);
+    terminal.misses("1 marked");
+    terminal.sees("Inbox 6");
+    terminal.press(&["d"]);
+    terminal.sees("Inbox 5");
+}
+
+#[test]
+fn a_failed_editor_does_not_bring_old_words_back() {
+    let Some(terminal) = Terminal::open_with_editor(
+        120,
+        40,
+        "test -e \"$1.again\" || { touch \"$1.again\"; exit 1; }",
+    ) else {
+        return;
+    };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "e"]);
+    terminal.sees("ended with an error");
+    terminal.press(&["w", "n", "e", "w", "Enter"]);
+    terminal.sees("│ New.");
+    terminal.press(&["e"]);
+    terminal.sees("ended with an error");
+    terminal.press(&["e"]);
+    thread::sleep(Duration::from_millis(500));
+    terminal.sees("│ New.");
+}
+
+#[test]
+fn a_text_field_loses_no_words() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["n", "o", "n", "e", "Space", "t", "w", "o", "M-BSpace"]);
+    terminal.sees("❯ one ▏");
+    terminal.press(&["Escape"]);
+    terminal.sees("n brings your words back");
+    terminal.press(&["n"]);
+    terminal.sees("❯ one▏");
+}
+
+#[test]
+fn a_background_session_says_when_it_is_ready() {
+    let Some(terminal) = Terminal::open(150, 40) else { return };
+    terminal.press(&["/", "w", "i", "n", "s", "Enter", "b"]);
+    terminal.sees("working");
+    terminal.sees("Shall I go on?");
+}
+
+#[test]
+fn it_stays_usable_in_a_tiny_window() {
+    let Some(terminal) = Terminal::open(80, 24) else { return };
+    for size in [("30", "8"), ("10", "3"), ("1", "1"), ("200", "50")] {
+        terminal.tmux(&["resize-window", "-t", "demo", "-x", size.0, "-y", size.1]);
+        terminal.press(&["j", "?", "Space", "Escape", "Enter", "Escape", "s", "Escape"]);
+    }
+    terminal.sees("Product photos");
+    terminal.press(&["q"]);
+    terminal.ends();
+}
+
+#[test]
+fn a_closed_window_leaves_nothing_behind() {
+    let Some(terminal) = Terminal::open(100, 30) else { return };
+    let output = terminal.tmux(&["display-message", "-p", "-t", "demo:0.0", "#{pane_pid}"]);
+    let pid = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    assert!(!pid.is_empty());
+    terminal.tmux(&["kill-server"]);
+
+    let is_running = || {
+        let mut kill = Command::new("kill");
+        kill.args(["-0", &pid]).stderr(Stdio::null()).status().expect("kill runs").success()
+    };
+    let started = Instant::now();
+    while is_running() {
+        assert!(started.elapsed() < PATIENCE, "the demo still runs");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(terminal.leftovers(), 0);
+}
+
+#[test]
+fn settings_show_at_once_and_stay_only_when_saved() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.sees("CU WEB-138");
+    terminal.press(&[",", "l"]);
+    terminal.sees("Gruvbox dark  (2 of 12)");
+    terminal.press(&["j", "j", "l"]);
+    terminal.misses("CU WEB-138");
+    terminal.press(&["Escape"]);
+    terminal.sees("CU WEB-138");
+    assert!(!terminal.settings().contains("gruvbox-dark"));
+
+    terminal.press(&[",", "h", "Enter"]);
+    terminal.sees("The new settings are in use");
+    assert!(terminal.settings().contains("theme = \"terminal\""));
+    assert!(terminal.settings().contains("icons = \"plain\""));
+    terminal.press(&["r"]);
+    terminal.sees("Inbox 6");
+}
+
+#[test]
+fn a_mistake_in_the_settings_changes_nothing() {
+    let edit = "printf '[keys]\\n\"ctrl+n\" = \"fly\"\\n' >> \"$1\"";
+    let Some(terminal) = Terminal::open_with_editor(150, 40, edit) else { return };
+    terminal.press(&[",", "e"]);
+    terminal.sees("there is no `fly`");
+    terminal.press(&["j"]);
+    terminal.sees("CU WEB-142");
+}
+
+#[test]
+fn own_keys_work_once_the_editor_is_closed() {
+    let edit = "printf '[keys]\\n\"ctrl+n\" = \"note\"\\n' >> \"$1\"";
+    let Some(terminal) = Terminal::open_with_editor(150, 40, edit) else { return };
+    terminal.press(&[",", "e"]);
+    terminal.sees("The new settings are in use");
+    terminal.press(&["C-n"]);
+    terminal.sees("What do you want to remember?");
+    terminal.press(&["Escape", "?", "G"]);
+    terminal.sees("ctrl+n");
+}
+
+#[test]
+fn vim_keys_go_everywhere() {
+    let Some(terminal) = Terminal::open(80, 24) else { return };
+    terminal.press(&["G", "l"]);
+    terminal.sees("WEB-120 New footer");
+    terminal.press(&["h", "g", "g", "}", "l"]);
+    terminal.sees("WEB-142 Sticky header");
+    terminal.press(&["h", "L", "L"]);
+    terminal.sees("WEB-131");
+    terminal.press(&["H", "H", "c"]);
+    terminal.sees("What changed in Couplet");
+    terminal.press(&["G", "Escape", "/", "f", "o", "o", "t", "C-n", "C-p"]);
+    terminal.sees("found");
+}
+
+#[test]
+fn a_letter_typed_with_alt_never_acts_on_the_inbox() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["n", "h", "i", "M-q"]);
+    terminal.sees("n brings your words back");
+    terminal.press(&["j"]);
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn a_theme_with_a_mistake_is_never_saved() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let themes = terminal.home().join("themes");
+    fs::create_dir_all(&themes).expect("a folder");
+    fs::write(themes.join("mine.toml"), "label = 'Mine'\n[colors]\ntext = 'greenish'\n")
+        .expect("a theme");
+    // The own theme is the last one.
+    terminal.press(&[",", "h", "Enter"]);
+    terminal.sees("mine.toml: line 3, `text = 'greenish'`");
+    terminal.sees("Notifications");
+    assert!(!terminal.settings().contains("mine"));
+    terminal.press(&["Escape", "j"]);
+    terminal.misses("greenish");
+}
+
+#[test]
+fn settings_in_a_tiny_window_only_name_keys_that_work() {
+    let Some(terminal) = Terminal::open(100, 30) else { return };
+    terminal.resize("40", "11");
+    terminal.press(&[","]);
+    terminal.sees("h l change");
+    terminal.misses("Space");
+}
+
+#[test]
+fn a_check_can_be_followed_and_clears_what_is_over() {
+    let Some(demo) = Terminal::open(150, 45) else { return };
+    demo.sees("WEB-120");
+    demo.press(&["r"]);
+    demo.sees("checking 0:0");
+    demo.press(&["f"]);
+    demo.sees("What Claude is doing");
+    demo.sees("not read yet");
+    demo.sees("Looking whether");
+    demo.sees("Finished WEB-120: Deployed this morning");
+    demo.press(&["Escape"]);
+    demo.misses("What Claude is doing");
+    demo.misses("New footer");
+    demo.press(&["4"]);
+    demo.sees("New footer");
+
+    // Nobody is overruled twice.
+    demo.press(&["/", "f", "o", "o", "t", "Enter", "d"]);
+    demo.sees("Back in the inbox");
+    demo.press(&["Escape", "1"]);
+    demo.sees("New footer");
+}
+
+#[test]
+fn the_command_line_goes_back_to_a_session() {
+    let Some(demo) = Terminal::open(150, 45) else { return };
+    let couplet = |args: &str| {
+        let home = demo.home();
+        let program = env!("CARGO_BIN_EXE_couplet");
+        let command = format!("COUPLET_HOME=\"{}\" '{program}' {args}; sleep 60", home.display());
+        demo.tmux(&["respawn-pane", "-k", "-t", "demo:1", &command]);
+    };
+    demo.tmux(&["new-window", "-d", "-t", "demo:1", "sleep 60"]);
+    let shown = || {
+        let output = demo.tmux(&["capture-pane", "-p", "-t", "demo:1.0"]);
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let sees = |text: &str| {
+        let started = Instant::now();
+        while !shown().contains(text) {
+            assert!(started.elapsed() < PATIENCE, "waited in vain for {text:?}:\n{}", shown());
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    couplet("--resume");
+    sees("Elsewhere on this machine");
+    sees("WEB-138");
+    couplet("--resume web-142");
+    sees("WEB-142 has no session yet. Press a to start one");
+    couplet("--resume nonsense");
+    sees("No item fits \"nonsense\"");
+    couplet("--continue");
+    demo.sees("WEB-142");
+    let panes = || {
+        let output = demo.tmux(&["list-panes", "-a", "-F", "#{pane_start_command}"]);
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let started = Instant::now();
+    while !panes().contains(" pane ") {
+        assert!(started.elapsed() < PATIENCE, "no session opened:\n{}\n{}", panes(), shown());
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn apps_are_turned_off_and_added_from_the_inbox() {
+    let edit = "sed -i 's/My app/Mine/' \"$1\"";
+    let Some(terminal) = Terminal::open_with_editor(120, 40, edit) else { return };
+    terminal.press(&["I"]);
+    terminal.sees("[x] clickup");
+    terminal.press(&["Enter"]);
+    terminal.sees("[ ] clickup");
+    terminal.press(&["Enter"]);
+    terminal.sees("[x] clickup");
+    terminal.press(&["j", "j", "j", "j", "Enter", "m", "i", "n", "e", "Enter"]);
+    terminal.sees("The new settings are in use");
+    terminal.press(&["I"]);
+    terminal.sees("[x] mine");
+    assert!(terminal.settings().contains("\"mine\""), "{}", terminal.settings());
+}
+
+#[test]
+fn steps_are_ticked_in_the_details() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["Enter"]);
+    terminal.sees("Enter ticks");
+    let before = terminal.screen();
+    terminal.press(&["Enter"]);
+    terminal.wait("a tick", |screen| screen.matches('■').count() > before.matches('■').count());
+    terminal.press(&["Enter"]);
+    terminal.wait("no tick", |screen| screen.matches('■').count() == before.matches('■').count());
+}

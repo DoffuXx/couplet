@@ -1,0 +1,47 @@
+# Slack, through the connector you add at claude.ai/customize/connectors.
+
+label = "Slack"
+tag = "SL"
+icon = "\U000f04b1" # nf-md-slack
+color = "aqua"
+server = "claude.ai Slack"
+hosts = ["slack.com", "*.slack.com"]
+
+read = [
+    "slack_read_user_profile",
+    "slack_search_public_and_private",
+    "slack_read_thread",
+    "slack_read_channel",
+]
+
+instructions = """
+Call slack_read_user_profile once for the user's own ID. Then search twice, newest first, with \
+sort "timestamp", response_format "detailed" and "after" set to the start time as a Unix timestamp:
+1. Mentions: keywords with one entry, the user's ID written as "<@U…>". The filter "to:me" finds nothing here.
+2. Direct messages: channel_types "im,mpim".
+Read a thread with slack_read_thread when the message is part of one. Skip bots, reactions, joins and \
+messages that need nothing, such as "thanks".
+
+One item is one thread, or one direct conversation.
+- id: channel ID, a slash and the timestamp of the thread's first message. For a direct conversation \
+without a thread, only the channel ID.
+- place: the channel name with "#", or "DM".
+- title: what it is about, in at most eight words.
+- url: the permalink of the newest message.
+- people: everyone in the thread, with their user ID.
+"""
+
+recheck = """
+Call slack_read_thread for each item, with the channel ID and the timestamp from its ID and limit 100. For an ID \
+without a timestamp, call slack_read_channel with limit 20. Decide by how the conversation ended. A thread is also \
+finished when the user wrote last and nobody owes an answer.
+"""
+
+[reply]
+tool = "slack_send_message"
+mention = "<@{id}>"
+id_parts = ["channel", "thread"]
+reserved = ["<@", "<!", "<#"]
+direct = "D"
+broadcasts = ["@channel", "@here", "@everyone"]
+arguments = { channel_id = "{channel}", thread_ts = "{thread?}", message = "{text}" }

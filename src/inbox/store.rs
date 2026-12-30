@@ -1,0 +1,580 @@
+//! Keeps the inbox in one `SQLite` file.
+//!
+//! Several processes use it at once: the terminal UI, the watcher, and the hooks of
+//! every running session. Each change is therefore one short transaction that reads
+//! the newest version of an item before it writes.
+
+use std::path::Path;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+
+use super::item::{Item, State};
+use super::merge::{Change, merge};
+use crate::error::{Error, Result};
+use crate::paths::create_private_file;
+
+/// Finished items that are still listed.
+const DONE_LIMIT: i64 = 200;
+
+const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS items (
+        id          INTEGER PRIMARY KEY,
+        source      TEXT NOT NULL,
+        external_id TEXT NOT NULL,
+        session_id  TEXT UNIQUE,
+        state       TEXT NOT NULL,
+        active_at   INTEGER NOT NULL,
+        body        TEXT NOT NULL,
+        UNIQUE (source, external_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS log (
+        at      INTEGER NOT NULL,
+        kind    TEXT NOT NULL,
+        item_id INTEGER NOT NULL,
+        name    TEXT NOT NULL,
+        title   TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS checks (
+        at        INTEGER NOT NULL,
+        is_whole  INTEGER NOT NULL,
+        automatic INTEGER NOT NULL,
+        seconds   REAL NOT NULL,
+        cost_usd  REAL NOT NULL,
+        error     TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS sources (
+        name       TEXT PRIMARY KEY,
+        read_until INTEGER,
+        problem    TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS activity (
+        id      INTEGER PRIMARY KEY,
+        at      INTEGER NOT NULL,
+        pid     INTEGER NOT NULL,
+        kind    TEXT NOT NULL,
+        app     TEXT NOT NULL,
+        text    TEXT NOT NULL,
+        seconds REAL,
+        problem TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) STRICT;
+";
+
+/// The inbox database.
+#[derive(Debug)]
+pub struct Store {
+    pub(super) db: Connection,
+}
+
+/// Something the person did or that got done, for the standup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry {
+    /// When.
+    pub at: Timestamp,
+    /// What.
+    pub kind: LogKind,
+    /// Reference of the item.
+    pub name: String,
+    /// Title of the item.
+    pub title: String,
+}
+
+/// What a log entry is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogKind {
+    /// The person finished an item.
+    Done,
+    /// It was finished in its app. Who did that is not known.
+    Closed,
+    /// A reply was sent.
+    Replied,
+    /// A session was opened.
+    Session,
+    /// A linked pull request was merged.
+    Merged,
+}
+
+impl LogKind {
+    const ALL: [Self; 5] = [Self::Done, Self::Closed, Self::Replied, Self::Session, Self::Merged];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Closed => "closed",
+            Self::Replied => "replied",
+            Self::Session => "session",
+            Self::Merged => "merged",
+        }
+    }
+}
+
+/// One finished check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckRecord {
+    /// When it started.
+    pub at: Timestamp,
+    /// It read every app and came to an end, well or not.
+    pub is_whole: bool,
+    /// Started by the timer or a webhook, not by a key press.
+    pub automatic: bool,
+    /// How long it took.
+    pub seconds: f64,
+    /// Claude Code's own estimate. On a subscription it is not a bill.
+    pub cost_usd: f64,
+    /// Why it failed, if it did.
+    pub error: Option<String>,
+}
+
+/// How a source did in the last check that included it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRecord {
+    /// Connector name.
+    pub name: String,
+    /// Everything before this moment was read.
+    pub read_until: Option<Timestamp>,
+    /// What went wrong last time.
+    pub problem: Option<String>,
+}
+
+/// What checks used since a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Usage {
+    /// All checks.
+    pub checks: u32,
+    /// Those that no key press started.
+    pub automatic: u32,
+    /// Sum of the estimates.
+    pub cost_usd: f64,
+}
+
+impl Store {
+    /// Opens the database and creates it when it is missing.
+    pub fn open(path: &Path) -> Result<Self> {
+        // Created here, because only the owner may read what other people wrote. Never for a
+        // file that is in use: closing it would drop the locks that this process has on it,
+        // and another program could then take the database for abandoned.
+        if !path.exists() {
+            create_private_file(path)?;
+        }
+        Self::prepare(Connection::open(path)?).map_err(|error| match error {
+            Error::Store(cause) => Error::Database { path: path.into(), cause },
+            other => other,
+        })
+    }
+
+    /// A database that disappears with the process.
+    #[cfg(test)]
+    pub fn in_memory() -> Result<Self> {
+        Self::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(db: Connection) -> Result<Self> {
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.execute_batch(SCHEMA)?;
+        Ok(Self { db })
+    }
+
+    /// A number that changes when another connection wrote something.
+    pub fn version(&self) -> Result<i64> {
+        Ok(self.db.query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
+    /// Every item that is not finished, and the latest finished ones.
+    pub fn items(&self) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id, body FROM items WHERE state != 'done'
+             UNION ALL
+             SELECT * FROM (
+                 SELECT id, body FROM items WHERE state = 'done'
+                 ORDER BY active_at DESC LIMIT ?1
+             )",
+        )?;
+        let mut items = Vec::new();
+        for item in query.query_map([DONE_LIMIT], read_item)? {
+            // One broken row must not hide all the others. `couplet doctor` finds it.
+            items.extend(item?);
+        }
+        Ok(items)
+    }
+
+    /// The numbers of items that cannot be read.
+    pub fn broken_items(&self) -> Result<Vec<i64>> {
+        let mut query = self.db.prepare("SELECT id, body FROM items")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, read_item(row)?.is_err())))?;
+        let rows = rows.collect::<rusqlite::Result<Vec<(i64, bool)>>>()?;
+        Ok(rows.into_iter().filter(|(_, is_broken)| *is_broken).map(|(id, _)| id).collect())
+    }
+
+    /// One item by its local number.
+    pub fn item(&self, id: i64) -> Result<Option<Item>> {
+        find(&self.db, "id = ?1", params![id])
+    }
+
+    /// The item that a session belongs to.
+    pub fn item_of_session(&self, session_id: &str) -> Result<Option<Item>> {
+        find(&self.db, "session_id = ?1", params![session_id])
+    }
+
+    /// The item for a subject in another app.
+    pub fn find(&self, source: &str, external_id: &str) -> Result<Option<Item>> {
+        find(&self.db, "source = ?1 AND external_id = ?2", params![source, external_id])
+    }
+
+    /// Changes the newest version of an item and returns the result.
+    pub fn change(&self, id: i64, edit: impl FnOnce(&mut Item)) -> Result<Option<Item>> {
+        self.change_and_log(id, &[], edit)
+    }
+
+    /// Changes an item and writes down what got done with it.
+    pub fn change_and_log(
+        &self,
+        id: i64,
+        done: &[LogKind],
+        edit: impl FnOnce(&mut Item),
+    ) -> Result<Option<Item>> {
+        let transaction = self.begin()?;
+        let Some(mut item) = find(&transaction, "id = ?1", params![id])? else {
+            return Ok(None);
+        };
+        edit(&mut item);
+        write(&transaction, &mut item)?;
+        for kind in done {
+            log(&transaction, *kind, &item, Timestamp::now())?;
+        }
+        transaction.commit()?;
+        Ok(Some(item))
+    }
+
+    /// Removes an item for good.
+    pub fn remove(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM items WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Adds what a check found, or updates what is already there.
+    pub fn merge(&self, found: Item) -> Result<(Item, Change)> {
+        let transaction = self.begin()?;
+        let known = find(
+            &transaction,
+            "source = ?1 AND external_id = ?2",
+            params![found.source, found.external_id],
+        )?;
+        let (mut item, change) = merge(known, found);
+        write(&transaction, &mut item)?;
+        transaction.commit()?;
+        Ok((item, change))
+    }
+
+    /// Writes down something that got done at another moment.
+    pub fn log(&self, kind: LogKind, item: &Item, at: Timestamp) -> Result<()> {
+        log(&self.db, kind, item, at)
+    }
+
+    /// Takes back the newest entry of a kind for an item.
+    pub fn unlog(&self, kind: LogKind, item_id: i64) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM log WHERE rowid = (
+                 SELECT max(rowid) FROM log WHERE kind = ?1 AND item_id = ?2
+             )",
+            params![kind.name(), item_id],
+        )?;
+        Ok(())
+    }
+
+    /// The log since a moment, oldest first.
+    pub fn log_since(&self, since: Timestamp) -> Result<Vec<LogEntry>> {
+        let mut query = self
+            .db
+            .prepare("SELECT at, kind, name, title FROM log WHERE at >= ?1 ORDER BY at, rowid")?;
+        let mut rows = query.query([since.as_millisecond()])?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            let kind: String = row.get(1)?;
+            // A newer version may know more kinds than this one.
+            if let Some(kind) = LogKind::ALL.into_iter().find(|known| known.name() == kind) {
+                entries.push(LogEntry {
+                    at: timestamp(row.get(0)?),
+                    kind,
+                    name: row.get(2)?,
+                    title: row.get(3)?,
+                });
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Writes down a finished check.
+    pub fn record_check(&self, check: &CheckRecord) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO checks (at, is_whole, automatic, seconds, cost_usd, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                check.at.as_millisecond(),
+                check.is_whole,
+                check.automatic,
+                check.seconds,
+                check.cost_usd,
+                check.error
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The newest check of everything, whether it worked or not.
+    pub fn last_check(&self) -> Result<Option<CheckRecord>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT at, is_whole, automatic, seconds, cost_usd, error
+                 FROM checks WHERE is_whole ORDER BY rowid DESC LIMIT 1",
+                [],
+                |row| {
+                    Ok(CheckRecord {
+                        at: timestamp(row.get(0)?),
+                        is_whole: row.get(1)?,
+                        automatic: row.get(2)?,
+                        seconds: row.get(3)?,
+                        cost_usd: row.get(4)?,
+                        error: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// How far each source was read, and what went wrong with it last time.
+    pub fn sources(&self) -> Result<Vec<SourceRecord>> {
+        let mut query = self.db.prepare("SELECT name, read_until, problem FROM sources")?;
+        let rows = query.query_map([], |row| {
+            Ok(SourceRecord {
+                name: row.get(0)?,
+                read_until: row.get::<_, Option<i64>>(1)?.map(timestamp),
+                problem: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Writes down how a source did. Without a time, it keeps its old one, so the next
+    /// check looks again from there.
+    pub fn record_source(&self, source: &SourceRecord) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO sources (name, read_until, problem) VALUES (?1, ?2, ?3)
+             ON CONFLICT (name) DO UPDATE SET
+                 read_until = coalesce(excluded.read_until, read_until),
+                 problem = excluded.problem",
+            params![source.name, source.read_until.map(Timestamp::as_millisecond), source.problem],
+        )?;
+        Ok(())
+    }
+
+    /// What checks used since a moment.
+    pub fn usage_since(&self, since: Timestamp) -> Result<Usage> {
+        Ok(self.db.query_row(
+            "SELECT count(*), coalesce(sum(automatic), 0), coalesce(sum(cost_usd), 0.0)
+             FROM checks WHERE at >= ?1",
+            [since.as_millisecond()],
+            |row| Ok(Usage { checks: row.get(0)?, automatic: row.get(1)?, cost_usd: row.get(2)? }),
+        )?)
+    }
+
+    /// A remembered value.
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Remembers a value.
+    pub fn remember(&self, key: &str, value: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Starts a transaction that takes the write lock at once, so two writers queue up.
+    fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
+        Ok(rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?)
+    }
+}
+
+/// The log is for the standup, so private items stay out of it.
+fn log(db: &Connection, kind: LogKind, item: &Item, at: Timestamp) -> Result<()> {
+    if !item.is_public() {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT INTO log (at, kind, item_id, name, title) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![at.as_millisecond(), kind.name(), item.id, item.reference, item.title],
+    )?;
+    Ok(())
+}
+
+/// Finds one item by a condition.
+fn find(db: &Connection, condition: &str, values: &[&dyn rusqlite::ToSql]) -> Result<Option<Item>> {
+    let query = format!("SELECT id, body FROM items WHERE {condition}");
+    match db.query_row(&query, values, read_item).optional()? {
+        Some(item) => Ok(Some(item?)),
+        None => Ok(None),
+    }
+}
+
+/// Inserts an item without a number, or replaces the one it has.
+fn write(db: &Connection, item: &mut Item) -> Result<()> {
+    let id = (item.id != 0).then_some(item.id);
+    db.execute(
+        "INSERT INTO items (id, source, external_id, session_id, state, active_at, body)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (id) DO UPDATE SET
+             session_id = excluded.session_id,
+             state = excluded.state,
+             active_at = excluded.active_at,
+             body = excluded.body",
+        params![
+            id,
+            item.source,
+            item.external_id,
+            item.session.as_ref().map(|session| &session.id),
+            item.state.name(),
+            last_change(item).as_millisecond(),
+            serde_json::to_string(item)?,
+        ],
+    )?;
+    if id.is_none() {
+        item.id = db.last_insert_rowid();
+    }
+    Ok(())
+}
+
+/// Finished items sort by when they were finished.
+fn last_change(item: &Item) -> Timestamp {
+    match item.state {
+        State::Done { at } => at,
+        _ => item.active_at,
+    }
+}
+
+fn read_item(row: &Row<'_>) -> rusqlite::Result<serde_json::Result<Item>> {
+    let id = row.get(0)?;
+    let body: String = row.get(1)?;
+    Ok(serde_json::from_str::<Item>(&body).map(|item| Item { id, ..item }))
+}
+
+pub(super) fn timestamp(millisecond: i64) -> Timestamp {
+    Timestamp::from_millisecond(millisecond).unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::item::{Kind, Session};
+    use super::*;
+
+    fn found(external_id: &str) -> Item {
+        Item::new("clickup", external_id, "Header", Kind::Assigned, Timestamp::UNIX_EPOCH)
+    }
+
+    #[test]
+    fn the_same_subject_is_stored_once() {
+        let store = Store::in_memory().expect("store");
+        let (first, change) = store.merge(found("1")).expect("merge");
+        assert_eq!(change, Change::New);
+        let (second, change) = store.merge(found("1")).expect("merge");
+        assert_eq!((second.id, change), (first.id, Change::Unchanged));
+        store.merge(found("2")).expect("merge");
+        assert_eq!(store.items().expect("items").len(), 2);
+    }
+
+    #[test]
+    fn an_item_is_found_by_its_session() {
+        let store = Store::in_memory().expect("store");
+        let (item, _) = store.merge(found("1")).expect("merge");
+        store
+            .change(item.id, |item| {
+                item.session =
+                    Some(Session::new("abc".into(), "/work".into(), Timestamp::UNIX_EPOCH));
+            })
+            .expect("change");
+        let owner = store.item_of_session("abc").expect("query").expect("item");
+        assert_eq!(owner.id, item.id);
+        assert!(store.item_of_session("other").expect("query").is_none());
+    }
+
+    #[test]
+    fn a_broken_row_does_not_hide_the_others() {
+        let store = Store::in_memory().expect("store");
+        let (broken, _) = store.merge(found("1")).expect("merge");
+        store.merge(found("2")).expect("merge");
+        store.db.execute("UPDATE items SET body = '{' WHERE id = ?1", [broken.id]).expect("break");
+        assert_eq!(store.items().expect("items").len(), 1);
+        assert_eq!(store.broken_items().expect("broken"), [broken.id]);
+    }
+
+    #[test]
+    fn changing_a_missing_item_is_not_an_error() {
+        let store = Store::in_memory().expect("store");
+        assert!(store.change(9, |_| panic!("no item to change")).expect("change").is_none());
+    }
+
+    #[test]
+    fn the_log_can_be_taken_back() {
+        let store = Store::in_memory().expect("store");
+        let item = found("1");
+        let now = Timestamp::from_second(50).expect("time");
+        store.log(LogKind::Done, &item, now).expect("log");
+        store.log(LogKind::Replied, &item, now).expect("log");
+        store.unlog(LogKind::Done, item.id).expect("unlog");
+        let kinds: Vec<_> = store
+            .log_since(Timestamp::UNIX_EPOCH)
+            .expect("log")
+            .iter()
+            .map(|entry| entry.kind)
+            .collect();
+        assert_eq!(kinds, [LogKind::Replied]);
+    }
+
+    #[test]
+    fn a_source_that_failed_catches_up_later() {
+        let store = Store::in_memory().expect("store");
+        let good = SourceRecord {
+            name: "slack".into(),
+            read_until: Some(Timestamp::from_second(10).expect("time")),
+            problem: None,
+        };
+        let failed =
+            SourceRecord { read_until: None, problem: Some("offline".into()), ..good.clone() };
+        store.record_source(&good).expect("record");
+        store.record_source(&failed).expect("record");
+        let expected = SourceRecord { read_until: good.read_until, ..failed };
+        assert_eq!(store.sources().expect("sources"), [expected]);
+        store.record_source(&good).expect("record");
+        assert_eq!(store.sources().expect("sources"), [good]);
+    }
+
+    #[test]
+    fn usage_counts_failed_checks_too() {
+        let store = Store::in_memory().expect("store");
+        let check = |second, error: Option<&str>| CheckRecord {
+            is_whole: true,
+            at: Timestamp::from_second(second).expect("time"),
+            automatic: error.is_some(),
+            seconds: 1.0,
+            cost_usd: 0.5,
+            error: error.map(str::to_owned),
+        };
+        store.record_check(&check(10, None)).expect("record");
+        store.record_check(&check(20, Some("offline"))).expect("record");
+        assert_eq!(store.last_check().expect("query"), Some(check(20, Some("offline"))));
+        let usage = store.usage_since(Timestamp::UNIX_EPOCH).expect("usage");
+        assert_eq!((usage.checks, usage.automatic, usage.cost_usd), (2, 1, 1.0));
+    }
+}

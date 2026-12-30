@@ -1,0 +1,386 @@
+//! Writing, checking and sending replies.
+
+use jiff::Timestamp;
+
+use super::app::{App, Jump, Request, Work};
+use super::dialog::{Dialog, Purpose, SendChoice, SendDialog};
+use super::undo::Undo;
+use crate::clock;
+use crate::connector::OutgoingReply;
+use crate::engine;
+use crate::error::{Error, Result};
+use crate::inbox::{Draft, DraftOrigin, Item, LogKind, Message, SENT_FROM_HERE, State};
+
+impl App {
+    /// Whether this item can have a reply that was not sent yet, or why not.
+    fn can_reply(&mut self, item: &Item) -> bool {
+        if self.workspace.reply_rules(item).is_none() {
+            self.say("This item has no place for a reply");
+            return false;
+        }
+        if let Some(since) = item.sending_since {
+            self.say(if self.busy.contains_key(&item.id) {
+                "Its reply is on the way".into()
+            } else {
+                let until = since + engine::lost_after(&self.workspace.config);
+                let until = clock::moment(until, &self.now);
+                format!("Another window sends its reply. If that window is gone, try again {until}")
+            });
+            return false;
+        }
+        if self.busy.get(&item.id) == Some(&Work::Drafting) {
+            self.say("Claude is still writing its reply");
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn edit(&mut self, item: &Item) {
+        if self.can_reply(item) {
+            self.request = Some(Request::Edit(item.id));
+        }
+    }
+
+    pub(super) fn ask_wish(&mut self, item: &Item) {
+        if self.can_reply(item) {
+            self.ask(Purpose::Wish(item.id), "");
+        }
+    }
+
+    /// Hands rough words to Claude.
+    pub(super) fn write_wish(&mut self, item_id: i64, wish: &str) -> Result<()> {
+        // Not from the list on the screen, which can be half a second old.
+        let Some(item) = self.workspace.store.item(item_id)? else {
+            return Ok(());
+        };
+        self.jobs.draft(&self.workspace, item, wish.to_owned())?;
+        self.busy.insert(item_id, Work::Drafting);
+        Ok(())
+    }
+
+    pub(super) fn finish_draft(
+        &mut self,
+        item_id: i64,
+        wish: &str,
+        newest: Timestamp,
+        result: Result<String>,
+    ) -> Result<()> {
+        self.busy.remove(&item_id);
+        if result.is_err() {
+            // The words go back into the field, so nobody has to type them again.
+            if self.dialog.is_none() {
+                self.ask(Purpose::Wish(item_id), wish);
+            } else {
+                self.kept_words.insert(Purpose::Wish(item_id), wish.to_owned());
+            }
+        }
+        self.save_draft(item_id, result?, DraftOrigin::Wish, newest)?;
+        let name = self.item_by_id(item_id).map(Item::short_name).unwrap_or_default();
+        self.jump = Some(Jump::Reply);
+        self.say(format!("Reply ready for {name}. s shows it before it is sent"));
+        Ok(())
+    }
+
+    /// Keeps a reply that the person wrote or asked for. An empty one removes it.
+    ///
+    /// `newest` is the time of the newest message that its writer knew.
+    pub(super) fn save_draft(
+        &mut self,
+        item_id: i64,
+        text: String,
+        origin: DraftOrigin,
+        newest: Timestamp,
+    ) -> Result<()> {
+        let is_empty = text.is_empty();
+        let after = (!is_empty).then_some(Draft { text, origin, knows_until: newest });
+        let mut before = None;
+        self.workspace.store.change(item_id, |item| {
+            before = std::mem::replace(&mut item.draft, after.clone());
+        })?;
+        self.remember(Undo::Draft { item_id, before, after });
+        if is_empty {
+            self.say("The reply is gone. Press u to undo");
+        }
+        self.reload()
+    }
+
+    /// Notes that the person saw the conversation again, and left the reply as it was.
+    pub(super) fn approve_draft(&mut self, item_id: i64, newest: Timestamp) -> Result<()> {
+        self.workspace.store.change(item_id, |item| {
+            if let Some(draft) = &mut item.draft {
+                draft.knows_until = draft.knows_until.max(newest);
+            }
+        })?;
+        self.reload()
+    }
+
+    /// Shows the exact reply once more.
+    pub(super) fn confirm_send(&mut self, item: &Item) -> Result<()> {
+        if !self.can_reply(item) {
+            return Ok(());
+        }
+        match self.send_dialog(item)? {
+            Some(dialog) => self.dialog = Some(Dialog::Send(Box::new(dialog))),
+            None => self.say("No reply yet. Press w and say what you mean, or e to write it"),
+        }
+        Ok(())
+    }
+
+    fn send_dialog(&self, item: &Item) -> Result<Option<SendDialog>> {
+        let (Some(draft), Some((connector, rules))) =
+            (&item.draft, self.workspace.reply_rules(item))
+        else {
+            return Ok(None);
+        };
+        let reply = rules.prepare(item, &draft.text).map_err(Error::Other)?;
+        let target = match (&*item.reference, &*item.place) {
+            ("", "") => connector.label.clone(),
+            ("", place) => format!("{} {place}", connector.label),
+            (reference, _) => format!("{} {reference}", connector.label),
+        };
+        let choice = SendChoice::likely(item, &draft.text);
+        Ok(Some(SendDialog {
+            item_id: item.id,
+            target,
+            warnings: warnings(item, &reply),
+            facts: facts(item, self.now.timestamp()),
+            text: draft.text.clone(),
+            newest: item.newest(),
+            address: format!("{} ID {}", connector.label, item.external_id),
+            reply,
+            choice,
+            width: 0,
+            scroll: 0,
+        }))
+    }
+
+    /// Keeps an open send dialog true. When it has to warn of something new, or the words
+    /// changed, the mark jumps away from sending, because Enter may already be on its way.
+    pub(super) fn refresh_send_dialog(&mut self) {
+        let Some(Dialog::Send(mut old)) = self.dialog.take_if(|it| matches!(it, Dialog::Send(_)))
+        else {
+            return;
+        };
+        let item = self.item_by_id(old.item_id).filter(|item| item.sending_since.is_none());
+        let Some(Ok(Some(new))) = item.map(|item| self.send_dialog(item)) else {
+            self.say("The reply is sent or gone");
+            return;
+        };
+        let is_same = (&new.text, &new.reply) == (&old.text, &old.reply);
+        let has_new_warning = new.warnings.iter().any(|it| !old.warnings.contains(it));
+        let has_news = new.newest > old.newest;
+        if !is_same || has_new_warning || has_news {
+            old.choice = SendChoice::EDIT;
+        }
+        if has_news {
+            // The warning may read the same as the one before, so this says it is another.
+            self.toast("A new message came in just now. Look at it before you send this", true);
+        }
+        *old = SendDialog {
+            choice: old.choice,
+            width: old.width,
+            scroll: if is_same { old.scroll } else { 0 },
+            ..new
+        };
+        self.dialog = Some(Dialog::Send(old));
+    }
+
+    pub(super) fn send(&mut self, dialog: Box<SendDialog>, then: SendChoice) -> Result<()> {
+        let mut claim = Err("This item is gone");
+        let item = self.workspace.store.change(dialog.item_id, |item| {
+            let is_warned = |warning| dialog.warnings.contains(warning);
+            claim = if warnings(item, &dialog.reply).iter().all(is_warned)
+                && !item.has_news_since(dialog.newest)
+            {
+                item.claim_reply(&dialog.text, Timestamp::now())
+            } else {
+                Err("Something new came in. Look again before you send it")
+            };
+        })?;
+        if let Err(reason) = claim {
+            self.dialog = Some(Dialog::Send(dialog));
+            self.reload()?;
+            return Err(Error::other(reason));
+        }
+        let Some(item) = item else { return Ok(()) };
+        let item_id = item.id;
+        let started = self.jobs.send(&self.workspace, item, dialog.reply, dialog.text, then);
+        if started.is_ok() {
+            self.busy.insert(item_id, Work::Sending);
+        } else {
+            self.workspace.store.change(item_id, |item| item.sending_since = None)?;
+        }
+        self.reload()?;
+        started
+    }
+
+    pub(super) fn finish_send(
+        &mut self,
+        item_id: i64,
+        text: &str,
+        then: SendChoice,
+        newest: Timestamp,
+        result: Result<()>,
+    ) -> Result<()> {
+        self.busy.remove(&item_id);
+        if let Err(error) = result {
+            let is_unsure = matches!(error, Error::SendUnconfirmed | Error::SentPastGuard);
+            self.workspace.store.change(item_id, |item| {
+                if is_unsure {
+                    item.lose_reply();
+                } else {
+                    item.sending_since = None;
+                    item.note = "Your reply was not sent".into();
+                }
+            })?;
+            self.reload()?;
+            return Err(error);
+        }
+        let now = Timestamp::now();
+        let item = self.workspace.store.change(item_id, |item| {
+            settle(item, text, then, newest, now);
+        })?;
+        if let Some(item) = item {
+            self.workspace.store.log(LogKind::Replied, &item, now)?;
+            if item.is_done() {
+                self.workspace.store.log(LogKind::Done, &item, now)?;
+            }
+            self.remember(Undo::Sent(item.name().to_owned()));
+            let and =
+                if item.has_news_since(newest) { ". Meanwhile somebody wrote again" } else { "" };
+            self.say(format!("Sent to {}{and}", item.name()));
+        }
+        self.reload()
+    }
+}
+
+/// What a reply that arrived does to its item.
+///
+/// Somebody may have written while it was on its way, after `newest`. Then the choice was
+/// made without knowing that, and the item stays in the inbox.
+fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now: Timestamp) {
+    let has_news = item.has_news_since(newest);
+    item.sending_since = None;
+    item.may_be_sent = false;
+    item.messages.push(Message {
+        from: SENT_FROM_HERE.into(),
+        at: now,
+        text: text.to_owned(),
+        mine: true,
+        asks_me: false,
+    });
+    // A newer draft may have been written while this one was on its way.
+    item.draft.take_if(|draft| draft.text == text);
+    if has_news {
+        item.state = State::Open;
+        return;
+    }
+    item.note = "You replied".into();
+    item.state = match then {
+        SendChoice::Wait => State::Waiting { since: now },
+        SendChoice::Finish => State::Done { at: now },
+        SendChoice::Keep | SendChoice::Edit => State::Open,
+    };
+}
+
+/// What the person should know before the reply leaves.
+fn warnings(item: &Item, reply: &OutgoingReply) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if item.may_be_sent {
+        warnings.push("The last try may have worked. Look at the conversation first".into());
+    }
+    if item.draft_is_stale()
+        && let Some(message) = item.last_from_others()
+    {
+        warnings.push(format!("{} wrote something that this reply does not know", message.from));
+    }
+    if reply.is_for_everyone {
+        warnings.push("It goes to the whole channel, not into a thread".into());
+    }
+    if !reply.broadcasts.is_empty() {
+        warnings.push(format!("{} can notify the whole channel", reply.broadcasts.join(" and ")));
+    }
+    for name in &reply.plain_mentions {
+        warnings.push(format!(
+            "@{name} notifies nobody. Write the name as it stands in the conversation, and a comma after it"
+        ));
+    }
+    warnings
+}
+
+/// The newest pull requests that the dialog names. More would push the reply away.
+const MAX_FACTS: usize = 3;
+
+/// Facts that a reply can contradict by accident: a newer message, or "it's live" while the
+/// pull request is still open.
+fn facts(item: &Item, now: Timestamp) -> Vec<String> {
+    let last = item
+        .last_from_others()
+        .map(|message| format!("{} wrote last, {}", message.from, clock::ago(message.at, now)));
+    let pulls = item
+        .pull_requests
+        .iter()
+        .rev()
+        .take(MAX_FACTS)
+        .map(|pull| format!("{} is {}", pull.full_label(), pull.state.label()));
+    last.into_iter().chain(pulls).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inbox::Kind;
+
+    #[test]
+    fn a_reply_that_got_old_is_noticed() {
+        let at = |second| Timestamp::from_second(second).expect("time");
+        let mut item = Item::new("slack", "1", "Title", Kind::Mention, at(0));
+        item.draft =
+            Some(Draft { text: "ok".into(), origin: DraftOrigin::Check, knows_until: at(5) });
+        let mut message = Message {
+            from: "Sam".into(),
+            at: at(5),
+            text: "hi".into(),
+            mine: false,
+            asks_me: true,
+        };
+        item.messages.push(message.clone());
+        let reply = |plain: &[&str], broadcasts: &[&str], is_for_everyone| OutgoingReply {
+            tool: String::new(),
+            arguments: serde_json::Map::new(),
+            preview: String::new(),
+            notifies: Vec::new(),
+            plain_mentions: plain.iter().map(ToString::to_string).collect(),
+            broadcasts: broadcasts.iter().map(ToString::to_string).collect(),
+            is_for_everyone,
+        };
+        assert!(warnings(&item, &reply(&[], &[], false)).is_empty());
+        message.at = at(20);
+        item.messages.push(message);
+        item.lose_reply();
+        assert_eq!(warnings(&item, &reply(&["kim"], &["@here"], true)).len(), 5);
+    }
+
+    #[test]
+    fn news_during_the_sending_stays_in_the_inbox() {
+        let at = |second| Timestamp::from_second(second).expect("time");
+        let question = |second| Message {
+            from: "Sam".into(),
+            at: at(second),
+            text: "?".into(),
+            mine: false,
+            asks_me: true,
+        };
+        let sent = |then, messages: &[i64]| {
+            let mut item = Item::new("slack", "1", "Title", Kind::Mention, at(0));
+            item.state = State::Done { at: at(1) };
+            item.messages = messages.iter().copied().map(question).collect();
+            settle(&mut item, "ok", then, at(5), at(20));
+            item.state
+        };
+        assert_eq!(sent(SendChoice::Finish, &[5]), State::Done { at: at(20) });
+        assert_eq!(sent(SendChoice::Wait, &[5]), State::Waiting { since: at(20) });
+        assert_eq!(sent(SendChoice::Keep, &[5]), State::Open, "there is still work in it");
+        assert_eq!(sent(SendChoice::Finish, &[5, 9]), State::Open, "nobody has read the 9");
+    }
+}

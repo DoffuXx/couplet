@@ -1,0 +1,190 @@
+//! The command line.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+
+/// A terminal inbox for work that needs you.
+///
+/// Without a command, the inbox opens.
+#[derive(Debug, Parser)]
+#[command(version, about, disable_help_subcommand = true, args_conflicts_with_subcommands = true)]
+pub struct Cli {
+    /// Close the inbox as soon as a session was opened. Made for a tmux popup.
+    #[arg(long)]
+    pub popup: bool,
+    /// Go back to a session: the one of an item such as WEB-142, or choose it from the list
+    #[arg(short, long, value_name = "ITEM", conflicts_with = "go_on")]
+    #[arg(num_args = 0..=1, default_missing_value = "")]
+    pub resume: Option<String>,
+    /// Go straight back to the session that you used last
+    #[arg(short = 'c', long = "continue")]
+    pub go_on: bool,
+    /// What to do instead of opening the inbox.
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+impl Cli {
+    /// Where the inbox opens.
+    pub fn start(&self) -> Start {
+        match (&self.resume, self.go_on) {
+            (Some(name), _) if name.is_empty() => Start::Sessions,
+            (Some(name), _) => Start::Session(name.clone()),
+            (None, true) => Start::LastSession,
+            (None, false) => Start::Inbox,
+        }
+    }
+}
+
+/// Where the inbox opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// As always.
+    Inbox,
+    /// In the list of sessions.
+    Sessions,
+    /// In the session that was used last.
+    LastSession,
+    /// In the session of the item that these words name.
+    Session(String),
+}
+
+/// Everything besides the inbox itself.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Try the app with made-up data. Nothing is read, sent or used up
+    Demo,
+    /// Write the settings file and say what to do next
+    Init,
+    /// Look for everything the app needs, and say what is missing
+    Doctor,
+    /// Read your apps once and say what is new
+    Check,
+    /// Keep the inbox up to date while it is closed
+    Watch,
+    /// Print the inbox
+    List(ListArgs),
+    /// Add an item, by hand or from a script
+    Add(AddArgs),
+    /// Print the counts for a status line, such as `◆1 !2 5`
+    Status,
+    /// Print what you did, what waits and what is next
+    Standup(StandupArgs),
+    /// Print what Claude did for the inbox, step by step
+    Log(LogArgs),
+    /// Go to the next Claude session that waits for you. Made for a tmux key
+    Next,
+    /// Print what changed in each version
+    Changelog,
+    /// Remove the worktrees of finished items, after a question
+    Tidy,
+    /// Runs the session of one item inside its pane
+    #[command(hide = true)]
+    Pane(PaneArgs),
+    /// Called by Claude Code
+    #[command(hide = true, subcommand)]
+    Hook(Hook),
+    /// Plays the part of the `claude` binary in the demo
+    #[command(hide = true, disable_help_flag = true)]
+    DemoClaude {
+        /// The flags that `claude` would get.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+/// Flags of `couplet list`.
+#[derive(Debug, Args)]
+pub struct ListArgs {
+    /// Print everything as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Flags of `couplet add`.
+#[derive(Debug, Args)]
+pub struct AddArgs {
+    /// The title.
+    #[arg(required_unless_present = "json")]
+    pub title: Vec<String>,
+    /// A link that belongs to it.
+    #[arg(long, value_name = "LINK")]
+    pub url: Option<String>,
+    /// Read items as JSON from stdin. The README lists the fields.
+    #[arg(long, conflicts_with_all = ["title", "url"])]
+    pub json: bool,
+}
+
+/// Flags of `couplet log`.
+#[derive(Debug, Args)]
+pub struct LogArgs {
+    /// Go on, and print what happens from now on.
+    #[arg(short, long)]
+    pub follow: bool,
+    /// How many of the last lines to print.
+    #[arg(short = 'n', long, default_value_t = 50, value_name = "COUNT")]
+    pub lines: usize,
+}
+
+/// Flags of `couplet standup`.
+#[derive(Debug, Args)]
+pub struct StandupArgs {
+    /// How many days to look back. The default covers the last working day.
+    #[arg(long)]
+    pub days: Option<u16>,
+}
+
+/// Flags of the hidden `couplet pane`.
+#[derive(Debug, Args)]
+pub struct PaneArgs {
+    /// The item.
+    pub item_id: i64,
+    /// Permission mode of a new session.
+    #[arg(long, value_enum)]
+    pub mode: crate::config::SessionMode,
+    /// Also reachable from the Claude app.
+    #[arg(long)]
+    pub remote_control: bool,
+}
+
+/// What Claude Code calls.
+#[derive(Debug, Subcommand)]
+pub enum Hook {
+    /// Decides about one connector call.
+    Guard {
+        /// The policy of this run.
+        policy: PathBuf,
+    },
+    /// Takes note of what a session is doing.
+    Session {
+        /// Where the inbox is.
+        #[arg(long)]
+        data_dir: PathBuf,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn the_command_line_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn resuming_works_like_in_claude_code() {
+        let start = |args: &[&str]| {
+            let args = ["couplet"].iter().chain(args);
+            Cli::try_parse_from(args).map(|cli| cli.start()).ok()
+        };
+        assert_eq!(start(&[]), Some(Start::Inbox));
+        assert_eq!(start(&["--resume"]), Some(Start::Sessions));
+        assert_eq!(start(&["-r", "WEB-142"]), Some(Start::Session("WEB-142".into())));
+        assert_eq!(start(&["-c"]), Some(Start::LastSession));
+        assert_eq!(start(&["-c", "-r"]), None);
+    }
+}

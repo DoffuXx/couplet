@@ -1,0 +1,333 @@
+//! Every key in one table. The program reads it to act, the help screen to explain, and
+//! the settings to give an action one more key.
+
+use std::collections::BTreeMap;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::app::Tab;
+use crate::error::{Error, Result};
+
+/// Something a key does. The table below says it in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Up,
+    Down,
+    First,
+    Last,
+    PageUp,
+    PageDown,
+    ScrollUp,
+    ScrollDown,
+    PreviousSection,
+    NextSection,
+    Open,
+    OtherSide,
+    Back,
+    Show(Tab),
+    NextTab,
+    PreviousTab,
+    Search,
+    Check,
+    AddNote,
+    Undo,
+    Sources,
+    Settings,
+    Apps,
+    ChangeLog,
+    Activity,
+    Help,
+    Quit,
+    /// Something that needs a selected item.
+    Item(ItemAction),
+}
+
+/// Something a key does to the selected item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemAction {
+    OpenSession,
+    SessionOptions,
+    Prepare,
+    Tick,
+    Untick,
+    LookCloser,
+    Send,
+    Edit,
+    Wish,
+    CopyDraft,
+    Finish,
+    Snooze,
+    Wait,
+    Mark,
+    OpenLink,
+    OpenPull,
+    CopyLink,
+    NextRelated,
+}
+
+/// A key press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Key {
+    /// A sign.
+    Char(char),
+    /// A letter that is pressed together with Ctrl.
+    Ctrl(char),
+    /// Any other key.
+    Code(KeyCode),
+}
+
+impl Key {
+    fn of(event: KeyEvent) -> Option<Self> {
+        match (event.code, event.modifiers.contains(KeyModifiers::CONTROL)) {
+            (KeyCode::Char(sign), false) => Some(Self::Char(sign)),
+            (KeyCode::Char(sign), true) => Some(Self::Ctrl(sign.to_ascii_lowercase())),
+            (code, false) => Some(Self::Code(code)),
+            (_, true) => None,
+        }
+    }
+
+    /// Reads a key as the settings write it: `c`, `ctrl+n` or `f5`.
+    fn parse(text: &str) -> Option<Self> {
+        let only = |text: &str| text.chars().next().filter(|sign| sign.len_utf8() == text.len());
+        if let Some(sign) = only(text) {
+            return Some(Self::Char(sign));
+        }
+        let text = text.to_lowercase();
+        if let Some(letter) = text.strip_prefix("ctrl+").and_then(only) {
+            return letter.is_ascii_lowercase().then_some(Self::Ctrl(letter));
+        }
+        let number = text.strip_prefix('f')?.parse().ok()?;
+        (1..=12).contains(&number).then_some(Self::Code(KeyCode::F(number)))
+    }
+}
+
+/// One line of the help screen.
+#[derive(Debug, Clone, Copy)]
+pub struct Binding {
+    /// Name in the settings.
+    name: &'static str,
+    /// The keys. The help shows `shown` instead.
+    keys: &'static [Key],
+    /// The keys as people read them. Empty when another line speaks for this one.
+    pub shown: &'static str,
+    /// What it does.
+    action: Action,
+    /// What it does, in words.
+    pub help: &'static str,
+}
+
+/// Bindings that belong together.
+#[derive(Debug, Clone, Copy)]
+pub struct Group {
+    /// Title on the help screen.
+    pub title: &'static str,
+    /// Its keys.
+    pub bindings: &'static [Binding],
+}
+
+const fn bind(
+    name: &'static str,
+    keys: &'static [Key],
+    shown: &'static str,
+    action: Action,
+    help: &'static str,
+) -> Binding {
+    Binding { name, keys, shown, action, help }
+}
+
+use Action::Item;
+use ItemAction::{
+    CopyDraft, CopyLink, Edit, Finish, LookCloser, Mark, NextRelated, OpenLink, OpenPull,
+    OpenSession, Prepare, Send, SessionOptions, Snooze, Tick, Untick, Wait, Wish,
+};
+use Key::{Char, Code, Ctrl};
+use KeyCode::{BackTab, End, Enter, Esc, Home, Left, PageDown, PageUp, Right};
+
+/// All keys. One line each, so they can be compared.
+#[rustfmt::skip]
+pub const GROUPS: [Group; 5] = [
+    Group {
+        title: "Work on it",
+        bindings: &[
+            bind("session", &[Char('a')], "a", Item(OpenSession), "Open its Claude session, or go back"),
+            bind("session-options", &[Char('A')], "A", Item(SessionOptions), "Choose folder and mode first"),
+            bind("prepare", &[Char('b')], "b", Item(Prepare), "Let Claude prepare it in the background"),
+            bind("tick", &[Char('x')], "x", Item(Tick), "Tick the next step"),
+            bind("untick", &[Char('X')], "X", Item(Untick), "Take the last tick back"),
+            bind("read-again", &[Char('R')], "R", Item(LookCloser), "Read this one again, completely"),
+        ],
+    },
+    Group {
+        title: "Answer",
+        bindings: &[
+            bind("send", &[Char('s')], "s", Item(Send), "Send the reply, after you see it once more"),
+            bind("edit", &[Char('e')], "e", Item(Edit), "Edit the reply in your editor"),
+            bind("write", &[Char('w')], "w", Item(Wish), "Say roughly what you mean, Claude writes it"),
+            bind("copy", &[Char('y')], "y", Item(CopyDraft), "Copy the reply"),
+        ],
+    },
+    Group {
+        title: "Put it away",
+        bindings: &[
+            bind("done", &[Char('d')], "d", Item(Finish), "Done, or open again"),
+            bind("later", &[Char('z')], "z", Item(Snooze), "Later: choose when it comes back"),
+            bind("their-turn", &[Char('m')], "m", Item(Wait), "It is their turn now"),
+            bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Mark it, then d, z or m takes all of them"),
+            bind("undo", &[Char('u')], "u", Action::Undo, "Undo"),
+        ],
+    },
+    Group {
+        title: "Get around",
+        bindings: &[
+            bind("down", &[Code(KeyCode::Down), Char('j')], "j ↓", Action::Down, "Down"),
+            bind("up", &[Code(KeyCode::Up), Char('k')], "k ↑", Action::Up, "Up"),
+            bind("first", &[Code(Home), Char('g')], "gg", Action::First, "First"),
+            bind("last", &[Code(End), Char('G')], "G", Action::Last, "Last"),
+            bind("next-section", &[Char('}')], "{ }", Action::NextSection, "Section before, section after"),
+            bind("previous-section", &[Char('{')], "", Action::PreviousSection, "Section before"),
+            bind("open", &[Code(Enter), Code(Right), Char('l')], "l Enter", Action::Open, "Read it"),
+            bind("back", &[Code(Esc), Code(Left), Char('h')], "h Esc", Action::Back, "Back to the list"),
+            bind("other-side", &[Code(KeyCode::Tab)], "Tab", Action::OtherSide, "Switch between list and details"),
+            bind("scroll-down", &[Char('J')], "J K", Action::ScrollDown, "Scroll the details from the list"),
+            bind("scroll-up", &[Char('K')], "", Action::ScrollUp, "Scroll the details up"),
+            bind("page-down", &[Code(PageDown), Ctrl('d'), Ctrl('f')], "^d ^u", Action::PageDown, "Page down, page up. ^f and ^b too"),
+            bind("page-up", &[Code(PageUp), Ctrl('u'), Ctrl('b')], "", Action::PageUp, "Page up"),
+            bind("previous-tab", &[Char('H'), Char('[')], "H L", Action::PreviousTab, "Tab before, tab after. [ and ] too"),
+            bind("next-tab", &[Char('L'), Char(']'), Code(BackTab)], "", Action::NextTab, "Tab after"),
+            bind("inbox", &[Char('1')], "1 to 5", Action::Show(Tab::Inbox), "Go to a tab"),
+            bind("waiting", &[Char('2')], "", Action::Show(Tab::Waiting), "Go to Waiting"),
+            bind("put-away", &[Char('3')], "", Action::Show(Tab::Later), "Go to Later"),
+            bind("finished", &[Char('4')], "", Action::Show(Tab::Done), "Go to Done"),
+            bind("sessions", &[Char('5')], "", Action::Show(Tab::Sessions), "Go to Sessions"),
+            bind("search", &[Char('/')], "/", Action::Search, "Search everything"),
+            bind("related", &[Char('t')], "t", Item(NextRelated), "Go to a related item"),
+        ],
+    },
+    Group {
+        title: "Everything else",
+        bindings: &[
+            bind("check", &[Char('r')], "r", Action::Check, "Check your apps now, or stop the check"),
+            bind("note", &[Char('n')], "n", Action::AddNote, "Add something yourself"),
+            bind("browser", &[Char('o')], "o", Item(OpenLink), "Open it in the browser"),
+            bind("pull-request", &[Char('p')], "p", Item(OpenPull), "Open its pull request"),
+            bind("copy-link", &[Char('Y')], "Y", Item(CopyLink), "Copy its link"),
+            bind("activity", &[Char('f')], "f", Action::Activity, "Follow what Claude is doing, step by step"),
+            bind("sources", &[Char('i')], "i", Action::Sources, "Sources, limits and usage"),
+            bind("settings", &[Char(',')], ",", Action::Settings, "Theme, icons and other settings"),
+            bind("apps", &[Char('I')], "I", Action::Apps, "Add apps, turn them off, edit prompts"),
+            bind("change-log", &[Char('c')], "c", Action::ChangeLog, "What changed in Couplet"),
+            bind("help", &[Char('?')], "?", Action::Help, "This help"),
+            bind("quit", &[Char('q')], "q", Action::Quit, "Quit. Sessions keep running"),
+        ],
+    },
+];
+
+fn bindings() -> impl Iterator<Item = &'static Binding> {
+    GROUPS.iter().flat_map(|group| group.bindings)
+}
+
+/// The built-in keys together with the ones of the settings.
+///
+/// An own key is always one more key. The built-in ones stay, so what the screen says
+/// about them is true for everybody.
+#[derive(Debug, Default)]
+pub struct Keymap(Vec<(Key, String, &'static Binding)>);
+
+impl Keymap {
+    /// Reads the keys of the settings.
+    pub fn new(settings: &BTreeMap<String, String>) -> Result<Self> {
+        settings.iter().map(|(key, name)| own_key(key, name)).collect::<Result<_>>().map(Self)
+    }
+
+    /// What a key does outside of dialogs.
+    pub fn action(&self, event: KeyEvent) -> Option<Action> {
+        let key = Key::of(event)?;
+        let own = self.0.iter().find(|(own, ..)| *own == key).map(|(_, _, binding)| *binding);
+        let binding = own.or_else(|| bindings().find(|binding| binding.keys.contains(&key)))?;
+        Some(binding.action)
+    }
+
+    /// The keys of the settings, and what they do.
+    pub fn own(&self) -> impl Iterator<Item = (&str, &'static str)> {
+        self.0.iter().map(|(_, shown, binding)| (shown.as_str(), binding.help))
+    }
+}
+
+fn own_key(text: &str, name: &str) -> Result<(Key, String, &'static Binding)> {
+    let mistake = |what: String| Error::other(format!("[keys] in config.toml: {what}"));
+    let key = Key::parse(text)
+        .ok_or_else(|| mistake(format!("`{text}` is not a key such as c, ctrl+n or f5")))?;
+    if key == Ctrl('c') {
+        return Err(mistake("ctrl+c always quits".into()));
+    }
+    if let Key::Ctrl('i' | 'm') = key {
+        return Err(mistake(format!("a terminal takes `{text}` for Tab or Enter")));
+    }
+    if let Some(taken) = bindings().find(|binding| binding.keys.contains(&key)) {
+        return Err(mistake(format!("`{text}` is the key for {} already", taken.name)));
+    }
+    let binding = bindings().find(|binding| binding.name == name).ok_or_else(|| {
+        let names: Vec<_> = bindings().map(|binding| binding.name).collect();
+        mistake(format!("there is no `{name}`. There are {}", names.join(", ")))
+    })?;
+    Ok((key, text.to_owned(), binding))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keymap(key: &str, name: &str) -> Result<Keymap> {
+        Keymap::new(&BTreeMap::from([(key.to_owned(), name.to_owned())]))
+    }
+
+    #[test]
+    fn no_key_and_no_name_is_used_twice() {
+        let (mut keys, mut names) = (Vec::new(), Vec::new());
+        for binding in bindings() {
+            assert!(!names.contains(&binding.name), "{} is there twice", binding.name);
+            names.push(binding.name);
+            for key in binding.keys {
+                assert!(!keys.contains(key), "{key:?} is bound twice");
+                keys.push(*key);
+            }
+        }
+    }
+
+    #[test]
+    fn the_readme_lists_every_name() {
+        let readme = include_str!("../../README.md");
+        for binding in bindings() {
+            assert!(readme.contains(&format!("`{}`", binding.name)), "{} is missing", binding.name);
+        }
+    }
+
+    #[test]
+    fn own_keys_come_on_top() {
+        let press = |code, modifiers| KeyEvent::new(code, modifiers);
+        let keys = keymap("ctrl+n", "down").expect("a key");
+        let own = press(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert_eq!(keys.action(own), Some(Action::Down));
+        let built_in = press(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert_eq!(keys.action(built_in), Some(Action::AddNote));
+        let keys = keymap("F5", "check").expect("a key");
+        assert_eq!(keys.action(KeyCode::F(5).into()), Some(Action::Check));
+    }
+
+    #[test]
+    fn own_keys_with_a_mistake_are_refused() {
+        for (key, name, says) in [
+            ("d", "check", "key for done"),
+            ("ctrl+c", "check", "always quits"),
+            ("ctrl+i", "check", "Tab or Enter"),
+            ("super+x", "check", "not a key"),
+            ("ctrl+1", "check", "not a key"),
+            ("", "check", "not a key"),
+            ("c c", "check", "not a key"),
+            ("D", "delete", "there is no `delete`"),
+        ] {
+            let error = keymap(key, name).expect_err(key).to_string();
+            assert!(error.contains(says), "{error}");
+        }
+    }
+}

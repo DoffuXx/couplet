@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 628 150" role="img" aria-label="Couplet">
+  <g transform="translate(30 46) scale(1.25)">
+    <rect width="64" height="12" rx="6" fill="#3c3836"/>
+    <rect y="30" width="40" height="12" rx="6" fill="#3c3836"/>
+    <rect x="50" y="22" width="14" height="28" rx="3" fill="#d65d0e"/>
+  </g>
+  <path fill="none" stroke="#3c3836" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" d="M197.1 54.9A27 27 0 1 0 197.1 91.1 M220.1 73a27 27 0 1 0 54 0a27 27 0 1 0 -54 0 M297.1 46V73a24 27 0 0 0 48 0V46V100 M378.1 46V130 M378.1 73a27 27 0 1 0 54 0a27 27 0 1 0 -54 0 M461.1 12V100 M486.1 73H540.1A27 27 0 1 0 533.1 91.1 M578.1 22V86a14 14 0 0 0 14 14h6 M564.1 46H596.1"/>
+</svg>

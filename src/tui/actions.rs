@@ -1,0 +1,398 @@
+//! What the keys do to items: put them away, take that back, open their sessions.
+
+use jiff::Timestamp;
+
+use super::app::Side;
+use super::app::{App, Jump, Request, RunningCheck, Work};
+use super::dialog::{
+    Dialog, FolderDialog, Purpose, SessionDialog, SessionField, SnoozeDialog, TextDialog, Then,
+};
+use super::keys::ItemAction;
+use super::line_editor::LineEditor;
+use super::screen;
+use super::undo::{Before, Undo};
+use crate::claude::Cancel;
+use crate::clock;
+use crate::config::OpenIn;
+use crate::engine::Trigger;
+use crate::error::{Error, Result};
+use crate::inbox::{Item, Kind, LogKind, Message, State};
+use crate::session::{self, LaunchOptions, Opened};
+use crate::text;
+
+/// Longest title of a note. A longer one is kept whole below its title.
+const MAX_TITLE_CHARS: usize = 300;
+
+impl App {
+    /// Does what a key stands for, to the selected item.
+    pub(super) fn act_on_item(&mut self, action: ItemAction) -> Result<()> {
+        if self.other().is_some() {
+            return match action {
+                ItemAction::OpenSession => self.go_to_other(),
+                _ => {
+                    Err(Error::other("Couplet did not start this session, so it can only go there"))
+                }
+            };
+        }
+        let Some(item) = self.item().cloned() else {
+            return Ok(());
+        };
+        match action {
+            ItemAction::OpenSession => self.start(&item, Then::Open)?,
+            ItemAction::SessionOptions => self.start(&item, Then::ShowOptions)?,
+            ItemAction::Prepare => self.start(&item, Then::Prepare)?,
+            // In the details, these keys mean the step that is chosen there.
+            ItemAction::Tick | ItemAction::Mark if self.marked_step().is_some() => {
+                self.toggle_step()?;
+            }
+            ItemAction::Tick => self.tick_step(&item)?,
+            ItemAction::Untick => self.untick_step(&item)?,
+            ItemAction::LookCloser if self.workspace.connector_of(&item).is_none() => {
+                self.say("Only items from your apps can be read again");
+            }
+            ItemAction::LookCloser => self.check(Trigger::Item(item.id))?,
+            ItemAction::Send => self.confirm_send(&item)?,
+            ItemAction::Edit => self.edit(&item),
+            ItemAction::Wish => self.ask_wish(&item),
+            ItemAction::CopyDraft => {
+                self.copy(item.draft.as_ref().map(|draft| draft.text.as_str()), "reply")?;
+            }
+            ItemAction::Finish => self.finish()?,
+            ItemAction::Snooze => {
+                let is_snoozed = |item: &Item| matches!(item.state, State::Snoozed { .. });
+                let items = self.chosen();
+                if items.iter().all(is_snoozed) {
+                    self.open_again()?;
+                } else {
+                    self.dialog = Some(Dialog::Snooze(SnoozeDialog { items, choice: 0 }));
+                }
+            }
+            ItemAction::Wait => self.wait()?,
+            ItemAction::Mark => {
+                if !self.marked.remove(&item.id) {
+                    self.marked.insert(item.id);
+                }
+                self.move_selection(1);
+            }
+            ItemAction::OpenLink => self.open(link_of(&item), "link")?,
+            ItemAction::CopyLink => self.copy(link_of(&item), "link")?,
+            ItemAction::OpenPull => {
+                self.open(item.pull_requests.last().map(|pull| pull.url.as_str()), "pull request")?;
+            }
+            ItemAction::NextRelated => self.go_to_related(&item),
+        }
+        Ok(())
+    }
+
+    /// Starts a check, or stops the one that runs.
+    pub(super) fn check(&mut self, trigger: Trigger) -> Result<()> {
+        if self.check.is_some() {
+            if matches!(trigger, Trigger::Item(_)) {
+                self.say("A check is running. Press R again when it is done");
+            } else {
+                self.cancel_check();
+            }
+            return Ok(());
+        }
+        let cancel = Cancel::default();
+        self.jobs.check(&self.workspace, trigger, cancel.clone())?;
+        self.check = Some(RunningCheck::new(Some(cancel)));
+        Ok(())
+    }
+
+    // Sessions.
+
+    /// Opens or prepares a session. Asks for the folder when nobody knows it.
+    pub(super) fn start(&mut self, item: &Item, then: Then) -> Result<()> {
+        if then == Then::Prepare && item.session.is_some() {
+            self.say("It already has a session. Press a to open it");
+            return Ok(());
+        }
+        let folder = self.workspace.known_folder(item)?;
+        let is_known = folder.is_some();
+        let folder = folder.map_or_else(std::env::current_dir, Ok)?;
+        let options = self.workspace.launch_options(item, folder);
+        if is_known || then == Then::ShowOptions {
+            self.go_on(item, options, then)
+        } else {
+            self.ask_folder(item.id, options, then);
+            Ok(())
+        }
+    }
+
+    pub(super) fn ask_folder(&mut self, item_id: i64, options: LaunchOptions, then: Then) {
+        self.dialog = Some(Dialog::Folder(FolderDialog {
+            item_id,
+            options,
+            then,
+            filter: LineEditor::default(),
+            folders: self.workspace.folders(),
+            choice: 0,
+        }));
+    }
+
+    pub(super) fn go_on(
+        &mut self,
+        item: &Item,
+        mut options: LaunchOptions,
+        then: Then,
+    ) -> Result<()> {
+        if then == Then::ShowOptions {
+            let is_new = item.session.is_none();
+            let field = if is_new { SessionField::Folder } else { SessionField::OpenIn };
+            let dialog = SessionDialog { item_id: item.id, options, field, is_new };
+            self.dialog = Some(Dialog::Session(dialog));
+            return Ok(());
+        }
+        self.workspace.remember_folder(item, &options.folder)?;
+        if then == Then::Prepare {
+            self.jobs.prepare(&self.workspace, item.clone(), options)?;
+            self.busy.insert(item.id, Work::Preparing);
+            return Ok(());
+        }
+        // A popup floats over other work, and a pane would squeeze that.
+        if self.is_popup && options.open_in == OpenIn::Auto {
+            options.open_in = OpenIn::Window;
+        }
+        match self.workspace.sessions().open(item, &options)? {
+            Opened::Here => self.request = Some(Request::Session(item.id, options.for_pane())),
+            Opened::Focused | Opened::InTmux => self.leave_popup(),
+        }
+        self.reload()
+    }
+
+    fn go_to_other(&mut self) -> Result<()> {
+        let Some(pid) = self.other().and_then(|other| other.pid) else {
+            return Err(Error::other("It has no terminal. Run: claude agents"));
+        };
+        if !session::is_inside_tmux() {
+            return Err(Error::other("Going to a session needs tmux"));
+        }
+        if !session::focus_process(pid)? {
+            return Err(Error::other("This session does not run inside this tmux"));
+        }
+        self.leave_popup();
+        Ok(())
+    }
+
+    /// A popup has done its work once a session is in front.
+    fn leave_popup(&mut self) {
+        if self.is_popup {
+            self.quit();
+        }
+    }
+
+    // Putting items away.
+
+    /// The items a key is for: the marked ones, or the selected one.
+    fn chosen(&self) -> Vec<Item> {
+        if self.marked.is_empty() {
+            return self.item().cloned().into_iter().collect();
+        }
+        self.items.iter().filter(|item| self.marked.contains(&item.id)).cloned().collect()
+    }
+
+    /// The same, and takes the marks away.
+    fn take_chosen(&mut self) -> Vec<Item> {
+        let chosen = self.chosen();
+        self.marked.clear();
+        chosen
+    }
+
+    /// Changes items so that one key press undoes it.
+    fn change(
+        &mut self,
+        items: Vec<Item>,
+        say: Option<&str>,
+        log: Option<LogKind>,
+        edit: impl Fn(&mut Item),
+    ) -> Result<()> {
+        let mut steps_back = Vec::new();
+        for item in items {
+            let changed =
+                self.workspace.store.change_and_log(item.id, log.as_slice(), |item| edit(item))?;
+            let Some(changed) = changed else { continue };
+            steps_back.push(Before {
+                item_id: item.id,
+                state: item.state,
+                note: item.note,
+                steps: item.triage.steps,
+                after: (changed.state, changed.triage.steps),
+                logged: log,
+            });
+        }
+        match (say, steps_back.len()) {
+            (None, _) => {}
+            (Some(say), 1) => self.say(format!("{say}. Press u to undo")),
+            (Some(say), count) => self.say(format!("{say}, {count} items. Press u to undo")),
+        }
+        self.remember(Undo::Items(steps_back));
+        self.reload()
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        if self.chosen().iter().all(Item::is_done) {
+            return self.open_again();
+        }
+        let chosen = self.take_chosen();
+        let is_asking = chosen.iter().any(Item::session_asks_you);
+        let say = if is_asking { "Done, though Claude still asks you something" } else { "Done" };
+        self.change(chosen, Some(say), Some(LogKind::Done), |item| {
+            item.state = State::Done { at: Timestamp::now() };
+            item.note.clear();
+        })
+    }
+
+    /// Brings the chosen items back to the inbox. The key that put them away does it.
+    fn open_again(&mut self) -> Result<()> {
+        let chosen = self.take_chosen();
+        for item in chosen.iter().filter(|item| item.is_done()) {
+            self.workspace.store.unlog(LogKind::Done, item.id)?;
+        }
+        self.change(chosen, Some("Back in the inbox"), None, |item| {
+            // The next check would only finish it again.
+            item.stays_open |= item.is_done();
+            item.is_over_in_app = false;
+            item.state = State::Open;
+            item.note.clear();
+        })
+    }
+
+    fn wait(&mut self) -> Result<()> {
+        if self.chosen().iter().all(|item| matches!(item.state, State::Waiting { .. })) {
+            return self.open_again();
+        }
+        let chosen = self.take_chosen();
+        self.change(chosen, Some("Their turn now"), None, |item| {
+            item.state = State::Waiting { since: Timestamp::now() };
+            item.note.clear();
+        })
+    }
+
+    /// Hides the items of the dialog, apart from those that a check finished or changed in the
+    /// meantime.
+    pub(super) fn snooze(&mut self, mut items: Vec<Item>, until: Timestamp) -> Result<()> {
+        self.marked.clear();
+        items.retain(|item| {
+            self.item_by_id(item.id)
+                .is_some_and(|now| now.state == item.state && !now.has_news_since(item.newest()))
+        });
+        if items.is_empty() {
+            self.say("It changed in the meantime, so it stays where it is");
+            return Ok(());
+        }
+        let say = format!("Back {}", clock::moment(until, &self.now));
+        self.change(items, Some(&say), None, |item| {
+            item.state = State::Snoozed { until };
+            item.note.clear();
+        })
+    }
+
+    fn tick_step(&mut self, item: &Item) -> Result<()> {
+        let Some(next) = item.triage.steps.iter().position(|step| !step.done) else {
+            self.say("There is no step left to tick");
+            return Ok(());
+        };
+        self.mark_step(item, next, true)?;
+        if next + 1 == item.triage.steps.len() {
+            self.say("That was the last step");
+        }
+        Ok(())
+    }
+
+    fn untick_step(&mut self, item: &Item) -> Result<()> {
+        match item.triage.steps.iter().rposition(|step| step.done) {
+            Some(last) => self.mark_step(item, last, false),
+            None => Ok(()),
+        }
+    }
+
+    /// The step that keys act on while the details have them: the chosen one, else the next.
+    pub(super) fn marked_step(&self) -> Option<usize> {
+        if self.side != Side::Details {
+            return None;
+        }
+        let item = self.item()?;
+        let steps = &item.triage.steps;
+        let last = steps.len().checked_sub(1)?;
+        Some(match self.step_at {
+            Some((id, step)) if id == item.id => step.min(last),
+            _ => steps.iter().position(|step| !step.done).unwrap_or(0),
+        })
+    }
+
+    pub(super) fn toggle_step(&mut self) -> Result<()> {
+        let (Some(at), Some(item)) = (self.marked_step(), self.item().cloned()) else {
+            return Ok(());
+        };
+        // It stays chosen, so a second press takes the tick back.
+        (self.step_at, self.jump) = (Some((item.id, at)), Some(Jump::Step));
+        self.mark_step(&item, at, !item.triage.steps[at].done)
+    }
+
+    fn mark_step(&mut self, item: &Item, step: usize, done: bool) -> Result<()> {
+        self.change(vec![item.clone()], None, None, |item| {
+            if let Some(step) = item.triage.steps.get_mut(step) {
+                step.done = done;
+            }
+        })
+    }
+
+    pub(super) fn add_note(&mut self, title: &str) -> Result<()> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let words = text::single_line(title);
+        let title = text::truncate(&words, MAX_TITLE_CHARS);
+        let mut note = Item::new("note", id, title, Kind::Note, Timestamp::now());
+        if words.chars().count() > MAX_TITLE_CHARS {
+            note.messages.push(Message {
+                from: "You".into(),
+                at: note.active_at,
+                text: words,
+                mine: true,
+                asks_me: false,
+            });
+        }
+        note.unread = false;
+        let (item, _) = self.workspace.store.merge(note)?;
+        self.reload()?;
+        self.go_to(item.id);
+        self.remember(Undo::Note(item.id));
+        self.say("Added. Press u to undo");
+        Ok(())
+    }
+
+    // Everything else.
+
+    pub(super) fn ask(&mut self, purpose: Purpose, text: &str) {
+        let kept = self.kept_words.remove(&purpose);
+        let text = if text.is_empty() { kept.unwrap_or_default() } else { text.into() };
+        self.dialog = Some(Dialog::Text(TextDialog { purpose, editor: LineEditor::new(&text) }));
+    }
+
+    fn copy(&mut self, text: Option<&str>, what: &str) -> Result<()> {
+        match text {
+            Some(text) => {
+                screen::copy(text)?;
+                self.say(format!("Copied the {what}"));
+            }
+            None => self.say(format!("It has no {what}")),
+        }
+        Ok(())
+    }
+
+    fn open(&mut self, url: Option<&str>, what: &str) -> Result<()> {
+        match url {
+            // The crate only knows the exit code of the opener, which helps nobody.
+            Some(url) if open::that_detached(url).is_err() => {
+                return Err(Error::other(format!("No browser could open {url}")));
+            }
+            Some(_) => {}
+            None => self.say(format!("It has no {what}")),
+        }
+        Ok(())
+    }
+}
+
+fn link_of(item: &Item) -> Option<&str> {
+    Some(item.url.as_str()).filter(|url| !url.is_empty())
+}

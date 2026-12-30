@@ -1,0 +1,16 @@
+label = "Catppuccin Latte"
+
+[colors]
+background = "#eff1f5"
+text = "#4c4f69"
+muted = "#5c5f77"
+faint = "#64677c"
+rule = "#bcc0cc"
+selection = "#e6e9ef"
+red = "#cf0f38"
+green = "#307720"
+yellow = "#915c13"
+blue = "#1c5ee3"
+purple = "#8638eb"
+aqua = "#127379"
+orange = "#b24608"

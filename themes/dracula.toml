@@ -1,0 +1,16 @@
+label = "Dracula"
+
+[colors]
+background = "#282a36"
+text = "#f8f8f2"
+muted = "#d0d0d8"
+faint = "#96a1c2"
+rule = "#44475a"
+selection = "#343746"
+red = "#ff7676"
+green = "#50fa7b"
+yellow = "#f1fa8c"
+blue = "#8be9fd"
+purple = "#bd93f9"
+aqua = "#8be9fd"
+orange = "#ffb86c"

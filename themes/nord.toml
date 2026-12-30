@@ -1,0 +1,16 @@
+label = "Nord"
+
+[colors]
+background = "#2e3440"
+text = "#eceff4"
+muted = "#d8dee9"
+faint = "#a5afc1"
+rule = "#4c566a"
+selection = "#3b4252"
+red = "#d9a0a6"
+green = "#a3be8c"
+yellow = "#ebcb8b"
+blue = "#98b2cc"
+purple = "#c4a6be"
+aqua = "#8fbcbb"
+orange = "#dba290"

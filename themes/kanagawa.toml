@@ -1,0 +1,16 @@
+label = "Kanagawa"
+
+[colors]
+background = "#1f1f28"
+text = "#dcd7ba"
+muted = "#c8c093"
+faint = "#94938d"
+rule = "#54546d"
+selection = "#2a2a37"
+red = "#e56d7a"
+green = "#98bb6c"
+yellow = "#e6c384"
+blue = "#7e9cd8"
+purple = "#9e8abe"
+aqua = "#7aa89f"
+orange = "#ffa066"

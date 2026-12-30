@@ -1,0 +1,93 @@
+# Couplet settings. Every line shows the default, so you can delete what you don't change.
+
+# An item you answered comes back after this many days without a reply. 0 turns it off.
+follow_up_days = 3
+
+# When "tomorrow morning" is.
+morning = "09:00"
+
+# Desktop notifications. On Linux they need notify-send.
+notify = true
+
+[look]
+# "auto" is Gruvbox, light or dark like your terminal. Others: "gruvbox-dark",
+# "gruvbox-light", "catppuccin-mocha", "catppuccin-latte", "tokyo-night", "rose-pine",
+# "kanagawa", "everforest", "nord", "dracula", and "terminal" for your terminal's colours.
+# A theme of your own is a file in themes/ next to this one.
+theme = "auto"
+
+# "nerd" needs a Nerd Font in your terminal. "plain" works with every font.
+icons = "nerd"
+
+# Shows your terminal's background instead of the one of the theme.
+transparent = false
+
+[claude]
+# All AI work and all connector access go through this binary and your own login. It can be
+# another name or a path, such as "claude2" or "~/bin/claude". An alias of your shell does
+# not work here, so put what it sets into [claude.env].
+command = "claude"
+
+# Reads your connectors. A small model keeps a check cheap.
+check_model = "haiku"
+
+# Turns your rough words into a reply when you press w.
+draft_model = "sonnet"
+
+# Model for sessions. Without this line, Claude Code uses your own default.
+# session_model = "opus"
+
+# How a new session starts: "plan", "manual" or "acceptEdits".
+session_mode = "plan"
+
+# Safety brakes for one check. The dollar figure is Claude Code's own estimate.
+max_usd_per_check = 0.5
+timeout = "5m"
+
+# Environment variables for the binary, for example for a second account.
+# [claude.env]
+# CLAUDE_CONFIG_DIR = "~/.claude-work"
+
+[check]
+# Files in connectors/, without ".toml". Add your own there. "gmail" is built in too.
+sources = ["clickup", "slack", "circleback"]
+
+# Automatic checks use your Claude limits without a key press, so they are off.
+# Remove the "#" to turn them on.
+# every = "30m"
+# during = "08:00-19:00"
+
+# Automatic checks stop for the day after this many.
+max_per_day = 20
+
+# How far back the very first check looks.
+first_check_days = 3
+
+# Statuses that mean a task is over. Such tasks stay out of the inbox, and leave it. When you
+# change this, name all of them, also the ones that only your team uses.
+finished = [
+    "done", "complete", "completed", "closed", "resolved", "fixed", "deployed", "released",
+    "shipped", "live", "rejected", "cancelled", "canceled", "won't do", "duplicate", "archived",
+]
+
+[tmux]
+# Where a session opens: "auto", "right", "below" or "window".
+open = "auto"
+
+# Keys of your own, next to the built-in ones. The README lists the names.
+# [keys]
+# "ctrl+n" = "down"
+# "c" = "check"
+
+# Lets ClickUp or Circleback ring a doorbell that starts a check. See the README.
+# [webhook]
+# listen = "127.0.0.1:8787"
+# secret = "make one with: openssl rand -hex 24"
+# min_gap = "10m"
+
+# Folders that sessions open in. An item goes to the first project where its reference,
+# list, channel or title contains one of the "match" words.
+# [[project]]
+# name = "shop"
+# path = "~/code/shop"
+# match = ["WEB-", "#shop"]

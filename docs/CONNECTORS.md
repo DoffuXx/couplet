@@ -1,0 +1,104 @@
+# Add an app
+
+An app is one TOML file. It names a connector (an MCP server) that Claude Code can already use, the tools that may
+read with it, and what counts as work. No Rust is needed.
+
+## 1. Connect it to Claude Code
+
+Add it at [claude.ai/customize/connectors](https://claude.ai/customize/connectors), or with `claude mcp add
+--scope user`. Then look up its exact name:
+
+```console
+$ claude mcp list
+claude.ai Linear: https://… - ✓ Connected
+```
+
+The part before the colon is what `server` needs.
+
+## 2. Write the file
+
+Save it as `connectors/linear.toml` next to your settings file. On Linux that is
+`~/.config/couplet/connectors/linear.toml`. A file with the name of a built-in connector replaces that one.
+
+```toml
+label = "Linear"
+tag = "LI"                       # two letters for the list
+icon = "\U000f0516"              # or one sign of a Nerd Font, from nerdfonts.com/cheat-sheet
+color = "yellow"                 # red, green, yellow, blue, purple, aqua, orange, gray
+server = "claude.ai Linear"
+hosts = ["linear.app"]           # links to other places are dropped
+
+# A check can call these tools and no others.
+read = ["list_issues", "get_issue", "list_comments"]
+
+instructions = """
+Call list_issues with assignee "me", updated since the start time. Read the comments of every issue \
+that is new or changed.
+
+One item is one issue.
+- id: the issue ID.
+- reference: the identifier such as ENG-42.
+- place: the team name.
+- people: everyone in the comments, with their user ID.
+"""
+
+# Optional: how to see whether older items are still open.
+recheck = """
+Call get_issue for each item.
+"""
+```
+
+The tool names above are an example. Use the ones the server really has: ask Claude Code "which tools does the
+Linear server have?".
+
+## 3. Allow replies, if you want
+
+```toml
+[reply]
+tool = "create_comment"
+arguments = { issueId = "{id}", body = "{text}" }
+```
+
+| Setting | Meaning |
+|---|---|
+| `tool` | The one tool that posts a reply |
+| `arguments` | What it gets. `{id}` is the item's `id`, `{text}` is the reply |
+| `mention` | How the app writes a mention, with `{name}` and `{id}`. Without it, `@Name` stays plain text |
+| `reserved` | Signs that the app reads as an order, such as its own form of a mention. A reply can't contain them |
+| `direct` | The start of an ID that belongs to a direct conversation. Anywhere else the dialog warns when a reply isn't in a thread |
+| `id_parts` | Splits an `id` like `C1/17.5` at the slashes and names the parts, so that `arguments` can use them |
+| `broadcasts` | Words that notify many people. The send dialog warns about them |
+
+`{thread?}` with a question mark leaves the argument out when that part is missing.
+
+The address of a reply always comes from the item's own `id`, never from the words of the reply.
+
+## 4. Turn it on
+
+Change the `sources` line that your settings file has under `[check]`:
+
+```toml
+sources = ["clickup", "slack", "circleback", "linear"]
+```
+
+`couplet doctor` says whether the server answers. Then press `r`.
+
+## Tools that can both read and write
+
+Some servers have one tool for everything. Limit its arguments, and the guard refuses every other call:
+
+```toml
+read = [
+    "get_task",
+    { tool = "execute", only = { operator = ["list", "get"] } },
+]
+```
+
+## Writing good instructions
+
+- Name the tools and arguments of the first call. It saves the model a round of guessing, and that saves limits.
+- Say what one item is, and which value never changes. That value is its `id`.
+- Say what to skip: bots, joins, reactions.
+- In `recheck`, prefer one call that answers for many items. Without it, Claude reads each item by its `id`.
+- When something is finished is the same for every app, so it is not part of this file. See `prompts/finished.md`.
+- Press `f` during a check. It shows every call with its arguments, so you see what the instructions led to.

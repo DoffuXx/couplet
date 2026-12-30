@@ -1,0 +1,77 @@
+{
+  "sources": [
+    {
+      "name": "clickup",
+      "ok": true
+    },
+    {
+      "name": "slack",
+      "ok": true
+    },
+    {
+      "name": "circleback",
+      "ok": true
+    }
+  ],
+  "resolved": [
+    {
+      "source": "circleback",
+      "id": "demo-action-7",
+      "reason": "Ticked off in Circleback",
+      "status": "done"
+    }
+  ],
+  "items": [
+    {
+      "source": "clickup",
+      "id": "demo142",
+      "reference": "WEB-142",
+      "title": "Sticky header covers the mobile menu",
+      "url": "https://app.clickup.com/t/demo142",
+      "place": "Bike shop sprint 12",
+      "kind": "mention",
+      "from": "Sam Rivera",
+      "status": "in review",
+      "due": "today",
+      "needs_me": true,
+      "urgency": "now",
+      "why": "Sam shows the shop to the client at 15:00 now, one hour earlier.",
+      "next_step": "Give the open menu a higher stacking order than the header",
+      "steps": [
+        "Reproduce it at 390 px wide",
+        "Raise the open menu above .site-header",
+        "Check the cart drawer, which uses the same layer",
+        "Tell Sam when it is on staging, before 15:00"
+      ],
+      "avoid": [
+        "Don't remove the sticky header, the client asked for it",
+        "Don't touch the desktop menu, Mina is changing it in WEB-150"
+      ],
+      "draft": "@Sam Rivera got it, 15:00. I'll write here as soon as it's on staging.",
+      "coding": true,
+      "messages": [
+        {
+          "from": "Sam Rivera",
+          "at": "-1m",
+          "text": "They moved the demo to 15:00, sorry! Is that still possible?",
+          "mine": false,
+          "asks_me": true
+        }
+      ],
+      "people": [
+        {
+          "name": "Sam Rivera",
+          "id": "101"
+        },
+        {
+          "name": "Mina Park",
+          "id": "102"
+        }
+      ],
+      "pull_requests": [
+        "https://github.com/example/bike-shop/pull/88"
+      ],
+      "settled": false
+    }
+  ]
+}

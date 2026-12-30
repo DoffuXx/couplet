@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Couplet">
+  <rect width="128" height="128" rx="28" fill="#282828"/>
+  <g transform="translate(26 36) scale(1.1875)">
+    <rect width="64" height="12" rx="6" fill="#ebdbb2"/>
+    <rect y="30" width="40" height="12" rx="6" fill="#ebdbb2"/>
+    <rect x="50" y="22" width="14" height="28" rx="3" fill="#fe8019"/>
+  </g>
+</svg>

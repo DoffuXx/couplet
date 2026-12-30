@@ -1,0 +1,31 @@
+# Circleback, through the connector you add at claude.ai/customize/connectors.
+
+label = "Circleback"
+tag = "CB"
+icon = "\U000f036c" # nf-md-microphone
+color = "blue"
+server = "claude.ai Circleback"
+hosts = ["circleback.ai", "app.circleback.ai"]
+
+read = ["SearchActionItems", "ReadMeetings"]
+
+instructions = """
+Call SearchActionItems with status "PENDING", assigneeType "Me" and pageIndex 0. Read a meeting with \
+ReadMeetings only when an action item makes no sense without it.
+
+One item is one action item.
+- id: the action item's ID.
+- kind: "action_item".
+- status: "pending".
+- place: the name of the meeting.
+- messages: one message with the action item's description, from the meeting, at the meeting's time.
+A known item that is no longer pending belongs in "resolved", with the status "done".
+"""
+
+recheck = """
+Call SearchActionItems with status "PENDING", assigneeType "Me" and pageIndex 0. Call the next page as long as a \
+page has 25 entries. The status of an item is "pending" or "done". One that is in \
+none of them is done and finished: "Ticked off in Circleback".
+"""
+
+# Circleback has no replies, so there is no [reply] here.

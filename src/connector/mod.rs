@@ -1,0 +1,332 @@
+//! Connectors are data, not code.
+//!
+//! A connector file says which MCP server to use, which of its tools may read, how to
+//! spot work, and how a reply is posted. Adding an app means adding one TOML file.
+
+mod reply;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use unicode_width::UnicodeWidthStr;
+
+use crate::error::{AtPath, Error, Result, toml_mistake};
+
+pub use reply::{MENTION, OutgoingReply, ReplyRules};
+
+/// Connector files that ship with the app.
+const BUILT_IN: [(&str, &str); 4] = [
+    ("clickup", include_str!("../../connectors/clickup.toml")),
+    ("slack", include_str!("../../connectors/slack.toml")),
+    ("circleback", include_str!("../../connectors/circleback.toml")),
+    ("gmail", include_str!("../../connectors/gmail.toml")),
+];
+
+/// The file that a new app starts from.
+pub const TEMPLATE: &str = r#"# An app of your own. docs/CONNECTORS.md explains every line.
+label = "My app"
+tag = "MY"                    # two letters for the list
+icon = ""                     # or one sign of a Nerd Font
+color = "gray"                # red, green, yellow, blue, purple, aqua, orange, gray
+server = "claude.ai My app"   # as `claude mcp list` prints it
+hosts = ["example.com"]       # links to other places are dropped
+
+# A check can call these tools and no others. List only tools that read.
+read = []
+
+instructions = """
+Say which tool to call first, and what counts as work.
+One item is one ...
+"""
+"#;
+
+/// One app that work can come from.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Connector {
+    /// The file name without `.toml`.
+    #[serde(skip)]
+    pub name: String,
+    /// Name on the screen.
+    pub label: String,
+    /// Two letters for the list.
+    pub tag: String,
+    /// One sign of a Nerd Font for the list, in place of the letters.
+    #[serde(default)]
+    pub icon: String,
+    /// Colour of the tag.
+    #[serde(default)]
+    pub color: Accent,
+    /// Name of the MCP server, as `claude mcp list` prints it.
+    pub server: String,
+    /// Hosts that links may point to. `*.` allows subdomains.
+    pub hosts: Vec<String>,
+    /// Tools a check may call.
+    pub read: Vec<ReadTool>,
+    /// What counts as work, in plain words for Claude.
+    pub instructions: String,
+    /// How to see whether known items are still open.
+    #[serde(default = "default_recheck")]
+    pub recheck: String,
+    /// How to post a reply. Missing when the app has no replies.
+    pub reply: Option<ReplyRules>,
+}
+
+fn default_recheck() -> String {
+    "Read each item by its ID with the tools above, and decide by its latest state.".into()
+}
+
+/// Colours a connector can pick. The theme decides how they look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Purple,
+    Aqua,
+    Orange,
+    #[default]
+    Gray,
+}
+
+/// A tool that a check may call.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(from = "ReadToolForm")]
+pub struct ReadTool {
+    /// The tool's name on its server.
+    pub tool: String,
+    /// Arguments that must have one of the listed values.
+    ///
+    /// This keeps a tool that can read and write in its reading half.
+    pub only: BTreeMap<String, Vec<Value>>,
+}
+
+/// A read tool is written as a name, or as a table when it needs limits.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadToolForm {
+    Name(String),
+    Limited { tool: String, only: BTreeMap<String, Vec<Value>> },
+}
+
+impl From<ReadToolForm> for ReadTool {
+    fn from(form: ReadToolForm) -> Self {
+        match form {
+            ReadToolForm::Name(tool) => Self { tool, only: BTreeMap::new() },
+            ReadToolForm::Limited { tool, only } => Self { tool, only },
+        }
+    }
+}
+
+impl ReadTool {
+    /// Whether a call stays inside the limits.
+    pub fn allows(&self, input: &Map<String, Value>) -> bool {
+        self.only
+            .iter()
+            .all(|(name, values)| input.get(name).is_some_and(|value| values.contains(value)))
+    }
+}
+
+impl Connector {
+    /// Loads the named connectors. A file of the user replaces the built-in one.
+    pub fn load_all(names: &[String], user_dir: &Path) -> Result<Vec<Self>> {
+        names.iter().map(|name| Self::load(name, user_dir)).collect()
+    }
+
+    /// Whether this can be the name of a connector file.
+    pub fn is_name(name: &str) -> bool {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+    }
+
+    /// The text of a connector that ships with the app.
+    pub fn built_in(name: &str) -> Option<&'static str> {
+        BUILT_IN.iter().find(|(built_in, _)| *built_in == name).map(|(_, text)| *text)
+    }
+
+    /// Every connector there is: the built-in ones, then the person's own.
+    pub fn available(user_dir: &Path) -> Vec<String> {
+        let mut own: Vec<_> = fs::read_dir(user_dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter_map(|file| file.strip_suffix(".toml").map(str::to_owned))
+            .filter(|name| Self::is_name(name) && Self::built_in(name).is_none())
+            .collect();
+        own.sort();
+        BUILT_IN.iter().map(|(name, _)| (*name).to_owned()).chain(own).collect()
+    }
+
+    /// Says what is wrong with a connector, if anything is.
+    pub fn check_file(name: &str, user_dir: &Path) -> Result<()> {
+        Self::load(name, user_dir).map(drop)
+    }
+
+    fn load(name: &str, user_dir: &Path) -> Result<Self> {
+        if !Self::is_name(name) {
+            return Err(Error::other(format!("`{name}` is not a connector name")));
+        }
+        let file = user_dir.join(format!("{name}.toml"));
+        let text = if file.exists() {
+            fs::read_to_string(&file).at(&file)?
+        } else {
+            Self::built_in(name).map(str::to_owned).ok_or_else(|| {
+                Error::other(format!("No connector `{name}`. Expected {}", file.display()))
+            })?
+        };
+        Self::parse(name, &text).map_err(|message| Error::Config { path: file, message })
+    }
+
+    fn parse(name: &str, text: &str) -> Result<Self, String> {
+        let mut connector: Self =
+            toml::from_str(text).map_err(|error| toml_mistake(text, &error))?;
+        name.clone_into(&mut connector.name);
+        if !connector.icon.is_empty() && connector.icon.width() != 1 {
+            return Err("icon has to be a single sign".into());
+        }
+        if let Some(reply) = &connector.reply {
+            reply.validate()?;
+            if connector.read.iter().any(|read| read.tool == reply.tool) {
+                return Err(format!("`{}` cannot be a read tool and the reply tool", reply.tool));
+            }
+        }
+        Ok(connector)
+    }
+
+    /// The name Claude Code gives a tool of this connector.
+    pub fn full_tool_name(&self, tool: &str) -> String {
+        format!("mcp__{}__{tool}", self.server_id())
+    }
+
+    /// The server name as it appears inside tool names.
+    pub fn server_id(&self) -> String {
+        self.server
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+            .collect()
+    }
+
+    /// The link when it points to this app, and nothing otherwise.
+    ///
+    /// Links come out of messages by way of a model. Opening one is a key press away,
+    /// so a link to any other place is dropped.
+    pub fn trusted_link<'a>(&self, link: &'a str) -> Option<&'a str> {
+        let (host, _) = split_https(link)?;
+        self.hosts
+            .iter()
+            .any(|allowed| match allowed.strip_prefix("*.") {
+                Some(domain) => host
+                    .strip_suffix(domain)
+                    .is_some_and(|sub| sub.is_empty() || sub.ends_with('.')),
+                None => host == allowed,
+            })
+            .then_some(link)
+    }
+}
+
+/// Splits an `https` address into its host and the rest. Addresses with a user name, a
+/// port or characters that do not belong are refused.
+pub fn split_https(link: &str) -> Option<(&str, &str)> {
+    let rest = link.strip_prefix("https://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    let is_host =
+        !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    let is_clean =
+        path.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '\\' | '`'));
+    (is_host && is_clean).then_some((host, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn built_in(name: &str) -> Connector {
+        Connector::load(name, Path::new("/nowhere")).expect("built-in connector")
+    }
+
+    #[test]
+    fn built_in_connectors_load() {
+        for (name, _) in BUILT_IN {
+            let connector = built_in(name);
+            assert_eq!(connector.name, name);
+            assert!(!connector.read.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_example_in_the_guide_works() {
+        let guide = include_str!("../../docs/CONNECTORS.md");
+        let blocks = guide.split("```toml\n").skip(1).filter_map(|block| block.split("```").next());
+        let example: Vec<_> = blocks.take(2).collect();
+        let connector =
+            Connector::parse("linear", &example.join("\n")).expect("the guide is right");
+        assert!(connector.reply.is_some());
+    }
+
+    #[test]
+    fn server_names_become_tool_names() {
+        assert_eq!(
+            built_in("clickup").full_tool_name("clickup_get_task"),
+            "mcp__claude_ai_ClickUp__clickup_get_task"
+        );
+    }
+
+    #[test]
+    fn links_must_point_to_the_app() {
+        let slack = built_in("slack");
+        for good in ["https://team.slack.com/archives/C1/p1?thread_ts=1.2", "https://slack.com/x"] {
+            assert_eq!(slack.trusted_link(good), Some(good));
+        }
+        for bad in [
+            "http://team.slack.com/x",
+            "https://slack.com.evil.example/x",
+            "https://evilslack.com/x",
+            "https://slack.com@evil.example/x",
+            "https://slack.com:8443/x",
+            "https://team.slack.com/$(reboot) x",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(slack.trusted_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn limited_tools_need_every_limit() {
+        let tool = built_in("clickup")
+            .read
+            .into_iter()
+            .find(|read| !read.only.is_empty())
+            .expect("a limited tool");
+        let allows = |input: Value| tool.allows(input.as_object().expect("object"));
+        assert!(allows(json!({"model": "notification_bundle", "operator": "list"})));
+        assert!(!allows(json!({"model": "task", "operator": "list"})));
+        assert!(!allows(json!({"model": "notification_bundle", "operator": "update"})));
+        assert!(!allows(json!({"operator": "list"})), "a missing argument is not allowed");
+    }
+
+    #[test]
+    fn the_template_loads_and_own_files_are_listed() {
+        Connector::parse("mine", TEMPLATE).expect("the template");
+        let dir = tempfile::tempdir().expect("a folder");
+        for file in ["mine.toml", "slack.toml", "notes.txt", "no good.toml"] {
+            fs::write(dir.path().join(file), TEMPLATE).expect("written");
+        }
+        assert_eq!(
+            Connector::available(dir.path()),
+            ["clickup", "slack", "circleback", "gmail", "mine"]
+        );
+    }
+
+    #[test]
+    fn names_cannot_leave_the_folder() {
+        assert!(Connector::load("../secrets", Path::new("/nowhere")).is_err());
+        assert!(Connector::load("unknown", Path::new("/nowhere")).is_err());
+    }
+}

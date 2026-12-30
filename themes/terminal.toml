@@ -1,0 +1,16 @@
+# The sixteen colours of your terminal, on its own background.
+label = "My terminal's colours"
+
+[colors]
+text = "reset"
+muted = "reset"
+faint = "darkgray"
+rule = "darkgray"
+selection = "reset"
+red = "red"
+green = "green"
+yellow = "yellow"
+blue = "blue"
+purple = "magenta"
+aqua = "cyan"
+orange = "yellow"

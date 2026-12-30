@@ -1,0 +1,335 @@
+//! What dialogs hold. `dialog_keys.rs` says what keys do in them, `view/dialogs.rs` how
+//! they look.
+
+use std::path::PathBuf;
+
+use crossterm::event::{KeyCode, KeyEvent};
+use jiff::Timestamp;
+
+use super::apps::AppsDialog;
+use super::line_editor::LineEditor;
+use super::settings::SettingsDialog;
+use crate::config::{OpenIn, SessionMode};
+use crate::connector::OutgoingReply;
+use crate::inbox::Item;
+use crate::session::LaunchOptions;
+
+/// The dialog on top of the inbox.
+#[derive(Debug)]
+pub enum Dialog {
+    /// Something to read.
+    Page {
+        /// What it is about.
+        page: Page,
+        /// First line that is shown.
+        scroll: u16,
+    },
+    /// Theme, icons and other settings.
+    Settings(Box<SettingsDialog>),
+    /// Which apps are read, and the prompts.
+    Apps(AppsDialog),
+    /// When the chosen items come back.
+    Snooze(SnoozeDialog),
+    /// The last look before a reply is sent.
+    Send(Box<SendDialog>),
+    /// How a session starts.
+    Session(SessionDialog),
+    /// Where a session works.
+    Folder(FolderDialog),
+    /// One line of text.
+    Text(TextDialog),
+}
+
+/// The pages that are only there to be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// All keys.
+    Help,
+    /// Connectors, limits and usage.
+    Sources,
+    /// What changed in this version and the ones before.
+    ChangeLog,
+    /// What Claude does, step by step.
+    Activity,
+}
+
+impl Page {
+    /// Scrolls to the end of a page, and stays there when it gets longer.
+    pub const END: u16 = u16::MAX;
+}
+
+/// When items come back.
+#[derive(Debug)]
+pub struct SnoozeDialog {
+    /// The items, as they were when the dialog opened.
+    pub items: Vec<Item>,
+    /// The choice that is marked, counted in [`Snooze::ALL`](crate::clock::Snooze::ALL).
+    pub choice: usize,
+}
+
+/// The last look before a reply is sent.
+#[derive(Debug)]
+pub struct SendDialog {
+    /// The item.
+    pub item_id: i64,
+    /// Where it goes, in words.
+    pub target: String,
+    /// The words.
+    pub text: String,
+    /// The time of the newest message that the person can know. See [`Item::newest`].
+    pub newest: Timestamp,
+    /// The place in the app, as the app names it.
+    pub address: String,
+    /// The exact call.
+    pub reply: OutgoingReply,
+    /// What the person should know first.
+    pub warnings: Vec<String>,
+    /// What is true about the work, whatever the reply says.
+    pub facts: Vec<String>,
+    /// The choice that is marked, counted in [`SendChoice::ALL`].
+    pub choice: usize,
+    /// The width that the text was wrapped to. With another one, reading starts again.
+    pub width: usize,
+    /// First line of the text that is shown.
+    pub scroll: u16,
+}
+
+/// What happens in [`SendDialog`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendChoice {
+    /// Send it. The item waits for an answer.
+    Wait,
+    /// Send it. The item stays in the inbox.
+    Keep,
+    /// Send it. The item is done.
+    Finish,
+    /// Do not send it yet.
+    Edit,
+}
+
+impl SendChoice {
+    /// Every choice, in the order of the dialog.
+    pub const ALL: [Self; 4] = [Self::Wait, Self::Keep, Self::Finish, Self::Edit];
+
+    /// The place of the only choice that sends nothing.
+    pub const EDIT: usize = 3;
+
+    /// The place of the choice that fits most likely.
+    ///
+    /// Work that is left keeps the item open. A question waits for its answer. Anything
+    /// else was an answer, and that settles it.
+    pub fn likely(item: &Item, reply: &str) -> usize {
+        let likely = if !item.is_settled_by_reply() {
+            Self::Keep
+        } else if reply.contains(['?', '？', '؟']) {
+            Self::Wait
+        } else {
+            Self::Finish
+        };
+        Self::ALL.iter().position(|choice| *choice == likely).unwrap_or(0)
+    }
+
+    /// The choice in words.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wait => "Send, and it's their turn",
+            Self::Keep => "Send, and I still have work here",
+            Self::Finish => "Send, and I'm done with it",
+            Self::Edit => "Edit it first",
+        }
+    }
+}
+
+/// How a session starts.
+#[derive(Debug)]
+pub struct SessionDialog {
+    /// The item.
+    pub item_id: i64,
+    /// The choices so far.
+    pub options: LaunchOptions,
+    /// The field that is marked.
+    pub field: SessionField,
+    /// It has not started yet. Later, its folder and mode are Claude Code's business.
+    pub is_new: bool,
+}
+
+/// The fields of [`SessionDialog`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionField {
+    Folder,
+    Worktree,
+    Mode,
+    OpenIn,
+    RemoteControl,
+}
+
+impl SessionField {
+    /// Every field, from top to bottom.
+    pub const ALL: [Self; 5] =
+        [Self::Folder, Self::Worktree, Self::Mode, Self::OpenIn, Self::RemoteControl];
+}
+
+impl SessionDialog {
+    /// The fields that can still be changed.
+    pub fn fields(&self) -> &'static [SessionField] {
+        const LATER: usize = 3;
+        if self.is_new { &SessionField::ALL } else { &SessionField::ALL[LATER..] }
+    }
+
+    /// Moves to another field.
+    pub fn move_by(&mut self, step: isize) {
+        self.field = cycle(self.fields(), self.field, step);
+    }
+
+    /// Changes the marked field to its next or previous value.
+    pub fn change_by(&mut self, step: isize) {
+        let options = &mut self.options;
+        match self.field {
+            SessionField::Folder => {}
+            SessionField::Worktree => options.worktree = !options.worktree,
+            SessionField::Mode => options.mode = cycle(&SessionMode::ALL, options.mode, step),
+            SessionField::OpenIn => options.open_in = cycle(&OpenIn::ALL, options.open_in, step),
+            SessionField::RemoteControl => options.remote_control = !options.remote_control,
+        }
+    }
+}
+
+/// Where a session works.
+#[derive(Debug)]
+pub struct FolderDialog {
+    /// The item.
+    pub item_id: i64,
+    /// Everything else about the session.
+    pub options: LaunchOptions,
+    /// What happens once the folder is chosen.
+    pub then: Then,
+    /// Filters the list, or is a path.
+    pub filter: LineEditor,
+    /// Folders to choose from.
+    pub folders: Vec<PathBuf>,
+    /// The choice that is marked, counted in [`FolderDialog::matches`].
+    pub choice: usize,
+}
+
+/// What follows the choice of a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    /// Open the session.
+    Open,
+    /// Prepare it in the background.
+    Prepare,
+    /// Go back to the other options.
+    ShowOptions,
+}
+
+impl FolderDialog {
+    /// The folders that fit what was typed.
+    pub fn matches(&self) -> Vec<&PathBuf> {
+        let words: Vec<_> = self.filter.text().split_whitespace().map(str::to_lowercase).collect();
+        self.folders
+            .iter()
+            .filter(|folder| {
+                let path = folder.to_string_lossy().to_lowercase();
+                words.iter().all(|word| path.contains(word))
+            })
+            .collect()
+    }
+
+    /// The folder that Enter picks: a typed path, or the marked entry.
+    pub fn picked(&self) -> Option<PathBuf> {
+        let typed = self.filter.text().trim();
+        if typed.starts_with(['/', '~']) {
+            let folder = crate::config::expand_home(typed);
+            if folder.is_dir() {
+                return Some(folder);
+            }
+        }
+        self.matches().get(self.choice).map(|folder| (*folder).clone())
+    }
+}
+
+/// One line of text.
+#[derive(Debug)]
+pub struct TextDialog {
+    /// What it is for.
+    pub purpose: Purpose,
+    /// The text.
+    pub editor: LineEditor,
+}
+
+/// What a [`TextDialog`] is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Purpose {
+    /// Rough words for a reply to this item.
+    Wish(i64),
+    /// A new note.
+    Note,
+    /// The name of a new app.
+    NewApp,
+}
+
+/// What a key means in a numbered list of choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    /// Mark this choice.
+    Mark(usize),
+    /// Take this choice.
+    Take(usize),
+}
+
+impl Menu {
+    /// Reads a key. `Enter` takes the marked choice, a number takes its own.
+    pub fn read(key: KeyEvent, choice: usize, count: usize) -> Option<Self> {
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => Some(Self::Mark(choice.saturating_sub(1))),
+            KeyCode::Down | KeyCode::Char('j') => {
+                Some(Self::Mark((choice + 1).min(count.saturating_sub(1))))
+            }
+            KeyCode::Enter => Some(Self::Take(choice)),
+            KeyCode::Char(c) => {
+                let number = usize::try_from(c.to_digit(10)?).ok()?;
+                (1..=count).contains(&number).then(|| Self::Take(number - 1))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The value `step` places away, starting again at the other end.
+pub fn cycle<T: Copy + PartialEq>(all: &[T], current: T, step: isize) -> T {
+    let at = all.iter().position(|value| *value == current).unwrap_or(0);
+    let count = all.len();
+    all[at.saturating_add(count).saturating_add_signed(step) % count]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cycling_wraps_around() {
+        assert_eq!(cycle(&[1, 2, 3], 3, 1), 1);
+        assert_eq!(cycle(&[1, 2, 3], 1, -1), 3);
+    }
+
+    #[test]
+    fn the_likely_choice_follows_the_words() {
+        use crate::inbox::{Kind, Step};
+        let mut item = Item::new("a", "1", "x", Kind::Mention, jiff::Timestamp::UNIX_EPOCH);
+        let likely = |item: &Item, reply| SendChoice::ALL[SendChoice::likely(item, reply)];
+        assert_eq!(likely(&item, "The voucher wins."), SendChoice::Finish);
+        assert_eq!(likely(&item, "Which one do you mean?"), SendChoice::Wait);
+        item.triage.coding = true;
+        item.triage.steps = vec![Step { text: "fix".into(), done: false }];
+        assert_eq!(likely(&item, "I'm on it."), SendChoice::Keep);
+    }
+
+    #[test]
+    fn numbers_beyond_the_menu_do_nothing() {
+        let key = |code| KeyEvent::from(code);
+        assert_eq!(Menu::read(key(KeyCode::Char('2')), 0, 3), Some(Menu::Take(1)));
+        assert_eq!(Menu::read(key(KeyCode::Char('4')), 0, 3), None);
+        assert_eq!(Menu::read(key(KeyCode::Char('0')), 0, 3), None);
+        assert_eq!(Menu::read(key(KeyCode::Down), 2, 3), Some(Menu::Mark(2)));
+    }
+}

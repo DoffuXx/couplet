@@ -1,0 +1,490 @@
+//! Dialogs come up from the bottom, so the item they are about stays visible.
+
+use std::path::Path;
+
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
+use unicode_width::UnicodeWidthStr;
+
+use super::{Hint, activity, hints, pages, rule, wrap};
+use crate::clock::{self, Snooze};
+use crate::config::IconSet;
+use crate::connector::MENTION;
+use crate::text::{clip, clip_start};
+use crate::tui::app::App;
+use crate::tui::apps::{AppsDialog, AppsRow};
+use crate::tui::dialog::{
+    Dialog, FolderDialog, Page, Purpose, SendChoice, SendDialog, SessionDialog, SessionField,
+    SnoozeDialog, TextDialog,
+};
+use crate::tui::line_editor::LineEditor;
+use crate::tui::settings::{SettingsDialog, SettingsField};
+use crate::tui::theme::{AUTO, Theme};
+
+/// Folders that are listed at once.
+const MAX_FOLDERS: usize = 8;
+
+/// Names that the send dialog lists.
+const MAX_NAMES: usize = 6;
+
+/// What a dialog shows.
+struct Sheet {
+    title: String,
+    /// Text that can be longer than the screen.
+    text: Vec<Line<'static>>,
+    /// Lines below the text that are always visible, such as the choices.
+    pinned: Vec<Line<'static>>,
+    hints: Vec<Hint>,
+    /// First line of the text that is shown.
+    scroll: u16,
+}
+
+pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let width = usize::from(area.width);
+    let room = width.saturating_sub(3).min(100);
+    if let Some(Dialog::Send(dialog)) = &mut app.dialog
+        && dialog.width != room
+    {
+        // The lines are others now, so the ones above may never have been on the screen.
+        (dialog.width, dialog.scroll) = (room, 0);
+    }
+    let Some(dialog) = &app.dialog else {
+        return;
+    };
+    let theme = app.theme;
+    let mut sheet = match dialog {
+        Dialog::Page { page, scroll } => {
+            let (title, text) = match page {
+                Page::Help => ("Keys", pages::help(app, room)),
+                Page::Sources => ("Sources and usage", pages::sources(app, room)),
+                Page::ChangeLog => ("What changed in Couplet", pages::change_log(theme, room)),
+                Page::Activity => ("What Claude is doing", activity::log(app, room)),
+            };
+            let is_log = *page == Page::Activity;
+            let mut hints = vec![("j k", "scroll"), ("Esc", "close")];
+            if is_log {
+                hints.push(("r", if app.check.is_some() { "stop the check" } else { "check" }));
+            }
+            Sheet {
+                title: title.into(),
+                text,
+                pinned: if is_log { activity::progress(app, room) } else { Vec::new() },
+                hints,
+                scroll: *scroll,
+            }
+        }
+        Dialog::Settings(dialog) => settings(app, dialog, room, usize::from(area.height)),
+        Dialog::Apps(dialog) => apps(app, dialog, room, usize::from(area.height)),
+        Dialog::Snooze(dialog) => snooze(app, dialog, room),
+        Dialog::Send(dialog) => send(theme, dialog, room, usize::from(area.height)),
+        Dialog::Session(dialog) => session(theme, dialog, room),
+        Dialog::Folder(dialog) => folder(theme, dialog, room, usize::from(area.height)),
+        Dialog::Text(dialog) => text(app, dialog, room, usize::from(area.height)),
+    };
+
+    // The dialog covers the place where problems are told.
+    if let Some(toast) = app.toast.as_ref().filter(|toast| toast.is_problem) {
+        let mark = Span::styled("! ", theme.bad());
+        let problem = wrap(&toast.text, room, vec![mark], theme.bad());
+        sheet.pinned.splice(0..0, problem);
+    }
+
+    // A rule, the title, a gap, the text, a gap, the pinned lines, a gap and the hints.
+    let count = |lines: &[Line<'_>]| u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let (text, pinned) = (count(&sheet.text), count(&sheet.pinned));
+    let gaps = 2 + u16::from(text > 0 && pinned > 0);
+    let fixed = pinned.saturating_add(3);
+    let has_gaps =
+        text.saturating_add(fixed + gaps) <= area.height || area.height >= fixed + gaps + 4;
+    let gap = u16::from(has_gaps);
+    let height = text.saturating_add(fixed + gaps * gap).min(area.height);
+    let shown = height.saturating_sub(fixed + gaps * gap).min(text);
+    let end = text - shown;
+    let scroll = sheet.scroll.min(end);
+
+    let area = Rect { y: area.bottom() - height, height, ..area };
+    let inside = Rect { x: area.x + 1, width: area.width - 1, ..area };
+    let at = |y: u16, height: u16| Rect { y: inside.y + y, height, ..inside }.intersection(inside);
+    frame.render_widget(Clear, area);
+    frame.render_widget(rule(theme.accent(), width), Rect { height: 1, ..area });
+    frame.render_widget(Line::styled(sheet.title, theme.strong()), at(1, 1));
+    let below = 2 + gap;
+    frame.render_widget(Paragraph::new(sheet.text).scroll((scroll, 0)), at(below, shown));
+    let is_readable = fixed <= area.height && (text == 0 || shown > 0);
+    let more = match end - scroll {
+        _ if !is_readable => None,
+        0 => None,
+        1 => Some("↓ 1 more line, Space shows it".into()),
+        count => Some(format!("↓ {count} more lines, Space shows them")),
+    };
+    let more = more.map(|more: String| Line::styled(more, theme.accent()));
+    if let Some(more) = more.clone().filter(|_| has_gaps) {
+        frame.render_widget(more, at(below + shown, 1));
+    }
+    let below = height.saturating_sub(1 + gap + pinned);
+    frame.render_widget(Clear, at(below, pinned));
+    frame.render_widget(Paragraph::new(sheet.pinned), at(below, pinned));
+    let last = match more {
+        _ if !is_readable => Line::styled("Make this window larger to read it", theme.warn()),
+        // Without a gap, this is the only line that covers no text.
+        Some(more) if !has_gaps => more,
+        _ => Line::from(hints(theme, &sheet.hints, width - 1)),
+    };
+    frame.render_widget(Clear, at(height - 1, 1));
+    frame.render_widget(last, at(height - 1, 1));
+    app.sizes.dialog_scroll_end = end;
+    app.sizes.dialog_page = if is_readable { shown } else { 0 };
+}
+
+fn apps(app: &App, dialog: &AppsDialog, width: usize, height: usize) -> Sheet {
+    let theme = app.theme;
+    let count = height.saturating_sub(8).max(1);
+    let start = (dialog.choice + 1).saturating_sub(count);
+    let rows = dialog.rows.iter().enumerate().skip(start).take(count);
+    let lines = rows.map(|(index, row)| {
+        let is_marked = index == dialog.choice;
+        let own = |is_own: &bool| if *is_own { "  your file" } else { "" };
+        let (name, aside) = match row {
+            AppsRow::App { name, is_on, is_own } => {
+                let mark = if *is_on { "[x]" } else { "[ ]" };
+                (format!("{mark} {name}"), own(is_own))
+            }
+            AppsRow::NewApp => ("  + New app".into(), ""),
+            AppsRow::Prompt { prompt, is_own } => {
+                (format!("    Prompt: {}", prompt.name()), own(is_own))
+            }
+        };
+        Line::from(vec![
+            Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
+            Span::styled(
+                clip(&name, width.saturating_sub(14)),
+                if is_marked { theme.strong() } else { theme.text() },
+            ),
+            Span::styled(aside, theme.faint()),
+        ])
+    });
+    Sheet {
+        title: "Apps and prompts".into(),
+        text: Vec::new(),
+        pinned: lines.collect(),
+        hints: vec![("Enter", "on or off"), ("e", "edit"), ("Esc", "close")],
+        scroll: 0,
+    }
+}
+
+fn settings(app: &App, dialog: &SettingsDialog, width: usize, height: usize) -> Sheet {
+    let theme = app.theme;
+    let place = |path: &Path| shown_path(path, width.saturating_sub(10));
+    let claude = match app.workspace.claude.binary() {
+        Ok(binary) => place(&binary),
+        Err(_) => format!("{} was not found", app.workspace.config.claude.command),
+    };
+    let mut text = Vec::new();
+    for (name, value) in [("Claude", claude), ("File", place(&app.workspace.paths.config_file()))] {
+        text.push(Line::from(vec![
+            Span::styled(format!("{name:<8}"), theme.faint()),
+            Span::styled(value, theme.muted()),
+        ]));
+    }
+    if height < text.len() + SettingsField::ALL.len() + 3 {
+        // The keys of this dialog change values, so there is none left for scrolling.
+        text.clear();
+    }
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    let (number, name) = dialog.theme();
+    let icons = match dialog.look.icons {
+        IconSet::Nerd => "Nerd Font",
+        IconSet::Plain => "plain, for every font",
+    };
+    let background = match (dialog.look.theme.as_str(), dialog.look.transparent) {
+        (AUTO, _) => "of the terminal, always with this theme",
+        (_, true) => "of the terminal",
+        (_, false) => "of the theme",
+    };
+    let theme_name = format!("{name}  ({number} of {})", dialog.themes.len());
+    let pinned = SettingsField::ALL
+        .into_iter()
+        .map(|field| {
+            let (name, value) = match field {
+                SettingsField::Theme => ("Theme", theme_name.as_str()),
+                SettingsField::Background => ("Background", background),
+                SettingsField::Icons => ("Icons", icons),
+                SettingsField::OpenIn => ("Sessions open in", dialog.open_in.label()),
+                SettingsField::Mode => ("New sessions", dialog.mode.label()),
+                SettingsField::Notify => ("Notifications", on_off(dialog.notify)),
+            };
+            choice(theme, field == dialog.field, name, value)
+        })
+        .collect();
+    Sheet {
+        title: "Settings".into(),
+        text,
+        pinned,
+        hints: vec![
+            ("h l", "change"),
+            ("Enter", "save"),
+            ("Esc", "cancel"),
+            ("e", "all settings in your editor"),
+        ],
+        scroll: 0,
+    }
+}
+
+/// A field of a dialog with its value.
+fn choice(theme: Theme, is_marked: bool, name: &str, value: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
+        Span::styled(format!("{name:<18}"), theme.muted()),
+        Span::styled(value.to_owned(), if is_marked { theme.strong() } else { theme.text() }),
+    ])
+}
+
+fn snooze(app: &App, dialog: &SnoozeDialog, width: usize) -> Sheet {
+    let lines = Snooze::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, snooze)| {
+            let mut line =
+                option(app.theme, index, dialog.choice, &format!("{:<18}", snooze.label()));
+            let moment =
+                clock::moment(snooze.until(&app.now, app.workspace.config.morning), &app.now);
+            line.push_span(Span::styled(moment, app.theme.faint()));
+            line
+        })
+        .collect();
+    let title = match dialog.items.as_slice() {
+        [item] => format!("When should {} come back?", item.short_name()),
+        many => format!("When should these {} come back?", many.len()),
+    };
+    Sheet {
+        title: clip(&title, width),
+        text: Vec::new(),
+        pinned: lines,
+        hints: vec![("1 to 4", "pick"), ("Enter", "take it"), ("Esc", "cancel")],
+        scroll: 0,
+    }
+}
+
+fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet {
+    let reply = &dialog.reply;
+    let mut lines = Vec::new();
+    for line in wrap(&reply.preview, width.saturating_sub(2), Vec::new(), theme.text()) {
+        let mut spans = vec![Span::styled("│ ", theme.accent())];
+        let text: String = line.spans.into_iter().map(|span| span.content).collect();
+        spans.extend(with_mentions(theme, &text));
+        lines.push(Line::from(spans));
+    }
+
+    // What matters most comes first, because a small window cuts off the end.
+    let mut pinned = Vec::new();
+    for warning in &dialog.warnings {
+        let mark = Span::styled("! ", theme.warn());
+        pinned.extend(wrap(warning, width, vec![mark], theme.warn()));
+    }
+    let names: Vec<_> = reply
+        .notifies
+        .iter()
+        .take(MAX_NAMES)
+        .map(|person| format!("{} ({})", person.name, person.id))
+        .collect();
+    let notifies = match (names.as_slice(), reply.notifies.len()) {
+        ([], _) => "Mentions nobody".to_owned(),
+        (names, all) if all > names.len() => {
+            format!("Mentions {} and {} more", names.join(", "), all - names.len())
+        }
+        (names, _) => format!("Mentions {}", names.join(", ")),
+    };
+    // The last look at who gets a notification, so it may not look like small print.
+    let style = if names.is_empty() { theme.muted() } else { theme.accent() };
+    pinned.extend(wrap(&notifies, width, Vec::new(), style));
+    // Facts are good to know, but the reply has to be readable. Next to them it needs the
+    // address, the choices, five lines around it all, and two lines for itself.
+    let room = height.saturating_sub(pinned.len() + SendChoice::ALL.len() + 9);
+    for fact in dialog.facts.iter().take(room) {
+        pinned.push(Line::styled(clip(fact, width), theme.muted()));
+    }
+    pinned.push(Line::styled(clip(&dialog.address, width), theme.faint()));
+    pinned.push(Line::default());
+    let choices = SendChoice::ALL.iter().enumerate();
+    pinned.extend(choices.map(|(index, it)| option(theme, index, dialog.choice, it.label())));
+    let does = match SendChoice::ALL.get(dialog.choice) {
+        Some(SendChoice::Edit) => "edit",
+        _ => "send",
+    };
+    Sheet {
+        title: format!("Send this to {}?", dialog.target),
+        text: lines,
+        pinned,
+        hints: vec![("Enter", does), ("Esc", "don't send"), ("1 to 4", "choose")],
+        scroll: dialog.scroll,
+    }
+}
+
+/// Colours the names that will be notified, so nobody takes a name for a word.
+fn with_mentions(theme: Theme, text: &str) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(MENTION.0) {
+        let (name, after) = after.split_once(MENTION.1).unwrap_or((after, ""));
+        spans.push(Span::styled(before.to_owned(), theme.text()));
+        spans.push(Span::styled(name.to_owned(), theme.accent()));
+        rest = after;
+    }
+    spans.push(Span::styled(rest.to_owned(), theme.text()));
+    spans
+}
+
+fn session(theme: Theme, dialog: &SessionDialog, width: usize) -> Sheet {
+    let options = &dialog.options;
+    let on_off = |on: bool| if on { "yes" } else { "no" }.to_owned();
+    let lines = dialog
+        .fields()
+        .iter()
+        .flat_map(|field| {
+            let (name, value) = match field {
+                SessionField::Folder => {
+                    ("Folder", shown_path(&options.folder, width.saturating_sub(17)))
+                }
+                SessionField::Worktree => ("Separate copy", on_off(options.worktree)),
+                SessionField::Mode => ("Claude", options.mode.label().to_owned()),
+                SessionField::OpenIn => ("Opens in", options.open_in.label().to_owned()),
+                SessionField::RemoteControl => ("Also on phone", on_off(options.remote_control)),
+            };
+            let is_marked = *field == dialog.field;
+            let style = if is_marked { theme.strong() } else { theme.text() };
+            let first = vec![
+                Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
+                Span::styled(format!("{name:<15}"), theme.muted()),
+            ];
+            wrap(&value, width, first, style)
+        })
+        .collect();
+    if dialog.is_new {
+        return Sheet {
+            title: "How should the session start?".into(),
+            text: Vec::new(),
+            pinned: lines,
+            hints: vec![
+                ("←→", "change"),
+                ("Enter", "start"),
+                ("b", "in the background"),
+                ("Esc", "cancel"),
+            ],
+            scroll: 0,
+        };
+    }
+    let folder = shown_path(&options.folder, width.saturating_sub(30));
+    let text = format!("It stays in {folder}, where it was started.");
+    Sheet {
+        title: "How should the session open?".into(),
+        text: wrap(&text, width, Vec::new(), theme.muted()),
+        pinned: lines,
+        hints: vec![("←→", "change"), ("Enter", "open"), ("Esc", "cancel")],
+        scroll: 0,
+    }
+}
+
+fn folder(theme: Theme, dialog: &FolderDialog, width: usize, height: usize) -> Sheet {
+    let mut lines = field(theme, &dialog.filter, width, "type to filter, or a path");
+    lines.push(Line::default());
+    let matches = dialog.matches();
+    let count = MAX_FOLDERS.min(height.saturating_sub(8)).max(1);
+    let start = (dialog.choice + 1).saturating_sub(count);
+    for (index, folder) in matches.iter().enumerate().skip(start).take(count) {
+        let is_marked = index == dialog.choice;
+        let style = if is_marked { theme.strong() } else { theme.text() };
+        lines.push(Line::from(vec![
+            Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
+            Span::styled(shown_path(folder, width.saturating_sub(2)), style),
+        ]));
+    }
+    if matches.is_empty() {
+        lines.push(Line::styled("  No folder like that. Type a full path", theme.muted()));
+    }
+    Sheet {
+        title: "Which folder is this work in?".into(),
+        text: Vec::new(),
+        pinned: lines,
+        hints: vec![("↑↓", "pick"), ("Enter", "use it"), ("Esc", "cancel")],
+        scroll: 0,
+    }
+}
+
+fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
+    let (title, empty, does) = match dialog.purpose {
+        Purpose::Wish(id) => {
+            let item = app.item_by_id(id);
+            let title = match item.map(|item| item.from.as_str()) {
+                Some(from) if !from.is_empty() => format!("What do you want to say to {from}?"),
+                _ => "What do you want to say?".into(),
+            };
+            (title, "rough words are enough", "Claude writes it")
+        }
+        Purpose::Note => ("What do you want to remember?".into(), "one line", "add it"),
+        Purpose::NewApp => ("What is the app called?".into(), "such as linear", "write its file"),
+    };
+    let mut lines = field(app.theme, &dialog.editor, width, empty);
+    // The end of a long text stays visible, because that is where people type.
+    let room = height.saturating_sub(5).max(1);
+    lines.drain(..lines.len().saturating_sub(room));
+    Sheet {
+        title,
+        text: Vec::new(),
+        pinned: lines,
+        hints: vec![("Enter", does), ("Esc", "cancel")],
+        scroll: 0,
+    }
+}
+
+/// A folder the way people write it, cut at its start when it is long.
+fn shown_path(folder: &Path, width: usize) -> String {
+    let home = std::env::home_dir().and_then(|home| Some(folder.strip_prefix(home).ok()?.into()));
+    let path = match home {
+        Some(rest) => Path::new("~").join::<std::path::PathBuf>(rest),
+        None => folder.to_path_buf(),
+    };
+    clip_start(&path.display().to_string(), width)
+}
+
+/// A text field that grows with its text.
+fn field(theme: Theme, editor: &LineEditor, width: usize, empty: &str) -> Vec<Line<'static>> {
+    let (before, after) = editor.split();
+    let mark = Span::styled("❯ ", theme.accent());
+    if before.is_empty() && after.is_empty() {
+        return vec![Line::from(vec![
+            mark,
+            Span::styled("▏", theme.accent()),
+            Span::styled(empty.to_owned(), theme.faint()),
+        ])];
+    }
+    // Wrapped by columns and not by words, so the cursor never jumps.
+    let room = width.saturating_sub(2).max(8);
+    let mut lines = vec![vec![mark]];
+    let mut used = 0;
+    let mut push = |text: String, style| {
+        let width = text.width();
+        if used + width > room {
+            lines.push(vec!["  ".into()]);
+            used = 0;
+        }
+        used += width;
+        if let Some(line) = lines.last_mut() {
+            line.push(Span::styled(text, style));
+        }
+    };
+    before.chars().for_each(|c| push(c.into(), theme.text()));
+    push("▏".into(), theme.accent());
+    after.chars().for_each(|c| push(c.into(), theme.text()));
+    lines.into_iter().map(Line::from).collect()
+}
+
+fn option(theme: Theme, index: usize, choice: usize, label: &str) -> Line<'static> {
+    let is_marked = index == choice;
+    Line::from(vec![
+        Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
+        Span::styled(format!("{}. ", index + 1), theme.muted()),
+        Span::styled(label.to_owned(), if is_marked { theme.strong() } else { theme.text() }),
+    ])
+}

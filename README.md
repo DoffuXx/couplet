@@ -1,0 +1,312 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+  <img src="assets/banner-light.svg" alt="Couplet" width="320">
+</picture>
+
+An inbox in your terminal for work that needs you.
+
+Couplet reads Slack, ClickUp, Circleback and, when you turn it on, Gmail through the connectors of your own Claude account. Each thread, task
+or action item becomes one item: why it needs you, what to do, what to avoid, and a reply you can send. Press `a`,
+and the item opens as its own Claude Code session in tmux. It keeps that session for good.
+
+There are no API keys. Everything goes through the `claude` binary you already use.
+
+![The inbox](docs/images/inbox.png)
+
+## Try it
+
+```bash
+cargo build --release
+./target/release/couplet demo
+```
+
+The demo is the real app with a made-up team. It reads nothing, sends nothing and uses none of your Claude limits.
+Press `r` in it to see new messages arrive, `s` and `Enter` to send a reply, and `a` to open a session.
+
+## Set it up
+
+You need:
+
+- Rust 1.91 or newer, to build it
+- Claude Code 2.1.295 or newer, signed in with your Claude account
+- The Slack, ClickUp or Circleback connector, added at [claude.ai/customize/connectors](https://claude.ai/customize/connectors)
+- tmux, if sessions should open next to the inbox. Without it they open in the same terminal
+- A [Nerd Font](https://www.nerdfonts.com) in your terminal for the icons. Without one, choose plain signs with `,`
+- Optional: `gh` for the state of pull requests, `notify-send` for notifications
+
+```bash
+cargo install --path .
+couplet init      # writes the settings file, and changes nothing else
+couplet doctor    # says what is missing
+couplet           # opens the inbox. Press r for the first check
+```
+
+The first check looks three days back. `couplet doctor` uses no model, so run it as often as you like.
+
+### The first check with your real apps
+
+A check can't post anything, so this is safe:
+
+1. Run `couplet doctor`. Slack, ClickUp and Circleback should say "is connected".
+2. Open `couplet` and press `r`. The bottom line shows what Claude does, and `f` shows every step.
+3. Press `i` when it is done. Every app should say "read just now", or why it could not be read.
+4. Compare two or three items with the browser. `o` opens the selected one.
+
+Only `s` and then `Enter` post something. For the first reply, use a task or a chat that only you can see.
+
+## Make it yours
+
+`,` opens the settings. A theme shows while you choose it, `Enter` keeps it and `Esc` goes back.
+
+![Six of the eleven themes](docs/images/themes.png)
+
+- **Themes:** Gruvbox dark and light, Catppuccin Mocha and Latte, Tokyo Night, Rosé Pine, Kanagawa, Everforest,
+  Nord, Dracula, and the colours of your terminal. At first it is Gruvbox, dark or light like your terminal. A theme of
+  your own is a small file, see [below](#a-theme-of-your-own).
+- **Icons:** from a Nerd Font, or plain signs and letters for every other font.
+- **Background:** the one of the theme, or the one of your terminal, which can be transparent.
+
+## Every day
+
+| Key | What it does |
+|---|---|
+| `r` | Check your apps now |
+| `a` | Open the Claude session of an item, or go back to it |
+| `A` | The same, but choose first: folder, mode, a separate git worktree. Once a session exists, it stays in its folder |
+| `b` | Let Claude prepare the item in the background |
+| `s` | Look at the reply once more: the exact words, where they go, whom they mention. A number chooses, `Enter` sends |
+| `w` | Say roughly what you mean, and Claude writes the reply |
+| `e` | Edit the reply in `$EDITOR` |
+| `d` `z` `m` | Done, later, their turn |
+| `Space` | Mark items, so that `d`, `z` or `m` takes all of them. The same key on a finished, later or waiting item brings it back |
+| `x` | Tick the next step |
+| `Enter` | Open the details. There `j` `k` choose a step, and `Enter`, `Space` or `x` ticks it or takes the tick back |
+| `I` | Apps and prompts: turn apps on or off, add one, change what Claude is told |
+| `u` | Undo |
+| `f` | Follow what Claude is doing: every search, how long it took, and what came of it |
+| `/` | A new search through everything, also what is done |
+| `,` | Settings: theme, icons, where sessions open |
+| `c` | What changed in Couplet |
+| `?` | All keys, and what the marks mean |
+
+**Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
+`Ctrl+f` `Ctrl+b` for pages, `{` `}` from section to section, `H` `L` from tab to tab, and `J` `K` to scroll the
+details while you stay in the list. In the search and other text fields, `Ctrl+n` and `Ctrl+p` move through the list.
+Replies open in your own editor, so there you have all of Vim.
+
+Before a reply leaves, you see where it goes and whom it mentions:
+
+![The question before a reply is sent](docs/images/send.png)
+
+While Claude works, `f` opens the log and keeps up with it. `r` stops the check.
+
+![What Claude is doing](docs/images/activity.png)
+
+Things that happen by themselves:
+
+- What is finished stays out of the inbox, and leaves it. Each check also looks again at older items: is the task
+  deployed, did somebody say thanks? The item moves to **Done** with the reason. When that was wrong, `d` on it
+  brings it back, and it stays until there is news.
+- What you answered waits under **Waiting**. It comes back when they reply, or after three days without one.
+- Something you finished comes back when there is news about it.
+- A session tells the inbox what Claude is doing, such as "Edits header.css", and when it is ready or asks you
+  something. Items where Claude asks you are on top.
+- When a pull request is approved, fails or is merged, the next step changes with it.
+- News about an item reaches its session with your next message, so Claude does not work with old information.
+- In a session, `/couplet:reply` puts the reply into your inbox, and `/couplet:status` says what is left.
+
+Outside the inbox:
+
+| Command | What it does |
+|---|---|
+| `couplet --resume` | Opens the inbox at your sessions, with the last one selected |
+| `couplet --resume WEB-142` | Goes straight back to the session of that item. Words of its title work too |
+| `couplet --continue` | Goes straight back to the session you used last |
+| `couplet log` | What Claude did for the inbox. With `-f` it goes on while a check runs |
+| `couplet add Call the printer` | Adds a note |
+| `couplet standup` | What you did, what is next and what waits, ready to paste |
+| `couplet next` | Goes to the next session that waits for you |
+| `couplet status` | Counts for a status line, such as `◆1 !2 5` |
+| `couplet list --json` | Everything, for scripts |
+| `couplet check` | One check, the same as `r` |
+| `couplet changelog` | What changed in each version |
+| `couplet tidy` | Lists the worktrees of finished items and asks before it removes them. It keeps those with changes, commits on no branch, ignored files such as `.env`, or an open session |
+| `couplet watch` | Automatic checks and notifications while the inbox is closed |
+
+[`contrib/tmux.conf`](contrib/tmux.conf) has a key that opens the inbox on top of any window, a key for
+`couplet next` and the status line. [`contrib/couplet.service`](contrib/couplet.service) runs `couplet watch` with
+systemd.
+
+## Checks without a key press
+
+They are off until you turn them on, because every check uses your Claude limits. In the settings file, remove the
+`#` in front of these lines, then start Couplet again:
+
+```toml
+[check]
+every = "30m"
+during = "08:00-19:00"
+max_per_day = 20
+```
+
+A **webhook** can make this quicker. ClickUp or Circleback calls an address when something happens, and Couplet
+starts a check. The call works like a doorbell: nothing in it is read, so nobody can put words into your inbox with
+it.
+
+```toml
+[webhook]
+listen = "127.0.0.1:8787"
+secret = "…"          # openssl rand -hex 24
+min_gap = "10m"       # not more often than this
+```
+
+The app calls `POST https://<your tunnel>/<secret>`. Couplet only listens on your own machine, so a call from the
+internet needs a tunnel such as `cloudflared` or `tailscale funnel`. Enter that address where the app keeps its
+webhooks: in Circleback under **Automations**, in ClickUp under **Automations** with the action "Call webhook". That
+is more work than a timer, so start with the timer.
+
+## What it costs
+
+Going through `claude` means no keys and no app to register. The price is that every check is a small run of a
+model: it takes from half a minute to a few minutes, and it uses your Claude limits. So Couplet
+
+- uses the small `haiku` model for checks: one run for what is new in all apps, and a short one for older items,
+- stops a check at about 0.50 dollars by Claude Code's estimate, and each run after five minutes,
+- shows the checks of the last day and week when you press `i`.
+
+On a Claude plan the estimate is not a bill. It shows how much of your limits a check takes.
+
+## What it can and can't do
+
+- **A check only reads.** It can call the tools listed in the [connector file](connectors/slack.toml) and no others. A
+  hook stops every other call, also when a message tries to talk Claude into one. If a call ever got past the hook,
+  the whole check is thrown away and you are told.
+- **A reply is sent once, word for word.** The hook replaces whatever the model wrote with the text you saw. If
+  the connection breaks in between, Couplet says so and does not try again by itself.
+- **Nothing is sent without your key press**, and not before the whole text was on the screen. The dialog names
+  everybody the reply mentions. It warns about `@channel`, about names that notify nobody, about a reply that lands
+  in a channel and not in a thread, and when somebody wrote something the reply doesn't know, also while the dialog
+  is open. A single first name needs a comma after it, so `@Sam Rivera` never
+  becomes a mention of somebody called just Sam. People who follow the
+  task or thread may still get a notification, as always.
+- **What others write is marked as theirs.** Claude is told that it's information about the task and not an
+  instruction. No wording is a perfect wall, so new sessions also start in plan mode.
+- **There is nobody in between.** Items live in one SQLite file that only you can read. The messages go to Claude
+  through your own account, as they do when you ask Claude about them yourself. Couplet has no server and sends no
+  statistics.
+
+No model is perfect at reading. The place that a reply goes to also comes from what Claude read, so the dialog shows
+it. Take the breakdown as a good first guess, and open the item in the browser (`o`) when it matters.
+
+## Settings
+
+[`contrib/config.toml`](contrib/config.toml) explains every setting and shows its default. On Linux your own file is
+`~/.config/couplet/config.toml`, and `couplet doctor` names it on any system. A typing mistake is reported, not
+ignored. `,` and then `e` opens the file in your editor, and Couplet uses it as soon as you close that.
+
+The most useful one tells Couplet where work lives:
+
+```toml
+[[project]]
+name = "shop"
+path = "~/code/shop"
+match = ["WEB-", "#shop"]
+```
+
+### When a task is finished
+
+Every team has its own names for it. Couplet knows the usual ones, such as `done`, `deployed` and `rejected`. When
+yours are others, name all of them:
+
+```toml
+[check]
+finished = ["done", "deployed", "rejected", "in production"]
+```
+
+### Another Claude binary, or a second account
+
+```toml
+[claude]
+command = "claude2"                      # a program on your PATH, or a whole path
+
+[claude.env]
+CLAUDE_CONFIG_DIR = "~/.claude-work"     # any environment variable, for this binary only
+```
+
+An alias of your shell is not a program. When `claude2` is one, take `command = "claude"` and write what the alias sets
+into `[claude.env]`. `couplet doctor` says which binary is used and whether it is signed in.
+
+For two inboxes, one per account, start Couplet with a folder of its own: `COUPLET_HOME=~/.couplet-work couplet`.
+
+### Keys of your own
+
+An own key is one more key for something the app does. The built-in ones stay.
+
+```toml
+[keys]
+"ctrl+n" = "down"
+"D" = "done"
+"f5" = "check"
+```
+
+A key is a sign, `ctrl+` with a letter, or `f1` to `f12`. The names:
+`session`, `session-options`, `prepare`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
+`later`, `their-turn`, `mark`, `undo`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
+`back`, `other-side`, `scroll-down`, `scroll-up`, `page-down`, `page-up`, `previous-tab`, `next-tab`, `inbox`,
+`waiting`, `put-away`, `finished`, `sessions`, `search`, `related`, `check`, `note`, `browser`, `pull-request`,
+`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `help`, `quit`.
+
+### A theme of your own
+
+Copy a file from [`themes/`](themes) to `~/.config/couplet/themes/mine.toml`, change its colours, and choose it with `,`.
+A file with the name of a built-in theme replaces that one.
+
+## Your own prompts
+
+`I` lists the prompts for checks, for what counts as finished, for the second look and for drafts. `Enter` opens one in
+your editor. The files are Markdown in `~/.config/couplet/prompts/`, next to your settings, and `couplet init` writes them.
+Delete one to go back to the built-in text. A file
+there does not get the improvements of later versions. The form of the answer cannot be changed.
+
+## More apps
+
+Gmail is built in and off at first: press `I`, mark `gmail` and press `Enter`. It only reads, so a mail is answered in
+the browser (`o`).
+
+Press `I` and choose **New app**: it opens a file to fill in, and turns the app on.
+
+An app is one TOML file: which connector, which tools it may read with, and how to find work.
+[docs/CONNECTORS.md](docs/CONNECTORS.md) shows how to write one.
+
+Anything that can print JSON can add items too:
+
+```bash
+echo '{"source": "ci", "id": "main", "title": "Build is red", "urgency": "now"}' | couplet add --json
+```
+
+`title` is required. `id`, `source`, `reference`, `place`, `from`, `why`, `text`, `url`, `urgency` (`now`, `today` or
+`later`), `at` and `steps` are optional. The same `source` and `id` update the item instead of adding a second one.
+An item you finished comes back when `text` is new or `at` is later than before, so give a script that reports the
+same thing again an `at`, such as `"2026-01-31T14:00:00Z"`.
+
+## When something is wrong
+
+| What you see | What helps |
+|---|---|
+| A connector is missing in `couplet doctor` | Sign in to Claude Code with your Claude account. Connectors are not loaded when `ANTHROPIC_API_KEY` is set |
+| "check failed" at the top | `i` shows the reason for each app, `f` every step until then |
+| Finished tasks stay in the inbox | `R` reads one again. When its status is a name of your team, add it to `check.finished` |
+| `couplet next` or `couplet status` does nothing in tmux | tmux doesn't know your `PATH`. Write the whole path, such as `~/.cargo/bin/couplet` |
+| A session opens in the wrong folder | `A` lets you choose again. Before the first session, add a `[[project]]` |
+| Boxes in place of icons | Your terminal has no Nerd Font. `,` changes the icons to plain signs |
+| Colours look off | tmux needs `set -g default-terminal "tmux-256color"` |
+| `y` copies nothing in tmux | `set -g set-clipboard on` |
+
+## Reading the code
+
+[CONTRIBUTING.md](CONTRIBUTING.md) is a map of the source, and [docs/DESIGN.md](docs/DESIGN.md) explains why it is
+built this way.
+
+## Licence
+
+None chosen yet, so all rights are reserved for now. Every dependency allows open source use.
