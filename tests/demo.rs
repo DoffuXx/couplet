@@ -182,6 +182,66 @@ fn a_reply_is_sent_once_and_only_after_the_question() {
 }
 
 #[test]
+fn words_after_a_refused_key_never_act_on_the_inbox() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "h", "o", "s", "t", "i", "n", "g", "Enter"]);
+    terminal.press(&["w", "r", "e", "m", "i", "n", "d", "Space", "d"]);
+    terminal.sees("no place for a reply");
+    terminal.press(&["Enter", "Escape"]);
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn a_secret_is_told_before_it_is_sent() {
+    let edit = "echo 'password: hunter2' > \"$1\"";
+    let Some(terminal) = Terminal::open_with_editor(120, 40, edit) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "e"]);
+    terminal.sees("hunter2");
+    terminal.press(&["s"]);
+    terminal.sees("holds a password");
+    terminal.sees("❯ 4. Edit it first");
+}
+
+#[test]
+fn a_command_is_found_by_its_words() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&[":", "t", "h", "e", "m", "e", "Enter"]);
+    terminal.sees("Background");
+    terminal.press(&["Escape", ":", "q", "Enter"]);
+    terminal.ends();
+}
+
+#[test]
+fn an_item_comes_back_when_the_person_says() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "v", "o", "u", "c", "h", "Enter", "z", "5"]);
+    terminal.press(&["2", "d", "Enter"]);
+    terminal.sees("Back ");
+    terminal.sees("Later 2");
+}
+
+#[test]
+fn the_next_waiting_session_opens_also_when_it_was_only_prepared() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "w", "i", "n", "s", "Enter", "b"]);
+    terminal.sees("Shall I go on?");
+    let names = || {
+        let output = terminal.tmux(&["list-windows", "-t", "demo", "-F", "#{window_name}"]);
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    for name in ["web-138", "which-discount"] {
+        terminal.press(&["N"]);
+        let started = Instant::now();
+        while !names().contains(name) {
+            assert!(started.elapsed() < PATIENCE, "no {name} in {}", names());
+            thread::sleep(Duration::from_millis(50));
+        }
+        terminal.tmux(&["select-window", "-t", "demo:0"]);
+        thread::sleep(Duration::from_millis(300));
+    }
+}
+
+#[test]
 fn keys_still_work_after_the_editor() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
     terminal.press(&["/", "v", "o", "u", "c", "h", "e", "r", "Enter", "e"]);
@@ -565,4 +625,28 @@ fn steps_are_ticked_in_the_details() {
     terminal.wait("a tick", |screen| screen.matches('■').count() > before.matches('■').count());
     terminal.press(&["Enter"]);
     terminal.wait("no tick", |screen| screen.matches('■').count() == before.matches('■').count());
+}
+
+#[test]
+fn claude_is_told_the_next_thing_from_the_inbox() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    // WEB-138 asks for a permission, and that is only given where it can be seen.
+    terminal.press(&["T"]);
+    terminal.sees("so you see what you allow");
+    terminal.press(&["Escape", "/", "v", "o", "u", "c", "h", "Enter", "a"]);
+    thread::sleep(Duration::from_millis(800));
+    terminal.tmux(&["select-window", "-t", "demo:0"]);
+    terminal.sees("your turn");
+    terminal.press(&["T", "g", "o", "Enter"]);
+    terminal.sees("Edits header.css");
+    terminal.sees("The next step is ready");
+}
+
+#[test]
+fn the_order_can_be_turned_around() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let is_first = |screen: &str, one: &str, other: &str| screen.find(one) < screen.find(other);
+    terminal.wait("newest", |it| is_first(it, "Which discount", "Access to the photo"));
+    terminal.press(&["O"]);
+    terminal.wait("oldest", |it| is_first(it, "Access to the photo", "Which discount"));
 }

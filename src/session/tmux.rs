@@ -60,7 +60,8 @@ pub(super) fn open(
     tag: &Tag,
     command: &[OsString],
 ) -> Result<()> {
-    let mut args: Vec<OsString> = match resolve(place) {
+    let place = resolve(place);
+    let mut args: Vec<OsString> = match place {
         OpenIn::Below => ["split-window", "-v"].map(OsString::from).to_vec(),
         OpenIn::Window => ["new-window", "-n", name].map(OsString::from).to_vec(),
         OpenIn::Right | OpenIn::Auto => ["split-window", "-h"].map(OsString::from).to_vec(),
@@ -81,6 +82,8 @@ pub(super) fn open(
     args.extend_from_slice(command);
     let pane = run(&args)?;
     run(["set-option", "-p", "-t", pane.trim(), TAG_OPTION, &tag.0])?;
+    // Only a help, and an older tmux knows no `-d`.
+    let _ = show_way_back(place);
     Ok(())
 }
 
@@ -92,20 +95,33 @@ pub(super) fn focus_item(tag: &Tag) -> Result<bool> {
     }
 }
 
-/// Goes to the first of these panes, or to the one after it when it is in front already.
-/// Says `false` when none of them is open.
-pub fn focus_next(tags: &[Tag]) -> Result<bool> {
-    let panes = panes()?;
-    let open: Vec<_> = tags
-        .iter()
-        .filter_map(|tag| panes.iter().find(|pane| pane.tag.as_ref() == Some(tag)))
-        .collect();
+/// The tag of the pane that is in front, when it is one of ours.
+pub fn current_tag() -> Result<Option<Tag>> {
     let current = run(["display-message", "-p", "#{pane_id}"])?;
-    let after = open.iter().position(|pane| pane.id == current.trim()).map_or(0, |at| at + 1);
-    match open.get(after).or(open.first()) {
-        Some(pane) => focus(&pane.id).map(|()| true),
-        None => Ok(false),
-    }
+    Ok(panes()?.into_iter().find(|pane| pane.id == current.trim()).and_then(|pane| pane.tag))
+}
+
+/// Says for a moment how to get back to the pane that this one was opened from. Whoever never
+/// used tmux on purpose would look for it in vain.
+fn show_way_back(place: OpenIn) -> Result<()> {
+    let prefix = run(["show-options", "-gqv", "prefix"])?;
+    let key = if place == OpenIn::Window { "l" } else { ";" };
+    let prefix = prefix.trim().replace("C-", "Ctrl+");
+    run(["display-message", "-d", "6000", &format!("Back to the inbox: {prefix}, then {key}")])
+        .map(drop)
+}
+
+/// Types a line into the pane of an item, as if the person had done it there. Says `false`
+/// when it has no pane.
+///
+/// Only for the person's own words. `-l` sends them as letters, so none of them is a key.
+pub(super) fn type_into(tag: &Tag, line: &str) -> Result<bool> {
+    let Some(pane) = panes()?.into_iter().find(|pane| pane.tag.as_ref() == Some(tag)) else {
+        return Ok(false);
+    };
+    run(["send-keys", "-t", &pane.id, "-l", "--", line])?;
+    run(["send-keys", "-t", &pane.id, "Enter"])?;
+    Ok(true)
 }
 
 /// Closes every pane of one inbox. Only the demo does that, because its sessions make no

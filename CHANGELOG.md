@@ -1,5 +1,41 @@
 # Change log
 
+## 0.3.0
+
+Six people with different days used the app in three rounds. This is what they asked for.
+
+### New
+
+- `:` or `Ctrl+p` finds a command by its words and runs it, such as `:theme`.
+- `N` goes to the next Claude session that waits for you.
+- `T` tells Claude the next thing without leaving the inbox.
+- `.` lists only what is new since you were away, and `O` puts the oldest first.
+- The details say what a session left uncommitted, such as "3 files, +40 -2".
+- `z` takes a time of your own: `17:30`, `fri`, `thu 14:00`, `3d`.
+- `V` selects the whole list, and `b` prepares everything that is selected.
+- `couplet log --sent` prints every reply that was posted, word for word.
+- `couplet forget` deletes an item and everything about it.
+- `couplet standup` says the status of each item, once. `--links` adds links, `--days 0` is only today.
+- A reply that seems to hold a password gets a warning, and so does an answer to a suspicious message.
+
+### Changed
+
+- Page keys go through the list while you are in it. `J` and `K` still scroll the details.
+- Sections say how many items they have. A search says what is done, later or their turn.
+- A session that is ready shows Claude's last words in the list.
+- The send dialog shows the last message, and `w` shows what you answer.
+- With items selected, keys for a single item say so and do nothing.
+- Without `$EDITOR`, replies open in nano when it is there.
+- The help starts with five keys and what the marks mean.
+
+### Fixed
+
+- After "no place for a reply", the words you type no longer act on the inbox.
+- `couplet next` reaches sessions that were prepared with `b`, and skips finished items.
+- `couplet --continue` and `--resume WEB-142` leave no second inbox in your shell.
+- After an item leaves the list, the next key no longer acts on the details of another one.
+- On a terminal that does not say whether it is light or dark, the app takes the terminal's own colours.
+
 ## 0.2.0
 
 ### Also new

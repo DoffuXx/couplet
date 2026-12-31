@@ -6,27 +6,44 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Session, SessionStatus};
+use crate::inbox::{Item, Session, SessionStatus, State, find};
 use crate::process::output_within;
-use crate::session::{self, Tag};
+use crate::session;
 use crate::text;
 use crate::workspace::Workspace;
 
 /// How long git may take.
 const LIMIT: Duration = Duration::from_secs(30);
 
-/// Goes to the pane of the next session that waits for the person.
+/// Goes to the next session that waits for the person, and opens it when it has no pane yet.
 pub fn next(workspace: &Workspace) -> Result<()> {
     if !session::is_inside_tmux() {
         return Err(Error::other("Going to a session needs tmux"));
     }
-    let items = workspace.store.items()?;
-    let asking = items.iter().filter(|item| item.session_asks_you());
-    let ready = items.iter().filter(|item| item.session_is_your_turn());
-    let tags: Vec<_> =
-        asking.chain(ready).map(|item| Tag::new(&workspace.paths, item.id)).collect();
-    if !session::focus_next(&tags)? {
+    if workspace.open_next_session(None)?.is_none() {
         println!("No session waits for you");
+    }
+    Ok(())
+}
+
+/// Deletes an item and everything that is written down about it, after a question.
+pub fn forget(workspace: &Workspace, name: &str) -> Result<()> {
+    let items = workspace.store.items()?;
+    let item = find(&items, name)?;
+    println!("{}", format!("{} {}", item.reference, item.title).trim());
+    println!("  {} messages, the reply, and what the log says about it", item.messages.len());
+    if item.session.as_ref().is_some_and(|session| session.status != SessionStatus::Closed) {
+        return Err(Error::other("Its session is still open. Close it first"));
+    }
+    if item.session.is_some() {
+        println!("  Its Claude session stays in Claude Code. Delete it there");
+    }
+    if item.state == State::Open && workspace.connector_of(item).is_some() {
+        println!("  It is still open here, so a check can bring it back");
+    }
+    if confirm("Delete it here for good?")? {
+        workspace.store.forget(item)?;
+        println!("✓ Deleted");
     }
     Ok(())
 }
@@ -144,7 +161,7 @@ fn git(folder: &Path, args: &[&str]) -> Result<String> {
 
 fn confirm(question: &str) -> Result<bool> {
     if !io::stdin().is_terminal() {
-        println!("Run it in a terminal to remove them");
+        println!("Run it in a terminal to answer that");
         return Ok(false);
     }
     print!("{question} [y/N] ");

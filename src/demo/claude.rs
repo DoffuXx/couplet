@@ -299,6 +299,12 @@ fn talk(id: &str, name: &str, first: &str) -> Result<()> {
     let paths = Paths::discover()?;
     let report = |event: &str, words: &str| report(&paths, id, event, "", words);
     report("SessionStart", "")?;
+    let item = Store::open(&paths.database())?.item_of_session(id)?;
+    let last_words = item.and_then(|item| item.session).map_or(String::new(), |it| it.last_words);
+    if last_words.contains("May I") {
+        // The real one shows its question again too, and still waits for the answer.
+        report("PermissionRequest", "")?;
+    }
     println!("\x1b[1m{}\x1b[0m\n", if name.is_empty() { "Resumed session" } else { name });
     println!(
         "This is the demo, so no Claude is running here. In the real app, Claude Code opens in"
@@ -307,11 +313,8 @@ fn talk(id: &str, name: &str, first: &str) -> Result<()> {
     if !first.starts_with("--") {
         println!("\x1b[2m> {first}\x1b[0m\n");
     }
-    let item = Store::open(&paths.database())?.item_of_session(id)?;
-    if let Some(session) = item.and_then(|item| item.session)
-        && !session.last_words.is_empty()
-    {
-        println!("{}\n", session.last_words);
+    if !last_words.is_empty() {
+        println!("{last_words}\n");
     }
     println!("Type something to see the inbox follow along, or exit to close.");
     loop {

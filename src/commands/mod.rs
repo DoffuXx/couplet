@@ -27,7 +27,7 @@ pub use hook::hook;
 pub use init::init;
 pub use list::{list, status};
 pub use log::log;
-pub use sessions::{next, tidy};
+pub use sessions::{forget, next, tidy};
 pub use standup::standup;
 
 /// Time between two looks at a request to end.

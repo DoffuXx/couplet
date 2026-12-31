@@ -37,7 +37,10 @@ pub fn render(item: &Item) -> String {
     let triage = &item.triage;
     let next = item.next_step();
     if !triage.why.is_empty() || !next.is_empty() {
-        let _ = writeln!(out, "\n## What is asked\n\n{}\n\nNext step: {next}", triage.why);
+        let _ = writeln!(out, "\n## What is asked\n\n{}", triage.why);
+    }
+    if !next.is_empty() {
+        let _ = writeln!(out, "\nNext step: {next}");
     }
     if !triage.steps.is_empty() {
         out.push_str("\n## Breakdown\n\n");

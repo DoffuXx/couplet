@@ -86,6 +86,79 @@ impl Snooze {
     }
 }
 
+/// Reads a moment that somebody typed: `45m`, `2h`, `3d`, `17:30`, `fri`, `fri 14:00`,
+/// `tomorrow 8:00` or `2026-03-14`. A day without a time means its morning.
+///
+/// Nothing when it is no moment, or one that is over.
+pub fn parse_moment(text: &str, now: &ZonedDateTime, morning: Time) -> Option<Timestamp> {
+    let text = text.trim().to_lowercase();
+    if let Some((at, unit)) = text.char_indices().next_back()
+        && let Ok(count) = text[..at].trim().parse::<i64>()
+        && count > 0
+    {
+        return match unit {
+            'm' => now.checked_add(count.minutes()).ok(),
+            'h' => now.checked_add(count.hours()).ok(),
+            'd' => now
+                .date()
+                .checked_add(count.days())
+                .ok()?
+                .to_datetime(morning)
+                .to_zoned_datetime(now.time_zone().clone())
+                .ok(),
+            _ => None,
+        }
+        .map(|at| at.timestamp());
+    }
+    let read_time = |text: &str| {
+        let (hour, minute) = text.split_once(':')?;
+        Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
+    };
+    let (day, time) = match text.split_once(' ') {
+        Some((day, time)) => (day, Some(read_time(time.trim())?)),
+        None => (text.as_str(), None),
+    };
+    let today = now.date();
+    let on = |date: jiff::civil::Date, time: Time| {
+        let at = date.to_datetime(time).to_zoned_datetime(now.time_zone().clone()).ok()?;
+        (at.timestamp() > now.timestamp()).then(|| at.timestamp())
+    };
+    if time.is_none()
+        && let Some(time) = read_time(day)
+    {
+        // A time that is over today means tomorrow.
+        return on(today, time).or_else(|| on(today.tomorrow().ok()?, time));
+    }
+    let date = match day {
+        "today" => today,
+        "tomorrow" => today.tomorrow().ok()?,
+        _ if let Some(weekday) = read_weekday(day) => {
+            let days = match today.weekday().until(weekday) {
+                0 => 7,
+                days => days,
+            };
+            today.checked_add(i64::from(days).days()).ok()?
+        }
+        _ => day.parse().ok()?,
+    };
+    on(date, time.unwrap_or(morning))
+}
+
+/// Reads `fri` or `friday`.
+fn read_weekday(text: &str) -> Option<Weekday> {
+    const NAMES: [(&str, Weekday); 7] = [
+        ("monday", Weekday::Monday),
+        ("tuesday", Weekday::Tuesday),
+        ("wednesday", Weekday::Wednesday),
+        ("thursday", Weekday::Thursday),
+        ("friday", Weekday::Friday),
+        ("saturday", Weekday::Saturday),
+        ("sunday", Weekday::Sunday),
+    ];
+    let is_name = text.len() >= 3;
+    NAMES.into_iter().find(|(name, _)| is_name && name.starts_with(text)).map(|(_, day)| day)
+}
+
 /// A daily range such as `08:00-19:00`. It may run past midnight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hours {
@@ -159,6 +232,31 @@ mod tests {
         let evening = at("2026-03-28T23:30[Europe/Paris]");
         // The clocks change that night, and nine is still nine.
         assert_eq!(moment(Snooze::Tomorrow.until(&evening, MORNING), &evening), "tomorrow 09:00");
+    }
+
+    #[test]
+    fn a_typed_moment_is_understood() {
+        // A Wednesday.
+        let now = at("2026-03-04T12:00[UTC]");
+        let read = |text: &str| parse_moment(text, &now, MORNING).map(|at| moment(at, &now));
+        for (text, expected) in [
+            ("45m", "today 12:45"),
+            ("2h", "today 14:00"),
+            ("2d", "Fri 09:00"),
+            ("17:30", "today 17:30"),
+            ("8:00", "tomorrow 08:00"),
+            ("Fri", "Fri 09:00"),
+            ("thu 14:00", "tomorrow 14:00"),
+            ("wednesday", "Mar 11 09:00"),
+            ("tomorrow 8:15", "tomorrow 08:15"),
+            ("2026-03-14 10:00", "Mar 14 10:00"),
+        ] {
+            assert_eq!(read(text).as_deref(), Some(expected), "{text}");
+        }
+        for wrong in ["", "soon", "today 9:00", "fri 25:00", "0m", "-2h", "2025-01-01", "fr", "é"]
+        {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

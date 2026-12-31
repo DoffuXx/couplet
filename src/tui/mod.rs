@@ -53,7 +53,7 @@ const REDRAW_AFTER: Duration = Duration::from_secs(20);
 
 /// Looks for mistakes in the settings that only the screen would find.
 pub fn check_settings(config: &Config, paths: &Paths) -> Result<()> {
-    Theme::load(&config.look, &paths.themes_dir(), false)?;
+    Theme::load(&config.look, &paths.themes_dir(), None)?;
     Keymap::new(&config.keys)?;
     Ok(())
 }
@@ -71,6 +71,9 @@ pub fn run(workspace: Workspace, start: &Start, is_popup: bool) -> Result<()> {
     let mut app = App::new(workspace, reports, events, is_popup)?;
     // Before the screen opens, so a name that fits nothing is told in the shell.
     app.start_at(start)?;
+    if app.closing == Closing::Now {
+        return Ok(());
+    }
     let mut screen = Screen::open()?;
     let mut is_dirty = true;
     let mut last_draw = Instant::now();

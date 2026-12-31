@@ -77,6 +77,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Some(Command::Log(args)) => commands::log(&workspace, &args)?,
                 Some(Command::Next) => commands::next(&workspace)?,
                 Some(Command::Tidy) => commands::tidy(&workspace)?,
+                Some(Command::Forget(args)) => commands::forget(&workspace, &args.item.join(" "))?,
                 Some(Command::Pane(args)) => commands::pane(&workspace, &args)?,
                 Some(_) => unreachable!("handled above"),
             }

@@ -8,16 +8,17 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::Style;
 
-use super::dialog::{Dialog, Page, Purpose, cycle};
+use super::dialog::{CommandsDialog, Dialog, Page, Purpose, cycle};
 use super::icons;
 use super::jobs::{JobReport, Jobs};
 use super::keys::{Action, Keymap};
 use super::line_editor::LineEditor;
-use super::rows::Row;
+use super::rows::{Row, View};
 use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
 use crate::claude::Prompt;
 use crate::claude::{Cancel, Doing, ListedSession};
+use crate::clock;
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
 use crate::engine::{CheckReport, Engine, News, Trigger};
@@ -31,6 +32,10 @@ use crate::workspace::Workspace;
 const READ_AFTER: Duration = Duration::from_millis(1500);
 /// Without a key for this long, nobody may be looking.
 const AWAY_AFTER: Duration = Duration::from_mins(1);
+/// Without a key for this long, the person comes back and wants to know what is new.
+const BACK_AFTER: Duration = Duration::from_mins(5);
+/// Name in the database of the moment of the last key.
+const LAST_HERE: &str = "last_here";
 /// How long a message stays at the bottom.
 const TOAST_FOR: Duration = Duration::from_secs(5);
 /// Errors stay longer, because they ask for something.
@@ -213,6 +218,10 @@ pub struct App {
     pub(super) tab: Tab,
     pub(super) rows: Vec<Row>,
     pub(super) selected: Option<Target>,
+    /// Which entries of the tab are listed, and how.
+    pub(super) view: View,
+    /// What came in after this is new to the person.
+    pub(super) away_since: Timestamp,
     /// Items that the next `d`, `z` or `m` is for.
     pub(super) marked: BTreeSet<i64>,
     pub(super) side: Side,
@@ -240,6 +249,8 @@ pub struct App {
     pub(super) request: Option<Request>,
     pub(super) closing: Closing,
     pub(super) undo: Vec<Undo>,
+    /// The item whose session the key for the next one went to.
+    pub(super) last_visit: Option<i64>,
     pub(super) jobs: Jobs,
     /// Where the engine reports to.
     events: Sender<News>,
@@ -255,6 +266,8 @@ pub struct App {
 impl Drop for App {
     /// Work that nobody waits for any more must not go on using Claude.
     fn drop(&mut self) {
+        let now = Timestamp::now().as_second().to_string();
+        let _ = self.workspace.store.remember(LAST_HERE, &now);
         self.cancel_check();
         self.jobs.stop();
     }
@@ -287,6 +300,8 @@ impl App {
             tab: Tab::Inbox,
             rows: Vec::new(),
             selected: None,
+            view: View::default(),
+            away_since: Timestamp::now(),
             marked: BTreeSet::new(),
             side: Side::List,
             scroll: 0,
@@ -305,6 +320,7 @@ impl App {
             request: None,
             closing: Closing::No,
             undo: Vec::new(),
+            last_visit: None,
             jobs: Jobs::new(reports),
             events,
             engine: None,
@@ -315,7 +331,12 @@ impl App {
             workspace,
         };
         app.restart_engine()?;
+        let last = app.workspace.store.setting(LAST_HERE)?;
+        if let Some(last) = last.and_then(|it| Timestamp::from_second(it.parse().ok()?).ok()) {
+            app.away_since = last;
+        }
         app.reload()?;
+        app.welcome_back();
         app.greet()?;
         app.report_problem(mistake.map_or(Ok(()), Err));
         Ok(app)
@@ -328,6 +349,15 @@ impl App {
         self.check.take_if(|check| check.cancel.is_none());
         self.engine = Some(Engine::start(&self.workspace, self.events.clone())?);
         Ok(())
+    }
+
+    /// Says how much came in while nobody looked.
+    fn welcome_back(&mut self) {
+        let count = self.count_news();
+        if count > 0 {
+            let since = clock::moment(self.away_since, &self.now);
+            self.say(format!("{count} new since {since}. Press . to see only those"));
+        }
     }
 
     /// Says once that there is a new version, and always that something is wrong.
@@ -412,7 +442,13 @@ impl App {
 
     /// Handles a key.
     pub fn handle_key(&mut self, key: KeyEvent) {
+        let away = self.last_key.elapsed();
         self.last_key = Instant::now();
+        let is_back = away >= BACK_AFTER;
+        if is_back {
+            self.away_since = SignedDuration::try_from(away)
+                .map_or(self.away_since, |away| Timestamp::now() - away);
+        }
         // Terminals send Esc and a quick next key as Alt and that key. Without this, the
         // second key would still go to the dialog that Esc was meant to close.
         // In a text field, it can also be a letter that was typed with Alt by accident, and
@@ -454,6 +490,9 @@ impl App {
             self.keys.action(key).map_or(Ok(()), |action| self.act(action))
         };
         self.report_problem(result);
+        if is_back && self.toast.is_none() {
+            self.welcome_back();
+        }
     }
 
     /// The text field that has the cursor.
@@ -461,6 +500,8 @@ impl App {
         match &self.dialog {
             Some(Dialog::Text(dialog)) => Some(&dialog.editor),
             Some(Dialog::Folder(dialog)) => Some(&dialog.filter),
+            Some(Dialog::Commands(dialog)) => Some(&dialog.filter),
+            Some(Dialog::Snooze(dialog)) => dialog.typed.as_ref(),
             Some(_) => None,
             None => self.search.as_ref().filter(|_| self.is_typing_search),
         }
@@ -490,6 +531,12 @@ impl App {
         match &mut self.dialog {
             Some(Dialog::Text(dialog)) => dialog.editor.insert(text),
             Some(Dialog::Folder(dialog)) => dialog.filter.insert(text),
+            Some(Dialog::Commands(dialog)) => dialog.filter.insert(text),
+            Some(Dialog::Snooze(dialog)) => {
+                if let Some(typed) = &mut dialog.typed {
+                    typed.insert(text);
+                }
+            }
             None if self.is_typing_search => {
                 if let Some(search) = &mut self.search {
                     search.insert(text);
@@ -501,7 +548,7 @@ impl App {
     }
 
     /// Does what a key stands for.
-    fn act(&mut self, action: Action) -> Result<()> {
+    pub(super) fn act(&mut self, action: Action) -> Result<()> {
         match action {
             Action::Up => self.step(-1),
             Action::Down => self.step(1),
@@ -526,12 +573,26 @@ impl App {
             Action::PreviousTab => self.show(cycle(&Tab::ALL, self.tab, -1)),
             Action::Search => {
                 // Marks on items that a search hides would be a surprise.
-                self.marked.clear();
+                if !self.marked.is_empty() {
+                    self.say(format!("{} no longer selected", self.marked.len()));
+                    self.marked.clear();
+                }
                 self.search = Some(LineEditor::default());
                 self.is_typing_search = true;
                 self.side = Side::List;
             }
             Action::Help => self.dialog = Some(Dialog::Page { page: Page::Help, scroll: 0 }),
+            Action::Commands => {
+                self.dialog = Some(Dialog::Commands(CommandsDialog::default()));
+            }
+            Action::NextSession => return self.go_to_next_session(),
+            Action::MarkAll => self.mark_all(),
+            Action::News => self.show_news(),
+            Action::Order => {
+                self.view.is_reversed = !self.view.is_reversed;
+                self.arrange();
+                self.say(if self.view.is_reversed { "Oldest first" } else { "Newest first" });
+            }
             Action::Sources => {
                 self.dialog = Some(Dialog::Page { page: Page::Sources, scroll: 0 });
             }

@@ -75,6 +75,9 @@ pub struct Item {
     /// Its app says too that it is finished. When its status changes there, it is open again.
     #[serde(default)]
     pub is_over_in_app: bool,
+    /// When it came into this inbox, or came back with news.
+    #[serde(default)]
+    pub arrived_at: Option<Timestamp>,
     /// The person took it back after it was finished, so only news can finish it again.
     #[serde(default)]
     pub stays_open: bool,
@@ -321,6 +324,9 @@ pub struct Session {
     /// The tool that Claude is using, such as `Edits header.css`. Empty between two turns.
     #[serde(default)]
     pub doing: String,
+    /// What is not committed in its folder after its last turn, such as `3 files, +40 -2`.
+    #[serde(default)]
+    pub changes: String,
 }
 
 /// What a session is doing.
@@ -353,6 +359,7 @@ impl Session {
             pid: None,
             used_at: now,
             doing: String::new(),
+            changes: String::new(),
         }
     }
 
@@ -453,6 +460,7 @@ impl Item {
             seen_at: None,
             tried_at: None,
             is_over_in_app: false,
+            arrived_at: None,
             stays_open: false,
         }
     }
@@ -505,13 +513,15 @@ impl Item {
         self.note = "Could not confirm that your reply was posted".into();
     }
 
-    /// The most useful line under its title: what Claude asks, why it came back, why it
-    /// matters, or where it is from.
+    /// The most useful line under its title: what Claude asks, why it came back, what Claude
+    /// said last, why it matters, or where it is from.
     pub fn headline(&self) -> &str {
-        let question = self.session.as_ref().filter(|_| self.session_asks_you());
+        let words = self.session.as_ref().map_or("", |session| last_sentence(&session.last_words));
+        let is_ready = self.state == State::Open && self.session_is_your_turn();
         [
-            question.map_or("", |session| last_sentence(&session.last_words)),
+            if self.session_asks_you() { words } else { "" },
             &self.note,
+            if is_ready { words } else { "" },
             &self.triage.why,
             &self.triage.next_step,
             &self.place,
@@ -534,6 +544,14 @@ impl Item {
     /// The newest message somebody else wrote.
     pub fn last_from_others(&self) -> Option<&Message> {
         self.messages.iter().rev().find(|message| !message.mine)
+    }
+
+    /// Whose turn it is once the person put it away as "their turn".
+    pub fn waits_for(&self) -> String {
+        match self.from.as_str() {
+            "" => String::new(),
+            from => format!("You wait for {from}"),
+        }
     }
 
     /// Whether a status from the app is another one than the last.
@@ -587,6 +605,12 @@ impl Item {
     /// Whether Claude finished its turn in an open session, so there is something to read.
     pub fn session_is_your_turn(&self) -> bool {
         self.session.as_ref().is_some_and(|session| session.status == SessionStatus::YourTurn)
+    }
+
+    /// Whether its session waits for the person: with a question, or because a turn is over.
+    /// A finished item asks for nothing any more.
+    pub fn session_waits(&self) -> bool {
+        !self.is_done() && (self.session_asks_you() || self.session_is_your_turn())
     }
 
     /// The tool that Claude uses in its session right now. Empty when it uses none.
@@ -653,7 +677,7 @@ mod tests {
 
     #[test]
     fn an_item_of_the_first_version_can_be_read() {
-        let new = ["seen_at", "tried_at", "is_over_in_app", "stays_open"];
+        let new = ["seen_at", "tried_at", "is_over_in_app", "arrived_at", "stays_open"];
         let known = item(1, "WEB-1", "Header");
         let mut old = serde_json::to_value(&known).expect("json");
         for field in new {

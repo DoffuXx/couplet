@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use super::LOOK_EVERY;
 use crate::cli::LogArgs;
 use crate::error::Result;
-use crate::inbox::{Activity, ActivityKind};
+use crate::inbox::{Activity, ActivityKind, SentReply};
 use crate::process::end_signals;
 use crate::workspace::Workspace;
 
@@ -20,6 +20,16 @@ const RECENT: usize = 200;
 pub fn log(workspace: &Workspace, args: &LogArgs) -> Result<()> {
     let is_ending = end_signals()?;
     let mut out = io::stdout().lock();
+    if args.sent {
+        let sent = workspace.store.sent(args.lines)?;
+        for reply in &sent {
+            writeln!(out, "{}", receipt(reply))?;
+        }
+        if sent.is_empty() {
+            writeln!(out, "Nothing was sent yet")?;
+        }
+        return Ok(());
+    }
     let mut last = 0;
     let mut lines = workspace.store.activity(args.lines)?;
     loop {
@@ -39,6 +49,14 @@ pub fn log(workspace: &Workspace, args: &LogArgs) -> Result<()> {
         thread::sleep(LOOK_EVERY);
         lines = workspace.store.activity(RECENT)?;
     }
+}
+
+/// A posted reply with everything that tells where it went.
+fn receipt(reply: &SentReply) -> String {
+    let at = reply.at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S");
+    let link = if reply.url.is_empty() { String::new() } else { format!("  {}", reply.url) };
+    let text = reply.text.replace('\n', "\n    ");
+    format!("{at}  {}  {}{link}\n    {text}", reply.target, reply.address)
 }
 
 /// `17:42:13    ClickUp  filter tasks, assignees me  2.1s`

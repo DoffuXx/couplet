@@ -102,18 +102,20 @@ pub struct Theme {
     /// The signs next to words.
     pub icons: &'static Icons,
     /// The background of the terminal is light, whatever the theme is.
-    pub is_terminal_light: bool,
+    pub is_terminal_light: Option<bool>,
 }
 
 impl Theme {
     /// The look that the settings ask for. `dir` holds the themes of the user, and
-    /// `is_light` says what the background of the terminal is like.
-    pub fn load(look: &Look, dir: &Path, is_light: bool) -> Result<Self> {
+    /// `is_light` says what the background of the terminal is like, when it is known.
+    pub fn load(look: &Look, dir: &Path, is_light: Option<bool>) -> Result<Self> {
         let is_auto = look.theme == AUTO;
-        let name = match () {
-            () if is_auto && is_light => "gruvbox-light",
-            () if is_auto => "gruvbox-dark",
-            () => &look.theme,
+        let name = match is_light {
+            _ if !is_auto => &look.theme,
+            Some(true) => "gruvbox-light",
+            Some(false) => "gruvbox-dark",
+            // Its own colours can be read on it, whatever it is.
+            None => "terminal",
         };
         let mut colors = read(name, dir)?.colors;
         if look.transparent || is_auto {
@@ -284,10 +286,20 @@ fn read(name: &str, dir: &Path) -> Result<ThemeFile> {
 
 /// Asks the terminal whether its background is light. Most answer at once. Without an answer it is taken
 /// for a dark one.
-pub fn is_terminal_light() -> bool {
+pub fn is_terminal_light() -> Option<bool> {
     let mut options = QueryOptions::default();
     options.timeout = Duration::from_millis(300);
-    theme_mode(options).is_ok_and(|mode| mode == ThemeMode::Light)
+    match theme_mode(options) {
+        Ok(mode) => Some(mode == ThemeMode::Light),
+        // Some terminals do not answer, and some of those say it here: `15;0` is dark.
+        Err(_) => std::env::var("COLORFGBG").ok().and_then(|colors| is_light_index(&colors)),
+    }
+}
+
+/// Reads the background of `COLORFGBG`, a number of the 16 basic colours.
+fn is_light_index(colors: &str) -> Option<bool> {
+    let background: u8 = colors.rsplit(';').next()?.parse().ok()?;
+    Some(matches!(background, 7 | 9..=15))
 }
 
 /// Whether exact colours arrive. tmux takes them from everybody, and turns them into what its

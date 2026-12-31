@@ -48,7 +48,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect, is_tall: bool) {
                 if place > 0 && is_tall {
                     lines.push(Line::default());
                 }
-                lines.push(Line::styled(format!(" {title}"), app.theme.section()));
+                let after = &app.rows[place + 1..];
+                let count = after.iter().take_while(|it| !matches!(it, Row::Section(_))).count();
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {title}"), app.theme.section()),
+                    Span::styled(format!("  {count}"), app.theme.faint()),
+                ]));
             }
             Row::Item(index) => {
                 let entry = item_lines(app, &app.items[*index], is_selected, width);
@@ -140,6 +145,16 @@ fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<
         let is_busy = session.status == SessionStatus::Working && !session.doing.is_empty();
         let label = if is_busy { &session.doing } else { session.status.label() };
         right.push(Span::styled(format!("{} ", clip(label, width / 2)), style));
+    }
+    if app.search.is_some() {
+        // A search finds everything, and `d` on a finished item opens it again.
+        let place = match item.state {
+            State::Open => "",
+            State::Waiting { .. } => "their turn ",
+            State::Snoozed { .. } => "later ",
+            State::Done { .. } => "done ",
+        };
+        right.push(Span::styled(place, theme.good()));
     }
     let taken: usize = right.iter().map(Span::width).sum();
     let (headline, style) = match app.search_hit(item) {

@@ -3,7 +3,7 @@
 //! Claude names it when it reads the item. Facts that came later know better: a pull
 //! request that was approved, or a step that is ticked.
 
-use super::item::{Item, PullRequest, PullState};
+use super::item::{Item, PullRequest, PullState, State};
 
 impl Item {
     /// The next step, or nothing when there is none.
@@ -13,6 +13,10 @@ impl Item {
     pub fn next_step(&self) -> String {
         if self.session_asks_you() {
             return "Answer Claude in its session".into();
+        }
+        if matches!(self.state, State::Waiting { .. }) {
+            // "Answer Aisha" would be wrong right after the person did that.
+            return String::new();
         }
         let asked_at =
             self.messages.iter().filter(|it| it.asks_me && !it.mine).map(|it| it.at).max();
@@ -81,5 +85,7 @@ mod tests {
         assert_eq!(item.next_step(), "two", "the question is newer");
         item.pull_requests[0].moved_at = Timestamp::from_second(3).ok();
         assert_eq!(item.next_step(), "Tell Sam that #8 is merged");
+        item.state = State::Waiting { since: Timestamp::UNIX_EPOCH };
+        assert_eq!(item.next_step(), "", "it is their turn");
     }
 }

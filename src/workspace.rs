@@ -3,12 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use crate::claude::Claude;
-use crate::config::Config;
+use crate::config::{Config, OpenIn};
 use crate::connector::{Connector, ReplyRules};
 use crate::error::Result;
 use crate::inbox::{Item, Store};
 use crate::paths::{Paths, create_private_dir};
-use crate::session::{LaunchOptions, Sessions};
+use crate::session::{self, LaunchOptions, Sessions, Tag};
 
 /// Settings, connectors, the inbox and the `claude` binary.
 #[derive(Debug)]
@@ -87,6 +87,32 @@ impl Workspace {
             mode: self.config.claude.session_mode,
             open_in: self.config.tmux.open,
         }
+    }
+
+    /// Goes to the session that waits for the person: those that ask before those that are
+    /// ready, and the one after it when one of them is in front already. From the inbox, `last`
+    /// is the one that this key went to before, so pressing it again visits all of them. A
+    /// session that was prepared in the background gets a window. Returns where it went.
+    pub fn open_next_session(&self, last: Option<i64>) -> Result<Option<i64>> {
+        let items = self.store.items()?;
+        let mut waiting: Vec<_> = items.iter().filter(|item| item.session_waits()).collect();
+        waiting.sort_by_key(|item| (!item.session_asks_you(), item.id));
+        let current = session::current_tag()?;
+        let is_last = |item: &&Item| match &current {
+            Some(tag) => Tag::new(&self.paths, item.id) == *tag,
+            None => last == Some(item.id),
+        };
+        let after = waiting.iter().position(is_last).map_or(0, |at| at + 1);
+        let Some(item) = waiting.get(after).or(waiting.first()) else {
+            return Ok(None);
+        };
+        let Some(folder) = self.known_folder(item)? else {
+            return Ok(None);
+        };
+        let options =
+            LaunchOptions { open_in: OpenIn::Window, ..self.launch_options(item, folder) };
+        self.sessions().open(item, &options)?;
+        Ok(Some(item.id))
     }
 
     /// Folders to choose from: the projects of the settings, the current folder, and what

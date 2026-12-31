@@ -38,6 +38,19 @@ pub enum Dialog {
     Folder(FolderDialog),
     /// One line of text.
     Text(TextDialog),
+    /// Every command, found by its words.
+    Commands(CommandsDialog),
+    /// Why a key did nothing. It takes the keys that were meant for a text field.
+    Notice(String),
+}
+
+/// The commands to choose from.
+#[derive(Debug, Default)]
+pub struct CommandsDialog {
+    /// Filters the list.
+    pub filter: LineEditor,
+    /// The choice that is marked, counted in [`commands`](super::keys::commands).
+    pub choice: usize,
 }
 
 /// The pages that are only there to be read.
@@ -63,8 +76,11 @@ impl Page {
 pub struct SnoozeDialog {
     /// The items, as they were when the dialog opened.
     pub items: Vec<Item>,
-    /// The choice that is marked, counted in [`Snooze::ALL`](crate::clock::Snooze::ALL).
+    /// The choice that is marked, counted in [`Snooze::ALL`](crate::clock::Snooze::ALL). The
+    /// one after them is a moment that the person types.
     pub choice: usize,
+    /// The moment that is being typed.
+    pub typed: Option<LineEditor>,
 }
 
 /// The last look before a reply is sent.
@@ -74,6 +90,8 @@ pub struct SendDialog {
     pub item_id: i64,
     /// Where it goes, in words.
     pub target: String,
+    /// The title of the item, because a place alone can be that of another one.
+    pub title: String,
     /// The words.
     pub text: String,
     /// The time of the newest message that the person can know. See [`Item::newest`].
@@ -266,6 +284,8 @@ pub enum Purpose {
     Note,
     /// The name of a new app.
     NewApp,
+    /// The next line for the session of this item.
+    Tell(i64),
 }
 
 /// What a key means in a numbered list of choices.

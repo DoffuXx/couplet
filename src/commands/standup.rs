@@ -8,7 +8,7 @@ use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use crate::cli::StandupArgs;
 use crate::error::Result;
-use crate::inbox::{Item, LogEntry, LogKind, State, Urgency};
+use crate::inbox::{Item, LogEntry, LogKind, PullState, State, Urgency};
 use crate::workspace::Workspace;
 
 /// Items in the part about what is next.
@@ -24,7 +24,7 @@ pub fn standup(workspace: &Workspace, args: &StandupArgs) -> Result<()> {
         .to_zoned_datetime(now.time_zone().clone())
         .map_or(Timestamp::UNIX_EPOCH, |midnight| midnight.timestamp());
     let log = workspace.store.log_since(since)?;
-    let text = render(&log, &workspace.store.items()?);
+    let text = render(&log, &workspace.store.items()?, args.links);
     write!(io::stdout(), "{}", if text.is_empty() { "Nothing to tell yet\n" } else { &text })?;
     Ok(())
 }
@@ -38,10 +38,11 @@ fn days_back(today: Weekday) -> u16 {
     }
 }
 
-fn render(log: &[LogEntry], items: &[Item]) -> String {
-    let mut done: Vec<(String, Vec<&str>)> = Vec::new();
+/// One bullet for each item, in the part where it stands now: what is still open is not done,
+/// however much was done for it.
+fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
+    let mut worked: Vec<(&LogEntry, Vec<&str>)> = Vec::new();
     for entry in log {
-        let line = label(&entry.name, &entry.title);
         let what = match entry.kind {
             LogKind::Done => "done",
             LogKind::Closed => "closed in the app",
@@ -49,30 +50,67 @@ fn render(log: &[LogEntry], items: &[Item]) -> String {
             LogKind::Session => "worked on it",
             LogKind::Merged => "merged",
         };
-        match done.iter_mut().find(|(known, _)| *known == line) {
+        match worked.iter_mut().find(|(known, _)| known.item_id == entry.item_id) {
             Some((_, kinds)) if kinds.contains(&what) => {}
             Some((_, kinds)) => kinds.push(what),
-            None => done.push((line, vec![what])),
+            None => worked.push((entry, vec![what])),
         }
     }
-    let done = done.into_iter().map(|(line, kinds)| format!("{line} ({})", kinds.join(", ")));
-
+    let did = |item: &Item| {
+        let kinds = worked.iter().find(|(entry, _)| entry.item_id == item.id);
+        kinds.map(|(_, kinds)| kinds.join(", ")).unwrap_or_default()
+    };
     let public = || items.iter().filter(|item| item.is_public());
-    let mut next: Vec<_> = public().filter(|item| item.needs_action()).collect();
-    next.sort_by_key(|item| (item.triage.urgency, std::cmp::Reverse(item.active_at)));
-    let next = next.into_iter().take(MAX_NEXT).map(|item| {
-        let mark = if item.triage.urgency == Urgency::Now { " (urgent)" } else { "" };
-        format!("{}{mark}", label(&item.reference, &item.title))
+    let is_left = |item: &&Item| item.needs_action();
+    let is_waiting = |item: &&Item| matches!(item.state, State::Waiting { .. });
+
+    let done = worked.iter().filter_map(|(entry, kinds)| {
+        match items.iter().find(|item| item.id == entry.item_id) {
+            Some(item) if is_left(&item) || is_waiting(&item) => None,
+            Some(item) => Some(bullet(item, has_links, &kinds.join(", "))),
+            // An old one that is no longer listed.
+            None => Some(format!("{} ({})", label(&entry.name, &entry.title), kinds.join(", "))),
+        }
     });
-    let waiting = public()
-        .filter(|item| matches!(item.state, State::Waiting { .. }))
-        .map(|item| label(&item.reference, &item.title));
+    let mut next: Vec<_> = public().filter(is_left).collect();
+    // What was worked on is always told. Of the rest, only what presses most.
+    next.sort_by_key(|item| {
+        (did(item).is_empty(), item.triage.urgency, std::cmp::Reverse(item.active_at))
+    });
+    let count = next.iter().filter(|item| !did(item).is_empty()).count().max(MAX_NEXT);
+    let next = next.into_iter().take(count).map(|item| {
+        let did = did(item);
+        let is_urgent = did.is_empty() && item.triage.urgency == Urgency::Now;
+        bullet(item, has_links, if is_urgent { "urgent" } else { &did })
+    });
+    let waiting = public().filter(is_waiting).map(|item| bullet(item, has_links, &did(item)));
 
     let mut out = String::new();
     section(&mut out, "Done", done);
     section(&mut out, "Next", next);
     section(&mut out, "Waiting for others", waiting);
     out
+}
+
+/// `WEB-142 Sticky header, in review, #88 approved (replied)`
+fn bullet(item: &Item, has_links: bool, did: &str) -> String {
+    let title = if has_links && !item.url.is_empty() {
+        // A bracket in a title would end the link early.
+        format!("[{}]({})", item.title.replace(['[', ']'], ""), item.url)
+    } else {
+        item.title.clone()
+    };
+    let mut line = label(&item.reference, &title);
+    if !item.status.is_empty() {
+        let _ = write!(line, ", {}", item.status);
+    }
+    if let Some(pull) = item.pull_requests.last().filter(|it| it.state != PullState::Unknown) {
+        let _ = write!(line, ", {} {}", pull.label(), pull.state.label());
+    }
+    if !did.is_empty() {
+        let _ = write!(line, " ({did})");
+    }
+    line
 }
 
 fn section(out: &mut String, title: &str, lines: impl Iterator<Item = String>) {
@@ -98,20 +136,42 @@ mod tests {
     use super::*;
     use crate::inbox::Kind;
 
+    fn item(id: i64, title: &str) -> Item {
+        let kind = Kind::Mention;
+        Item { id, ..Item::new("a", title, title, kind, Timestamp::UNIX_EPOCH) }
+    }
+
+    fn entry(item_id: i64, kind: LogKind) -> LogEntry {
+        let (name, title) = ("WEB-1".into(), "Header".into());
+        LogEntry { at: Timestamp::UNIX_EPOCH, kind, item_id, name, title }
+    }
+
     #[test]
     fn one_line_per_item_and_no_empty_parts() {
-        let entry = |kind| LogEntry {
-            at: Timestamp::UNIX_EPOCH,
-            kind,
-            name: "WEB-1".into(),
-            title: "Header".into(),
-        };
-        let log = [entry(LogKind::Session), entry(LogKind::Replied), entry(LogKind::Replied)];
-        let mut item = Item::new("a", "2", "Footer", Kind::Mention, Timestamp::UNIX_EPOCH);
-        item.triage.urgency = Urgency::Now;
+        let log = [LogKind::Session, LogKind::Replied, LogKind::Replied].map(|it| entry(1, it));
+        let mut footer = item(2, "Footer");
+        footer.triage.urgency = Urgency::Now;
         assert_eq!(
-            render(&log, &[item]),
+            render(&log, &[footer], false),
             "**Done**\n- WEB-1 Header (worked on it, replied)\n\n**Next**\n- Footer (urgent)\n"
+        );
+    }
+
+    #[test]
+    fn what_is_still_open_is_told_once_with_its_status() {
+        let mut header = item(1, "Header");
+        header.reference = "WEB-1".into();
+        header.status = "in review".into();
+        header.url = "https://example.com/1".into();
+        let log = [entry(1, LogKind::Replied)];
+        assert_eq!(
+            render(&log, &[header.clone()], true),
+            "**Next**\n- WEB-1 [Header](https://example.com/1), in review (replied)\n"
+        );
+        header.state = State::Waiting { since: Timestamp::UNIX_EPOCH };
+        assert_eq!(
+            render(&log, &[header], false),
+            "**Waiting for others**\n- WEB-1 Header, in review (replied)\n"
         );
     }
 }

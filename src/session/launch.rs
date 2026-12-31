@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -100,6 +101,21 @@ impl Sessions<'_> {
         Ok(Opened::InTmux)
     }
 
+    /// Hands a line to an open session, without going there.
+    ///
+    /// Only when Claude finished its turn. A question for a permission has choices, and there
+    /// Enter alone would say yes. Claude Code's own list of agents does not allow it either.
+    pub fn tell(self, item: &Item, line: &str) -> Result<()> {
+        if !item.session_is_your_turn() {
+            return Err(Error::other("Claude does not wait for words now. Press a to look"));
+        }
+        let tag = tmux::Tag::new(self.paths, item.id);
+        if tmux::is_inside_tmux() && tmux::type_into(&tag, line)? {
+            return Ok(());
+        }
+        Err(Error::other("Its session has no window here. Press a to open it, then type there"))
+    }
+
     /// Lets a new session prepare the work in the background. It can be opened later.
     pub fn prepare(self, item: &Item, options: &LaunchOptions) -> Result<()> {
         if item.session.is_some() {
@@ -157,6 +173,9 @@ pub fn run_in_pane(sessions: Sessions<'_>, item_id: i64, options: PaneOptions) -
     } else {
         session_args(sessions, &item, options)?
     };
+    if !tmux::is_inside_tmux() {
+        println!("Leave Claude with /exit, and you are back in the inbox.\n");
+    }
     let mut child = sessions.claude.command()?.args(&args).current_dir(&session.folder).spawn()?;
     // A background session lives on without this pane, so its status is not ours to set.
     let report = |status, pid| {
@@ -174,7 +193,8 @@ pub fn run_in_pane(sessions: Sessions<'_>, item_id: i64, options: PaneOptions) -
     report(SessionStatus::Starting, Some(child.id()))?;
     let status = child.wait()?;
     report(SessionStatus::Closed, None)?;
-    if !status.success() {
+    // Ctrl+C is a way to leave, not a mistake.
+    if !status.success() && status.signal() != Some(SIGINT) {
         eprintln!("\nClaude Code ended with an error ({status}).");
         eprintln!("In a folder that is new to Claude Code, run `claude` there once and trust it.");
         eprint!("Press Enter to close. ");
@@ -244,6 +264,9 @@ fn shared_args(item: &Item, remote_control: bool, plugin: &Path) -> Vec<OsString
     }
     args
 }
+
+/// The number of the signal behind Ctrl+C. It is the same on Linux and macOS.
+const SIGINT: i32 = 2;
 
 /// How long Claude Code may take to start a background session.
 const START_WITHIN: Duration = Duration::from_secs(30);

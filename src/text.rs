@@ -94,6 +94,42 @@ pub fn join_words(words: &[&str]) -> String {
     }
 }
 
+/// Starts of keys that well-known services hand out.
+const KEY_STARTS: [&str; 10] =
+    ["AKIA", "ASIA", "ghp_", "gho_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "sk-", "sk_live_"];
+/// Letters after such a start that make it a key and not a word.
+const MIN_KEY_CHARS: usize = 12;
+/// Names that a secret follows, as in `password: hunter2`.
+const SECRET_NAMES: [&str; 6] = ["password", "passwd", "passwort", "secret", "token", "api_key"];
+
+/// Whether text looks like it holds a password or a key.
+///
+/// It is only a warning before a reply leaves, so it takes the forms that people paste and
+/// leaves "I forgot the password" alone.
+pub fn has_secret(text: &str) -> bool {
+    let is_key = |word: &str| {
+        KEY_STARTS.iter().any(|start| {
+            word.strip_prefix(start).is_some_and(|rest| {
+                rest.chars().take_while(|c| c.is_alphanumeric() || "-_".contains(*c)).count()
+                    >= MIN_KEY_CHARS
+            })
+        })
+    };
+    let is_edge = |c: char| c.is_whitespace() || "\"'`()<>=:,".contains(c);
+    text.contains("-----BEGIN")
+        || text.split(is_edge).any(is_key)
+        || text.lines().any(|line| {
+            let line = line.to_lowercase();
+            line.match_indices([':', '=']).any(|(at, _)| {
+                let value = line[at + 1..].trim_start_matches(['"', '\'', '`', ' ']);
+                let name = line[..at].trim_end();
+                // A value is one word with nothing after it. A sentence is no secret.
+                let is_word = !value.trim().is_empty() && !value.trim().contains(' ');
+                is_word && SECRET_NAMES.iter().any(|secret| name.ends_with(secret))
+            })
+        })
+}
+
 /// Shortens text to a number of characters, for storage and prompts.
 pub fn truncate(text: &str, max_chars: usize) -> String {
     match text.char_indices().nth(max_chars) {
@@ -154,6 +190,28 @@ mod tests {
         assert_eq!(clip("abc", 0), "");
         assert_eq!(clip_start("/home/me/code/shop", 10), "…code/shop");
         assert_eq!(join_words(&["a", "b", "c"]), "a, b and c");
+    }
+
+    #[test]
+    fn secrets_are_noticed_and_talk_about_them_is_not() {
+        for text in [
+            "staging password: hunter2",
+            "DB_PASSWORD=abc",
+            "use AKIAIOSFODNN7EXAMPLE for it",
+            "-----BEGIN PRIVATE KEY-----",
+            "token = 'x1y2'",
+        ] {
+            assert!(has_secret(text), "{text}");
+        }
+        for text in [
+            "I forgot the password",
+            "About the password: please ask Tomasz",
+            "sk-123",
+            "The token: it expires at 15:00",
+            "We meet at 15:00",
+        ] {
+            assert!(!has_secret(text), "{text}");
+        }
     }
 
     #[test]

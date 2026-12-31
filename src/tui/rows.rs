@@ -17,15 +17,32 @@ pub enum Row {
     Other(usize),
 }
 
+/// Which entries of a tab are listed, and how.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct View {
+    /// Only what came in after this moment.
+    pub since: Option<Timestamp>,
+    /// The other way round in each section.
+    pub is_reversed: bool,
+}
+
 /// The entries of a tab, with section titles.
-pub fn rows(items: &[Item], others: &[ListedSession], tab: Tab, now: &ZonedDateTime) -> Vec<Row> {
+pub fn rows(
+    items: &[Item],
+    others: &[ListedSession],
+    tab: Tab,
+    view: View,
+    now: &ZonedDateTime,
+) -> Vec<Row> {
+    let is_new = |item: &Item| view.since.is_none_or(|since| item.arrived_at > Some(since));
     let mut entries: Vec<(usize, &'static str, i64, usize)> = items
         .iter()
         .enumerate()
-        .filter(|(_, item)| belongs(item, tab))
+        .filter(|(_, item)| belongs(item, tab) && is_new(item))
         .map(|(index, item)| {
             let (rank, section) = section(item, tab, now);
-            (rank, section, order(item, tab), index)
+            let order = order(item, tab);
+            (rank, section, if view.is_reversed { -order } else { order }, index)
         })
         .collect();
     entries.sort_unstable();
@@ -42,7 +59,8 @@ pub fn rows(items: &[Item], others: &[ListedSession], tab: Tab, now: &ZonedDateT
     rows
 }
 
-/// Items in any tab that contain every word of a search, best first.
+/// Items in any tab that contain every word of a search: first those in the inbox, and among
+/// them those that have it in their name.
 pub fn search(items: &[Item], words: &str) -> Vec<Row> {
     let words: Vec<_> = words.split_whitespace().map(str::to_lowercase).collect();
     let mut found: Vec<_> = items
@@ -50,14 +68,16 @@ pub fn search(items: &[Item], words: &str) -> Vec<Row> {
         .enumerate()
         .filter_map(|(index, item)| {
             let name = format!("{} {}", item.reference, item.title).to_lowercase();
-            let rest = format!("{} {} {}", item.place, item.from, item.triage.why).to_lowercase();
+            let rest = format!("{} {} {} {}", item.source, item.place, item.from, item.triage.why)
+                .to_lowercase();
             let in_messages = |word: &String| {
                 item.messages.iter().any(|message| message.text.to_lowercase().contains(word))
             };
             let is_match =
                 words.iter().all(|w| name.contains(w) || rest.contains(w) || in_messages(w));
             let in_name = words.iter().all(|word| name.contains(word));
-            is_match.then_some((!in_name, order(item, Tab::Inbox), index))
+            let is_away = item.state != State::Open;
+            is_match.then_some((is_away, !in_name, order(item, Tab::Inbox), index))
         })
         .collect();
     found.sort_unstable();
@@ -168,7 +188,7 @@ mod tests {
         ];
         let now = "2026-03-02T09:00[UTC]".parse().expect("time");
         assert_eq!(
-            rows(&items, &[], Tab::Inbox, &now),
+            rows(&items, &[], Tab::Inbox, View::default(), &now),
             [
                 Row::Section("Now"),
                 Row::Item(3),
@@ -182,6 +202,19 @@ mod tests {
     }
 
     #[test]
+    fn a_view_shows_only_news_or_the_oldest_first() {
+        let at = |second| Timestamp::from_second(second).ok();
+        let mut items = [item("a", 1, Urgency::Today), item("b", 5, Urgency::Today)];
+        items[1].arrived_at = at(50);
+        let now = "2026-03-02T09:00[UTC]".parse().expect("time");
+        let list = |view| rows(&items, &[], Tab::Inbox, view, &now);
+        let news = View { since: at(40), is_reversed: false };
+        assert_eq!(list(news), [Row::Section("Today"), Row::Item(1)]);
+        let oldest = View { since: None, is_reversed: true };
+        assert_eq!(list(oldest), [Row::Section("Today"), Row::Item(0), Row::Item(1)]);
+    }
+
+    #[test]
     fn search_needs_every_word_and_prefers_titles() {
         let mut other = item("Footer", 9, Urgency::Now);
         other.triage.why = "Sam asks about the header".into();
@@ -190,5 +223,14 @@ mod tests {
         assert_eq!(search(&items, "header sam"), [Row::Item(0)]);
         assert!(search(&items, "header xyz").is_empty());
         assert_eq!(hit(&items[1], "sticky"), None);
+    }
+
+    #[test]
+    fn search_lists_what_is_finished_last() {
+        let mut done = item("Header", 9, Urgency::Now);
+        done.state = State::Done { at: Timestamp::UNIX_EPOCH };
+        let mut other = item("Footer", 1, Urgency::Now);
+        other.triage.why = "Sam asks about the header".into();
+        assert_eq!(search(&[done, other], "header"), [Row::Item(1), Row::Item(0)]);
     }
 }

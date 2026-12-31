@@ -7,11 +7,13 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::app::{App, Request};
 use super::dialog::{
-    Dialog, FolderDialog, Menu, Page, Purpose, SendChoice, SendDialog, SessionDialog, SessionField,
-    SnoozeDialog, TextDialog, Then,
+    CommandsDialog, Dialog, FolderDialog, Menu, Page, Purpose, SendChoice, SendDialog,
+    SessionDialog, SessionField, SnoozeDialog, TextDialog, Then,
 };
+use super::keys::commands;
+use super::line_editor::LineEditor;
 use super::settings::SettingsDialog;
-use crate::clock::Snooze;
+use crate::clock::{self, Snooze};
 use crate::engine::Trigger;
 use crate::error::Result;
 
@@ -42,6 +44,10 @@ impl App {
             return Ok(());
         }
         match dialog {
+            Dialog::Page { page: Page::Help, .. } if key.code == KeyCode::Char('/') => {
+                self.dialog = Some(Dialog::Commands(CommandsDialog::default()));
+                Ok(())
+            }
             // Whoever watches a check may have seen enough.
             Dialog::Page { page: Page::Activity, .. } if key.code == KeyCode::Char('r') => {
                 self.dialog = Some(dialog);
@@ -65,7 +71,37 @@ impl App {
             Dialog::Session(dialog) => self.handle_session(dialog, key),
             Dialog::Folder(dialog) => self.handle_folder(dialog, key),
             Dialog::Text(dialog) => self.handle_text(dialog, key),
+            Dialog::Commands(dialog) => self.handle_commands(dialog, key),
+            Dialog::Notice(text) => {
+                // Whoever types a sentence has not seen it yet.
+                if key.code != KeyCode::Enter {
+                    self.dialog = Some(Dialog::Notice(text));
+                }
+                Ok(())
+            }
         }
+    }
+
+    fn handle_commands(&mut self, mut dialog: CommandsDialog, key: KeyEvent) -> Result<()> {
+        let found = commands(dialog.filter.text());
+        match key.code {
+            _ if let Some(step) = step_while_typing(key) => {
+                let last = found.len().saturating_sub(1);
+                dialog.choice = dialog.choice.saturating_add_signed(step).min(last);
+            }
+            KeyCode::Enter => {
+                if let Some(binding) = found.get(dialog.choice) {
+                    return self.act(binding.action());
+                }
+            }
+            _ => {
+                if dialog.filter.handle(key) {
+                    dialog.choice = 0;
+                }
+            }
+        }
+        self.dialog = Some(Dialog::Commands(dialog));
+        Ok(())
     }
 
     /// The new first line after a key that scrolls, or nothing for any other key.
@@ -109,7 +145,21 @@ impl App {
     }
 
     fn handle_snooze(&mut self, mut dialog: SnoozeDialog, key: KeyEvent) -> Result<()> {
-        match Menu::read(key, dialog.choice, Snooze::ALL.len()) {
+        if let Some(typed) = &mut dialog.typed {
+            if key.code != KeyCode::Enter {
+                typed.handle(key);
+            } else if let Some(until) =
+                clock::parse_moment(typed.text(), &self.now, self.workspace.config.morning)
+            {
+                return self.snooze(dialog.items, until);
+            }
+            self.dialog = Some(Dialog::Snooze(dialog));
+            return Ok(());
+        }
+        match Menu::read(key, dialog.choice, Snooze::ALL.len() + 1) {
+            Some(Menu::Take(choice)) if choice == Snooze::ALL.len() => {
+                (dialog.choice, dialog.typed) = (choice, Some(LineEditor::default()));
+            }
             Some(Menu::Take(choice)) => {
                 return self.snooze(
                     dialog.items,
@@ -206,6 +256,7 @@ impl App {
                 Purpose::Note => "n",
                 Purpose::Wish(_) => "w",
                 Purpose::NewApp => "I, then New app,",
+                Purpose::Tell(_) => "T",
             };
             self.say(format!("{key} brings your words back"));
         }
@@ -221,6 +272,7 @@ impl App {
             ("", _) => Ok(()),
             (title, Purpose::Note) => self.add_note(title),
             (name, Purpose::NewApp) => self.new_app(name),
+            (line, Purpose::Tell(item_id)) => self.tell_claude(item_id, line),
             (wish, Purpose::Wish(item_id)) => self.write_wish(item_id, wish),
         }
     }

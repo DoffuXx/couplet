@@ -130,7 +130,8 @@ impl<'a> Page<'a> {
         let state = match item.state {
             State::Open => item.note.clone(),
             State::Waiting { since: at } => {
-                format!("Their turn since {}", clock::moment(at, &self.app.now))
+                let since = format!("Their turn since {}", clock::moment(at, &self.app.now));
+                if item.note.is_empty() { since } else { format!("{since}. {}", item.note) }
             }
             State::Snoozed { until } => {
                 format!("Comes back {}", clock::moment(until, &self.app.now))
@@ -238,6 +239,10 @@ impl<'a> Page<'a> {
         if !item.doing().is_empty() {
             let mark = Span::styled("▸ ", theme.accent());
             self.text(item.doing(), vec![mark], theme.text());
+        }
+        if !session.changes.is_empty() {
+            let text = format!("Not committed there: {}", session.changes);
+            self.text(&text, Vec::new(), theme.muted());
         }
         if !session.last_words.is_empty() {
             self.quote(&session.last_words);

@@ -6,33 +6,41 @@ use super::app::{App, Jump, Request, Work};
 use super::dialog::{Dialog, Purpose, SendChoice, SendDialog};
 use super::undo::Undo;
 use crate::clock;
-use crate::connector::OutgoingReply;
+use crate::connector::{Connector, OutgoingReply};
 use crate::engine;
 use crate::error::{Error, Result};
-use crate::inbox::{Draft, DraftOrigin, Item, LogKind, Message, SENT_FROM_HERE, State};
+use crate::inbox::{Draft, DraftOrigin, Item, LogKind, Message, SENT_FROM_HERE, SentReply, State};
+use crate::text;
 
 impl App {
     /// Whether this item can have a reply that was not sent yet, or why not.
     fn can_reply(&mut self, item: &Item) -> bool {
+        let Some(reason) = self.no_reply_reason(item) else {
+            return true;
+        };
+        // A line at the bottom is seen too late: the words that follow would act on the
+        // inbox. This takes them.
+        self.dialog = Some(Dialog::Notice(reason));
+        false
+    }
+
+    fn no_reply_reason(&self, item: &Item) -> Option<String> {
         if self.workspace.reply_rules(item).is_none() {
-            self.say("This item has no place for a reply");
-            return false;
+            let place =
+                if item.url.is_empty() { "" } else { ". Press o to open it in the browser" };
+            return Some(format!("This item has no place for a reply{place}"));
         }
         if let Some(since) = item.sending_since {
-            self.say(if self.busy.contains_key(&item.id) {
+            return Some(if self.busy.contains_key(&item.id) {
                 "Its reply is on the way".into()
             } else {
                 let until = since + engine::lost_after(&self.workspace.config);
                 let until = clock::moment(until, &self.now);
                 format!("Another window sends its reply. If that window is gone, try again {until}")
             });
-            return false;
         }
-        if self.busy.get(&item.id) == Some(&Work::Drafting) {
-            self.say("Claude is still writing its reply");
-            return false;
-        }
-        true
+        let is_drafting = self.busy.get(&item.id) == Some(&Work::Drafting);
+        is_drafting.then(|| "Claude is still writing its reply".into())
     }
 
     pub(super) fn edit(&mut self, item: &Item) {
@@ -116,12 +124,13 @@ impl App {
 
     /// Shows the exact reply once more.
     pub(super) fn confirm_send(&mut self, item: &Item) -> Result<()> {
-        if !self.can_reply(item) {
-            return Ok(());
-        }
-        match self.send_dialog(item)? {
-            Some(dialog) => self.dialog = Some(Dialog::Send(Box::new(dialog))),
-            None => self.say("No reply yet. Press w and say what you mean, or e to write it"),
+        // Nobody types after this key, so a line at the bottom is enough.
+        if let Some(reason) = self.no_reply_reason(item) {
+            self.say(reason);
+        } else if let Some(dialog) = self.send_dialog(item)? {
+            self.dialog = Some(Dialog::Send(Box::new(dialog)));
+        } else {
+            self.say("No reply yet. Press w and say what you mean, or e to write it");
         }
         Ok(())
     }
@@ -133,20 +142,18 @@ impl App {
             return Ok(None);
         };
         let reply = rules.prepare(item, &draft.text).map_err(Error::Other)?;
-        let target = match (&*item.reference, &*item.place) {
-            ("", "") => connector.label.clone(),
-            ("", place) => format!("{} {place}", connector.label),
-            (reference, _) => format!("{} {reference}", connector.label),
-        };
-        let choice = SendChoice::likely(item, &draft.text);
+        let is_risky = !item.triage.warning.is_empty() || text::has_secret(&draft.text);
+        let choice =
+            if is_risky { SendChoice::EDIT } else { SendChoice::likely(item, &draft.text) };
         Ok(Some(SendDialog {
             item_id: item.id,
-            target,
-            warnings: warnings(item, &reply),
+            target: target(connector, item),
+            title: item.title.clone(),
+            warnings: warnings(item, &reply, &draft.text),
             facts: facts(item, self.now.timestamp()),
             text: draft.text.clone(),
             newest: item.newest(),
-            address: format!("{} ID {}", connector.label, item.external_id),
+            address: address(connector, item),
             reply,
             choice,
             width: 0,
@@ -172,7 +179,9 @@ impl App {
         if !is_same || has_new_warning || has_news {
             old.choice = SendChoice::EDIT;
         }
-        if has_news {
+        if !is_same {
+            self.toast("The reply was written again just now. Read it before you send it", true);
+        } else if has_news {
             // The warning may read the same as the one before, so this says it is another.
             self.toast("A new message came in just now. Look at it before you send this", true);
         }
@@ -189,7 +198,7 @@ impl App {
         let mut claim = Err("This item is gone");
         let item = self.workspace.store.change(dialog.item_id, |item| {
             let is_warned = |warning| dialog.warnings.contains(warning);
-            claim = if warnings(item, &dialog.reply).iter().all(is_warned)
+            claim = if warnings(item, &dialog.reply, &dialog.text).iter().all(is_warned)
                 && !item.has_news_since(dialog.newest)
             {
                 item.claim_reply(&dialog.text, Timestamp::now())
@@ -241,6 +250,18 @@ impl App {
             settle(item, text, then, newest, now);
         })?;
         if let Some(item) = item {
+            let (target, address) = match self.workspace.connector_of(&item) {
+                Some(connector) => (target(connector, &item), address(connector, &item)),
+                None => (item.name().to_owned(), item.external_id.clone()),
+            };
+            self.workspace.store.record_sent(&SentReply {
+                at: now,
+                item_id,
+                target: target.clone(),
+                address,
+                text: text.to_owned(),
+                url: item.url.clone(),
+            })?;
             self.workspace.store.log(LogKind::Replied, &item, now)?;
             if item.is_done() {
                 self.workspace.store.log(LogKind::Done, &item, now)?;
@@ -248,7 +269,7 @@ impl App {
             self.remember(Undo::Sent(item.name().to_owned()));
             let and =
                 if item.has_news_since(newest) { ". Meanwhile somebody wrote again" } else { "" };
-            self.say(format!("Sent to {}{and}", item.name()));
+            self.say(format!("Sent to {target}{and}"));
         }
         self.reload()
     }
@@ -275,7 +296,10 @@ fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now:
         item.state = State::Open;
         return;
     }
-    item.note = "You replied".into();
+    item.note = match item.from.as_str() {
+        "" => "You replied".into(),
+        from => format!("You replied to {from}"),
+    };
     item.state = match then {
         SendChoice::Wait => State::Waiting { since: now },
         SendChoice::Finish => State::Done { at: now },
@@ -283,16 +307,37 @@ fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now:
     };
 }
 
+/// Where a reply goes, in words: `ClickUp WEB-142` or `Slack #bike-shop`.
+fn target(connector: &Connector, item: &Item) -> String {
+    let place = if item.reference.is_empty() { &item.place } else { &item.reference };
+    format!("{} {place}", connector.label).trim_end().to_owned()
+}
+
+/// The place in the app, as the app names it.
+fn address(connector: &Connector, item: &Item) -> String {
+    format!("{} ID {}", connector.label, item.external_id)
+}
+
+/// Characters of a message that a warning quotes.
+const QUOTE_CHARS: usize = 160;
+
 /// What the person should know before the reply leaves.
-fn warnings(item: &Item, reply: &OutgoingReply) -> Vec<String> {
+fn warnings(item: &Item, reply: &OutgoingReply, text: &str) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !item.triage.warning.is_empty() {
+        warnings.push(item.triage.warning.clone());
+    }
+    if text::has_secret(text) {
+        warnings.push("It looks like this holds a password or a key".into());
+    }
     if item.may_be_sent {
         warnings.push("The last try may have worked. Look at the conversation first".into());
     }
     if item.draft_is_stale()
         && let Some(message) = item.last_from_others()
     {
-        warnings.push(format!("{} wrote something that this reply does not know", message.from));
+        let words = text::truncate(&text::single_line(&message.text), QUOTE_CHARS);
+        warnings.push(format!("This reply does not know what {} wrote: {words}", message.from));
     }
     if reply.is_for_everyone {
         warnings.push("It goes to the whole channel, not into a thread".into());
@@ -314,9 +359,10 @@ const MAX_FACTS: usize = 3;
 /// Facts that a reply can contradict by accident: a newer message, or "it's live" while the
 /// pull request is still open.
 fn facts(item: &Item, now: Timestamp) -> Vec<String> {
-    let last = item
-        .last_from_others()
-        .map(|message| format!("{} wrote last, {}", message.from, clock::ago(message.at, now)));
+    let last = item.last_from_others().map(|message| {
+        let words = text::truncate(&text::single_line(&message.text), QUOTE_CHARS);
+        format!("{}, {}: {words}", message.from, clock::ago(message.at, now))
+    });
     let pulls = item
         .pull_requests
         .iter()
@@ -354,11 +400,14 @@ mod tests {
             broadcasts: broadcasts.iter().map(ToString::to_string).collect(),
             is_for_everyone,
         };
-        assert!(warnings(&item, &reply(&[], &[], false)).is_empty());
+        assert!(warnings(&item, &reply(&[], &[], false), "ok").is_empty());
         message.at = at(20);
         item.messages.push(message);
         item.lose_reply();
-        assert_eq!(warnings(&item, &reply(&["kim"], &["@here"], true)).len(), 5);
+        assert_eq!(warnings(&item, &reply(&["kim"], &["@here"], true), "ok").len(), 5);
+        item.triage.warning = "It asks for a password".into();
+        let warned = warnings(&item, &reply(&[], &[], false), "password: hunter2");
+        assert!(warned[0].contains("asks for") && warned[1].contains("holds a password"));
     }
 
     #[test]

@@ -12,11 +12,15 @@ use crate::tui::theme::Theme;
 /// All keys, and what the signs mean.
 pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
-    let mut lines = Vec::new();
+    let mut lines = vec![Line::styled("Five keys to start with", theme.section())];
+    for (key, does) in STARTERS {
+        let key = Span::styled(format!("  {key:<9}"), theme.accent());
+        lines.extend(wrap(does, width, vec![key], theme.text()));
+    }
+    lines.push(Line::default());
+    marks(app, &mut lines);
     for group in keys::GROUPS {
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
+        lines.push(Line::default());
         lines.push(Line::styled(group.title, theme.section()));
         for binding in group.bindings.iter().filter(|binding| !binding.shown.is_empty()) {
             let key = Span::styled(format!("  {:<9}", binding.shown), theme.accent());
@@ -31,7 +35,21 @@ pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
         let key = Span::styled(format!("  {key:<9}"), theme.accent());
         lines.extend(wrap(help, width, vec![key], theme.text()));
     }
-    lines.push(Line::default());
+    lines
+}
+
+/// The keys of a whole round: find it, read it, answer it, put it away, take that back.
+const STARTERS: [(&str, &str); 5] = [
+    ("↑ ↓", "Go through the list"),
+    ("Enter", "Read an item. Esc goes back"),
+    ("s", "Look at the reply. Nothing is sent before you press Enter there"),
+    ("d", "Done with it"),
+    ("u", "Undo that"),
+];
+
+/// What the signs in the list mean.
+fn marks(app: &App, lines: &mut Vec<Line<'static>>) {
+    let theme = app.theme;
     lines.push(Line::styled("What the marks mean", theme.section()));
     let mut mark = |mark: &str, style, text: &str| {
         lines.push(Line::from(vec![
@@ -55,7 +73,6 @@ pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
         let (symbol, style) = theme.session(status);
         mark(symbol, style, text);
     }
-    lines
 }
 
 /// The connectors, and what checks used.

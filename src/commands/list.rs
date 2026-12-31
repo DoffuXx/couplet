@@ -8,6 +8,7 @@ use crate::cli::ListArgs;
 use crate::clock;
 use crate::error::Result;
 use crate::inbox::{Item, State, Urgency};
+use crate::text::clip;
 use crate::workspace::Workspace;
 
 /// Prints the open items, the most urgent first.
@@ -25,7 +26,10 @@ pub fn list(workspace: &Workspace, args: &ListArgs) -> Result<()> {
     });
     for item in &items {
         let age = clock::age(item.active_at, Timestamp::now());
-        writeln!(out, "{age:>4}  {:<12}  {}", crate::text::clip(&item.reference, 12), item.title)?;
+        let session = item.session.as_ref().map(|session| session.status.label());
+        let session = session.map(|status| format!("  [Claude: {status}]")).unwrap_or_default();
+        let reference = clip(&item.reference, 12);
+        writeln!(out, "{age:>4}  {reference:<12}  {}{session}", item.title)?;
     }
     if items.is_empty() {
         writeln!(out, "Nothing needs you")?;
@@ -48,7 +52,8 @@ fn summary(items: &[Item]) -> String {
     };
     let needs_me = |item: &&Item| item.state == State::Open && item.needs_me;
     [
-        count("◆", &|item| item.session_asks_you()),
+        count("◆", &|item| item.session_asks_you() && !item.is_done()),
+        count("●", &|item| item.session_is_your_turn() && !item.is_done()),
         count("!", &|item| needs_me(item) && item.triage.urgency == Urgency::Now),
         count("", &|item| needs_me(item) && item.triage.urgency != Urgency::Now),
     ]

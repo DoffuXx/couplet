@@ -67,7 +67,7 @@ pub enum Command {
     List(ListArgs),
     /// Add an item, by hand or from a script
     Add(AddArgs),
-    /// Print the counts for a status line, such as `◆1 !2 5`
+    /// Print the counts for a status line, such as `◆1 ●2 !2 5`
     Status,
     /// Print what you did, what waits and what is next
     Standup(StandupArgs),
@@ -79,6 +79,8 @@ pub enum Command {
     Changelog,
     /// Remove the worktrees of finished items, after a question
     Tidy,
+    /// Delete an item with its messages, replies and log, after a question
+    Forget(ForgetArgs),
     /// Runs the session of one item inside its pane
     #[command(hide = true)]
     Pane(PaneArgs),
@@ -122,17 +124,31 @@ pub struct LogArgs {
     /// Go on, and print what happens from now on.
     #[arg(short, long)]
     pub follow: bool,
+    /// Print the replies that were posted instead: when, where and the exact words.
+    #[arg(long, conflicts_with = "follow")]
+    pub sent: bool,
     /// How many of the last lines to print.
     #[arg(short = 'n', long, default_value_t = 50, value_name = "COUNT")]
     pub lines: usize,
 }
 
+/// Flags of `couplet forget`.
+#[derive(Debug, Args)]
+pub struct ForgetArgs {
+    /// The item: its name such as WEB-142, or words of its title.
+    #[arg(required = true)]
+    pub item: Vec<String>,
+}
+
 /// Flags of `couplet standup`.
 #[derive(Debug, Args)]
 pub struct StandupArgs {
-    /// How many days to look back. The default covers the last working day.
+    /// How many days to look back. 0 is only today. The default covers the last working day.
     #[arg(long)]
     pub days: Option<u16>,
+    /// Make each title a Markdown link.
+    #[arg(long)]
+    pub links: bool,
 }
 
 /// Flags of the hidden `couplet pane`.

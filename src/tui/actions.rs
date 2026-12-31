@@ -1,9 +1,11 @@
 //! What the keys do to items: put them away, take that back, open their sessions.
 
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 
 use super::app::Side;
-use super::app::{App, Jump, Request, RunningCheck, Work};
+use super::app::{App, Jump, Request, RunningCheck, Target, Work};
 use super::dialog::{
     Dialog, FolderDialog, Purpose, SessionDialog, SessionField, SnoozeDialog, TextDialog, Then,
 };
@@ -37,10 +39,18 @@ impl App {
         let Some(item) = self.item().cloned() else {
             return Ok(());
         };
+        if !self.marked.is_empty() && !is_for_many(action) {
+            // The cursor moves on with each mark, so this would reach an item that nobody meant.
+            let count = self.marked.len();
+            self.say(format!("{count} selected: d, z, m or b takes them. Esc, then try again"));
+            return Ok(());
+        }
         match action {
             ItemAction::OpenSession => self.start(&item, Then::Open)?,
             ItemAction::SessionOptions => self.start(&item, Then::ShowOptions)?,
-            ItemAction::Prepare => self.start(&item, Then::Prepare)?,
+            ItemAction::Prepare if self.marked.is_empty() => self.start(&item, Then::Prepare)?,
+            ItemAction::Prepare => self.prepare_marked()?,
+            ItemAction::Tell => self.ask_tell(&item),
             // In the details, these keys mean the step that is chosen there.
             ItemAction::Tick | ItemAction::Mark if self.marked_step().is_some() => {
                 self.toggle_step()?;
@@ -64,7 +74,8 @@ impl App {
                 if items.iter().all(is_snoozed) {
                     self.open_again()?;
                 } else {
-                    self.dialog = Some(Dialog::Snooze(SnoozeDialog { items, choice: 0 }));
+                    let dialog = SnoozeDialog { items, choice: 0, typed: None };
+                    self.dialog = Some(Dialog::Snooze(dialog));
                 }
             }
             ItemAction::Wait => self.wait()?,
@@ -118,6 +129,90 @@ impl App {
             self.ask_folder(item.id, options, then);
             Ok(())
         }
+    }
+
+    /// Prepares every marked item. The ones whose folder nobody knows stay marked, because a
+    /// question for each would swallow the next key.
+    fn prepare_marked(&mut self) -> Result<()> {
+        let (mut started, mut unknown) = (0, BTreeSet::new());
+        for item in self.chosen().into_iter().filter(|item| item.session.is_none()) {
+            if self.workspace.known_folder(&item)?.is_some() {
+                self.start(&item, Then::Prepare)?;
+                started += 1;
+            } else {
+                unknown.insert(item.id);
+            }
+        }
+        let rest = match unknown.len() {
+            0 => String::new(),
+            1 => ". 1 needs a folder first: Esc, then b on it".into(),
+            count => format!(". {count} need a folder first: Esc, then b on each"),
+        };
+        self.marked = unknown;
+        self.say(format!("Claude prepares {started}{rest}"));
+        self.reload()
+    }
+
+    /// Asks for the next line for Claude, when its session waits for one.
+    fn ask_tell(&mut self, item: &Item) {
+        let reason = if item.session.is_none() {
+            "It has no session yet. Press a to start one"
+        } else if item.session_asks_you() {
+            "Claude asks for a permission. Press a, so you see what you allow"
+        } else if item.session_is_your_turn() {
+            self.ask(Purpose::Tell(item.id), "");
+            return;
+        } else {
+            "Claude does not wait for you there now. Press a to look"
+        };
+        self.dialog = Some(Dialog::Notice(reason.into()));
+    }
+
+    pub(super) fn tell_claude(&mut self, item_id: i64, line: &str) -> Result<()> {
+        // Not from the list on the screen, which can be half a second old.
+        let Some(item) = self.workspace.store.item(item_id)? else {
+            return Ok(());
+        };
+        if let Err(error) = self.workspace.sessions().tell(&item, line) {
+            self.kept_words.insert(Purpose::Tell(item_id), line.to_owned());
+            return Err(error);
+        }
+        self.say(format!("Told Claude in {}", item.short_name()));
+        Ok(())
+    }
+
+    /// Marks everything in the list, or takes all marks away.
+    pub(super) fn mark_all(&mut self) {
+        if !self.marked.is_empty() {
+            self.marked.clear();
+            return;
+        }
+        let items = (0..self.rows.len()).filter_map(|row| match self.target(row) {
+            Some(Target::Item(id)) => Some(id),
+            _ => None,
+        });
+        self.marked = items.collect();
+    }
+
+    /// Goes to the next session that waits for the person.
+    pub(super) fn go_to_next_session(&mut self) -> Result<()> {
+        if session::is_inside_tmux() {
+            if let Some(id) = self.workspace.open_next_session(self.last_visit)? {
+                self.last_visit = Some(id);
+                self.leave_popup();
+                return self.reload();
+            }
+        } else if let Some(item) = self
+            .items
+            .iter()
+            .filter(|item| item.session_waits())
+            .min_by_key(|item| (!item.session_asks_you(), item.id))
+            .cloned()
+        {
+            return self.start(&item, Then::Open);
+        }
+        self.say("No session waits for you");
+        Ok(())
     }
 
     pub(super) fn ask_folder(&mut self, item_id: i64, options: LaunchOptions, then: Then) {
@@ -265,7 +360,7 @@ impl App {
         let chosen = self.take_chosen();
         self.change(chosen, Some("Their turn now"), None, |item| {
             item.state = State::Waiting { since: Timestamp::now() };
-            item.note.clear();
+            item.note = item.waits_for();
         })
     }
 
@@ -391,6 +486,12 @@ impl App {
         }
         Ok(())
     }
+}
+
+/// Whether a key works on all marked items, or on none.
+fn is_for_many(action: ItemAction) -> bool {
+    use ItemAction::{Finish, Mark, Prepare, Snooze, Wait};
+    matches!(action, Finish | Mark | Prepare | Snooze | Wait)
 }
 
 fn link_of(item: &Item) -> Option<&str> {
