@@ -77,6 +77,10 @@ pub(super) fn open(
             args.extend(["-e".into(), variable]);
         }
     }
+    // Also when there is none, because the tmux server may know another one.
+    let profile = std::env::var(crate::paths::PROFILE_VARIABLE).unwrap_or_default();
+    args.push("-e".into());
+    args.push(format!("{}={profile}", crate::paths::PROFILE_VARIABLE).into());
     // With more than one word after `--`, tmux starts the program without a shell.
     args.push("--".into());
     args.extend_from_slice(command);

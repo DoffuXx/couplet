@@ -478,7 +478,9 @@ mod tests {
     /// An inbox in a folder that goes away, with these items.
     fn workspace(ids: &[&str]) -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().expect("a folder");
-        let workspace = Workspace::open(Paths::inside(dir.path())).expect("a workspace");
+        let paths = Paths::inside(dir.path());
+        std::fs::write(paths.config_file(), "[check]\nsources = ['clickup']").expect("settings");
+        let workspace = Workspace::open(paths).expect("a workspace");
         for id in ids {
             workspace.store.merge(task(id)).expect("merge");
         }

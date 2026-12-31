@@ -165,7 +165,7 @@ Claude gets the task through a `SessionStart` hook and not through a file. It ar
 copy.
 
 It contains the title, status and link, what is asked of you, the breakdown with what is ticked, the pull requests
-and the conversation as quotes.
+and the conversation as quotes. [PROMPTS.md](PROMPTS.md) shows a whole one, and every other prompt.
 
 A session also talks back. Hooks tell the inbox when Claude starts, stops or asks something, and
 `/couplet:reply` puts a finished reply into the inbox.
@@ -191,6 +191,9 @@ A session also talks back. Hooks tell the inbox when Claude starts, stops or ask
 | Checks eat your limits | Off by default, one run at a time, a limit for each check and each day | `engine/schedule.rs` |
 | Escape codes in a message | They are removed before anything is stored | `text.rs` |
 | A link that isn't what it seems | Only https links to the app's own hosts are kept | `Connector::trusted_link` |
+| Somebody shares a profile that does harm | It can hold app files, prompts, apps and statuses, and any other setting is refused, above all which program runs. The tools it would use are shown first, and names such as `delete_task` are pointed out. Its prompts stand in front of the safety line, never in its place | `commands/profile.rs` |
+| Claude writes an app file that lets a check change something | The file is off until you have seen its tools and said yes. While it is written, the guard refuses every call | `commands/app.rs` |
+| Two profiles mix | Everything a profile starts gets its name through the environment, and hooks get its folders in their command. An unknown name is an error and not an empty inbox | `paths.rs`, `session/plugin.rs` |
 
 ### When something is finished
 

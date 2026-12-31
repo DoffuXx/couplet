@@ -17,7 +17,7 @@ use crate::session;
 pub fn hook(hook: &Hook) -> Result<ExitCode> {
     match hook {
         Hook::Guard { policy } => guard(policy)?,
-        Hook::Session { data_dir } => session(data_dir)?,
+        Hook::Session { data_dir, config_dir } => session(data_dir, config_dir.as_deref())?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -29,8 +29,11 @@ fn guard(policy: &Path) -> Result<()> {
     Ok(())
 }
 
-fn session(data_dir: &Path) -> Result<()> {
-    let paths = Paths { data_dir: data_dir.into(), ..Paths::discover()? };
+fn session(data_dir: &Path, config_dir: Option<&Path>) -> Result<()> {
+    let mut paths = Paths { data_dir: data_dir.into(), ..Paths::base()? };
+    if let Some(dir) = config_dir {
+        dir.clone_into(&mut paths.config_dir);
+    }
     let report = session::report_hook(&paths, io::stdin())?;
     if let Some(answer) = report.answer {
         writeln!(io::stdout(), "{answer}")?;

@@ -42,6 +42,7 @@ pub enum Action {
     MarkAll,
     News,
     Order,
+    ByTopic,
     Ask,
     Brief,
     LearnStyle,
@@ -61,6 +62,9 @@ pub enum ItemAction {
     SessionOptions,
     Prepare,
     Tell,
+    Skill,
+    ShowPrompt,
+    Topic,
     Tick,
     Untick,
     LookCloser,
@@ -156,8 +160,8 @@ const fn bind(
 use Action::Item;
 use ItemAction::{
     CopyDraft, CopyLink, Edit, Finish, Forget, HandOver, LessUrgent, LookCloser, Mark, MoreUrgent,
-    Mute, NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send, SessionOptions, Snooze,
-    Tell, Tick, Untick, Wait, Wish,
+    Mute, NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send, SessionOptions, ShowPrompt,
+    Skill, Snooze, Tell, Tick, Topic, Untick, Wait, Wish,
 };
 use Key::{Char, Code, Ctrl};
 use KeyCode::{BackTab, End, Enter, Esc, Home, Left, PageDown, PageUp, Right};
@@ -172,7 +176,9 @@ pub const GROUPS: [Group; 5] = [
             bind("session-options", &[Char('A')], "A", Item(SessionOptions), "Choose folder and mode first"),
             bind("prepare", &[Char('b')], "b", Item(Prepare), "Let Claude prepare it in the background"),
             bind("next-session", &[Char('N')], "N", Action::NextSession, "Go to the next Claude session that waits for you"),
-            bind("tell", &[Char('T')], "T", Item(Tell), "Tell Claude the next thing, without going to its session"),
+            bind("tell", &[Char('T')], "T", Item(Tell), "Write to Claude: the first thing it should do, or the next one. / lists your skills"),
+            bind("skill", &[Char('S')], "S", Item(Skill), "Use one of your Claude skills on it"),
+            bind("prompt", &[Char('P')], "P", Item(ShowPrompt), "Show what Claude gets about it, word for word"),
             bind("tick", &[Char('x')], "x", Item(Tick), "Tick the next step"),
             bind("untick", &[Char('X')], "X", Item(Untick), "Take the last tick back"),
             bind("read-again", &[Char('R')], "R", Item(LookCloser), "Read this one again, completely"),
@@ -196,6 +202,7 @@ pub const GROUPS: [Group; 5] = [
             bind("hand-over", &[Char('M')], "M", Item(HandOver), "Somebody else has it now: name them, and when you want to ask again"),
             bind("more-urgent", &[Char('+')], "+ -", Item(MoreUrgent), "More urgent, less urgent. It stays like that until there is news"),
             bind("less-urgent", &[Char('-')], "", Item(LessUrgent), "Less urgent"),
+            bind("topic", &[], "", Item(Topic), "Say what it is about, so it stands with others about the same"),
             bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Select it, then d, z, m or b takes all of them"),
             bind("mark-all", &[Char('V')], "V", Action::MarkAll, "Select the whole list, or nothing. Good after a search"),
             bind("undo", &[Char('u')], "u", Action::Undo, "Undo"),
@@ -229,6 +236,7 @@ pub const GROUPS: [Group; 5] = [
             bind("search", &[Char('/')], "/", Action::Search, "Search everything"),
             bind("news", &[Char('.')], ".", Action::News, "Only what is new since you were away"),
             bind("order", &[Char('O')], "O", Action::Order, "Oldest first in each section, or newest first again"),
+            bind("by-topic", &[Char('#')], "#", Action::ByTopic, "Sort the inbox by what it is about, or by how soon it matters"),
             bind("related", &[Char('t')], "t", Item(NextRelated), "Go to a related item"),
         ],
     },
@@ -260,7 +268,11 @@ pub const GROUPS: [Group; 5] = [
 ];
 
 /// Other words that people type for a command.
-const ALSO: [(&str, &str); 19] = [
+const ALSO: [(&str, &str); 23] = [
+    ("by-topic", "group similar category"),
+    ("skill", "slash command run"),
+    ("prompt", "context instructions send message"),
+    ("topic", "group label tag category"),
     ("ask", "question find who what when promise"),
     ("mute", "ignore never silence"),
     ("learn-style", "my style voice tone writing"),
@@ -274,7 +286,7 @@ const ALSO: [(&str, &str); 19] = [
     ("their-turn", "wait"),
     ("session-options", "worktree git copy phone model"),
     ("session", "resume start"),
-    ("tell", "queue prompt"),
+    ("tell", "queue write"),
     ("check", "refresh sync update reload"),
     ("search", "find filter"),
     ("forget", "remove erase privacy"),

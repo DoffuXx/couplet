@@ -24,11 +24,13 @@ pub enum Prompt {
     MyStyle,
     /// How a question about the inbox is answered.
     Ask,
+    /// The first message of a session, when the person writes none.
+    Session,
 }
 
 impl Prompt {
     /// Every prompt.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Check,
         Self::Finished,
         Self::Recheck,
@@ -36,6 +38,7 @@ impl Prompt {
         Self::AboutMe,
         Self::MyStyle,
         Self::Ask,
+        Self::Session,
     ];
 
     /// The name of its file, without `.md`.
@@ -48,6 +51,7 @@ impl Prompt {
             Self::AboutMe => "about-me",
             Self::MyStyle => "my-style",
             Self::Ask => "ask",
+            Self::Session => "session",
         }
     }
 
@@ -61,6 +65,7 @@ impl Prompt {
             Self::AboutMe => include_str!("../../prompts/about-me.md"),
             Self::MyStyle => include_str!("../../prompts/my-style.md"),
             Self::Ask => include_str!("../../prompts/ask.md"),
+            Self::Session => include_str!("../../prompts/session.md"),
         }
     }
 
@@ -80,6 +85,11 @@ impl Prompt {
         }
         Ok(self.built_in().to_owned())
     }
+}
+
+/// What a prompt says right now.
+pub fn words_of(paths: &Paths, prompt: Prompt) -> Result<String> {
+    Ok(prompt.text(paths)?.trim().to_owned())
 }
 
 /// Puts every prompt that is not there yet next to the settings, ready to edit.
@@ -152,6 +162,17 @@ pub(super) fn system(paths: &Paths, parts: &[Prompt]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_document_says_what_is_really_sent() {
+        let document = include_str!("../../docs/PROMPTS.md");
+        for words in [Prompt::Session.built_in(), SAFETY, super::super::brief::WARNING] {
+            assert!(document.contains(words.trim()), "docs/PROMPTS.md lacks: {words}");
+        }
+        for prompt in Prompt::ALL {
+            assert!(document.contains(&format!("`{}`", prompt.name())), "{}", prompt.name());
+        }
+    }
 
     #[test]
     fn missing_prompts_are_written_and_none_is_overwritten() {

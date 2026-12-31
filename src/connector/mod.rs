@@ -127,6 +127,23 @@ impl From<ReadToolForm> for ReadTool {
 }
 
 impl ReadTool {
+    /// The tool with its limits: `execute (only with operator list or query)`.
+    pub fn in_words(&self) -> String {
+        let limits: Vec<_> = self
+            .only
+            .iter()
+            .map(|(name, values)| {
+                let values: Vec<_> =
+                    values.iter().map(|it| it.to_string().replace('"', "")).collect();
+                format!("{name} {}", values.join(" or "))
+            })
+            .collect();
+        match limits.as_slice() {
+            [] => self.tool.clone(),
+            _ => format!("{} (only with {})", self.tool, limits.join(", and ")),
+        }
+    }
+
     /// Whether a call stays inside the limits.
     pub fn allows(&self, input: &Map<String, Value>) -> bool {
         self.only
@@ -162,6 +179,48 @@ impl Connector {
             .collect();
         own.sort();
         BUILT_IN.iter().map(|(name, _)| (*name).to_owned()).chain(own).collect()
+    }
+
+    /// Only the name of a server, to look at its tools without calling any.
+    pub fn without_tools(server: &str) -> Self {
+        Self {
+            name: String::new(),
+            label: server.to_owned(),
+            tag: String::new(),
+            icon: String::new(),
+            color: Accent::default(),
+            server: server.to_owned(),
+            goes_by: None,
+            hosts: Vec::new(),
+            read: Vec::new(),
+            instructions: String::new(),
+            recheck: String::new(),
+            reply: None,
+        }
+    }
+
+    /// The server that somebody means by the name of an app.
+    pub fn server_for<'a>(app: &str, servers: &'a [(String, String)]) -> Option<&'a str> {
+        Self::without_tools(app).find_server(servers).map(|(name, _)| name)
+    }
+
+    /// What this connector lets Claude do, in a few lines for whoever has to agree to it.
+    pub fn permissions(&self) -> Vec<String> {
+        let mut lines = vec![format!("{}, through the server \"{}\"", self.label, self.server)];
+        for read in &self.read {
+            let is_odd = read.only.is_empty() && sounds_like_writing(&read.tool);
+            let odd = if is_odd { "   ! this name sounds like it changes something" } else { "" };
+            lines.push(format!("  reads with {}{odd}", read.in_words()));
+        }
+        lines.push(match &self.reply {
+            Some(reply) => format!("  posts with {}, each time after you agree", reply.tool),
+            None => "  never posts".into(),
+        });
+        // A file from somebody else must not be able to write over the lines above it.
+        for line in &mut lines {
+            line.retain(|sign| !sign.is_control());
+        }
+        lines
     }
 
     /// Says what is wrong with a connector, if anything is.
@@ -256,6 +315,24 @@ impl Connector {
     }
 }
 
+/// Whether a tool has a name such as `create_comment` or `sendMessage`. The server says itself
+/// whether a tool only reads, so a name is a hint for a person and no more.
+fn sounds_like_writing(tool: &str) -> bool {
+    const WORDS: [&str; 22] = [
+        "add", "archive", "cancel", "close", "create", "delete", "edit", "execute", "merge",
+        "move", "post", "publish", "remove", "reply", "run", "send", "set", "share", "trash",
+        "update", "upload", "write",
+    ];
+    let mut spaced = String::new();
+    for sign in tool.chars() {
+        if sign.is_uppercase() {
+            spaced.push('_');
+        }
+        spaced.extend(sign.to_lowercase());
+    }
+    spaced.split(|c: char| !c.is_alphanumeric()).any(|word| WORDS.contains(&word))
+}
+
 /// A server name the way Claude Code writes it inside tool names.
 fn server_id(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
@@ -311,6 +388,20 @@ mod tests {
         // The name in the file counts again once the other one is gone.
         let back = list(&[("claude.ai Circleback", "connected")]);
         assert_eq!(connector.find_server(&back), Some(("claude.ai Circleback", "connected")));
+    }
+
+    #[test]
+    fn a_tool_that_sounds_like_writing_is_pointed_out() {
+        for tool in ["create_comment", "SendMessage", "tasks.update", "delete"] {
+            assert!(sounds_like_writing(tool), "{tool}");
+        }
+        for tool in ["get_updates", "list_settings", "ReadMeetings", "search_threads"] {
+            assert!(!sounds_like_writing(tool), "{tool}");
+        }
+        for (name, _) in BUILT_IN {
+            let permissions = built_in(name).permissions();
+            assert!(permissions.iter().all(|line| !line.contains('!')), "{permissions:?}");
+        }
     }
 
     #[test]

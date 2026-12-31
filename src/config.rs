@@ -9,6 +9,7 @@ use jiff::civil::Time;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::clock::{Hours, parse_duration};
+use crate::connector::Accent;
 use crate::error::{AtPath, Error, Result, toml_mistake};
 use crate::inbox::Item;
 use crate::paths::{create_private_dir, create_private_file};
@@ -60,6 +61,8 @@ pub struct Config {
     pub notify: bool,
     /// Keys of the person's own, and the names of what they do.
     pub keys: BTreeMap<String, String>,
+    /// Colours that the person chose for people and topics. The others get one by their name.
+    pub colors: BTreeMap<String, Accent>,
     /// Lets other apps ring the doorbell. Off when missing.
     pub webhook: Option<WebhookConfig>,
     /// Folders that work can happen in.
@@ -280,6 +283,7 @@ impl Default for Config {
             send: true,
             notify: true,
             keys: BTreeMap::new(),
+            colors: BTreeMap::new(),
             webhook: None,
             projects: Vec::new(),
         }
@@ -310,7 +314,7 @@ impl Default for ClaudeConfig {
 impl Default for CheckConfig {
     fn default() -> Self {
         Self {
-            sources: ["clickup", "slack", "circleback"].map(String::from).to_vec(),
+            sources: Vec::new(),
             every: None,
             during: None,
             max_per_day: 20,
@@ -321,6 +325,24 @@ impl Default for CheckConfig {
 }
 
 impl Config {
+    /// The colour of a person or a topic. It comes from the name, so it is the same tomorrow,
+    /// in another window and on another computer.
+    pub fn color_of(&self, name: &str) -> Accent {
+        // Red asks for something, and green is the person at this keyboard.
+        const COLORS: [Accent; 5] =
+            [Accent::Blue, Accent::Yellow, Accent::Purple, Accent::Aqua, Accent::Orange];
+        let name = name.trim().to_lowercase();
+        let own = self.colors.iter().find(|(own, _)| own.trim().to_lowercase() == name);
+        if let Some((_, color)) = own {
+            return *color;
+        }
+        // FNV-1a. The hasher of Rust may give other numbers in a later version.
+        let hash = name
+            .bytes()
+            .fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+        COLORS[usize::try_from(hash).unwrap_or(0) % COLORS.len()]
+    }
+
     /// Reads the file. A missing file means defaults.
     pub fn load(file: &Path) -> Result<Self> {
         let text = match fs::read_to_string(file) {

@@ -3,6 +3,7 @@
 use ratatui::text::{Line, Span};
 
 use super::{spinner, wrap};
+use crate::claude::{Prompt, brief, prompt_text};
 use crate::clock;
 use crate::commands;
 use crate::connector::{Connector, ReadTool};
@@ -181,6 +182,43 @@ pub fn sent(app: &App, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
+/// What the session of the selected item gets, word for word.
+pub fn prompt(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let Some(item) = app.item() else {
+        return vec![Line::styled("Select an item first", theme.muted())];
+    };
+    let first = prompt_text(&app.workspace.paths, Prompt::Session)
+        .unwrap_or_else(|error| error.to_string());
+    let mut lines = Vec::new();
+    for (title, about, text) in [
+        (
+            "1. The first message",
+            "Or your own words, when you start it with T or S. I, then session, changes these.",
+            first,
+        ),
+        (
+            "2. What comes with it",
+            "Again after a resume, a /clear and a compaction. Later messages bring only what is new.",
+            brief::render(item),
+        ),
+    ] {
+        lines.push(Line::styled(title, theme.section()));
+        lines.extend(wrap(about, width, Vec::new(), theme.muted()));
+        lines.push(Line::default());
+        for line in text.lines() {
+            let edge = vec![Span::styled("│ ", theme.faint())];
+            if line.is_empty() {
+                lines.push(Line::from(edge));
+            } else {
+                lines.extend(wrap(line, width, edge, theme.text()));
+            }
+        }
+        lines.push(Line::default());
+    }
+    lines
+}
+
 /// What leaves this machine. The README says the same with more words.
 pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
@@ -188,22 +226,7 @@ pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
     let tools = |connector: &Connector| {
         let posts = connector.reply.as_ref().map_or("nothing", |reply| reply.tool.as_str());
         // A tool that can also write is only allowed in its reading half.
-        let read = |read: &ReadTool| {
-            let limits: Vec<_> = read
-                .only
-                .iter()
-                .map(|(name, values)| {
-                    let values: Vec<_> =
-                        values.iter().map(|it| it.to_string().replace('"', "")).collect();
-                    format!("{name} {}", values.join(" or "))
-                })
-                .collect();
-            match limits.as_slice() {
-                [] => read.tool.clone(),
-                _ => format!("{} (only with {})", read.tool, limits.join(", and ")),
-            }
-        };
-        let reads: Vec<_> = connector.read.iter().map(read).collect();
+        let reads: Vec<_> = connector.read.iter().map(ReadTool::in_words).collect();
         format!("{}: reads with {}. Posts with {posts}", connector.label, reads.join(", "))
     };
     let mut parts = vec![(

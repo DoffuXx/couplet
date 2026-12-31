@@ -17,6 +17,9 @@ Leave out everything that is finished by now, by the rules at the end. When it i
 
 For each item:
 - needs_me: true only when the user has to act or answer. A change that is only good to know is false.
+- topic: what it is about, in one to three words that would work as a heading for several items: the feature, client,
+  product or event, such as "Checkout" or "Hosting costs". When it is about the same thing as a topic in use, take that
+  one word for word. Never the name of an app, a channel, a list or a status.
 - urgency: "now" when somebody is blocked or it is due today, "today" for normal work, "later" when it can wait.
 - why: one short sentence about who needs what. Start with the person: "Sam needs the header live before the demo".
 - next_step: the one thing to do next, starting with a verb.

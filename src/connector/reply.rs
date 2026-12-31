@@ -33,6 +33,9 @@ pub struct ReplyRules {
     /// Words that can notify a whole channel, so the person is warned about them.
     #[serde(default)]
     pub broadcasts: Vec<String>,
+    /// Arguments that the app wants as a number, such as the number of an issue.
+    #[serde(default)]
+    pub numbers: Vec<String>,
     /// Arguments of the tool. `{text}` is the reply, `{id}` the item's ID in the app, and
     /// `{name}` one of its parts. With `{name?}`, a missing part leaves the argument out.
     pub arguments: BTreeMap<String, Value>,
@@ -104,7 +107,12 @@ impl ReplyRules {
                     };
                     // Only the place of a thread can be missing.
                     has_thread |= template.contains("?}");
-                    Value::String(value)
+                    if self.numbers.contains(name) {
+                        let number = value.parse::<u64>();
+                        number.map_err(|_| format!("`{name}` has to be a number"))?.into()
+                    } else {
+                        Value::String(value)
+                    }
                 }
                 fixed => fixed.clone(),
             };

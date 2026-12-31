@@ -9,7 +9,6 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::launch::PROMPT;
 use crate::claude::{brief, describe_work};
 use crate::error::Result;
 use crate::inbox::{ActivityKind, Draft, DraftOrigin, Item, LogKind, SessionStatus, Store};
@@ -102,7 +101,9 @@ fn handle(store: &Store, event: &Event, item_id: Option<i64>) -> Result<Report> 
     let is_turn_over = event.hook_event_name == "Stop";
     let (words, reply) = brief::split_reply(&event.last_assistant_message);
     // Opening a session is not work yet. Saying something in it is.
-    let is_work = event.hook_event_name == "UserPromptSubmit" && event.prompt != PROMPT;
+    let opening = item.session.as_ref().map(|session| session.opening.trim()).unwrap_or_default();
+    let is_ours = !opening.is_empty() && event.prompt.trim() == opening;
+    let is_work = event.hook_event_name == "UserPromptSubmit" && !is_ours;
     let log: &[LogKind] = if is_work { &[LogKind::Session] } else { &[] };
     // Asked before the database is locked, because git can take a moment.
     let uncommitted = if is_turn_over { changes_in(&event.cwd) } else { None };
@@ -353,7 +354,12 @@ mod tests {
     #[test]
     fn only_real_prompts_count_as_work() {
         let store = setup(1);
-        for prompt in [PROMPT, "Go on"] {
+        let item = store.item_of_session("s1").expect("query").expect("item");
+        let opening = |item: &mut Item| {
+            item.session.as_mut().expect("a session").opening = "Look at it".into();
+        };
+        store.change(item.id, opening).expect("changed");
+        for prompt in ["Look at it", "Go on"] {
             let event = Event { prompt: prompt.into(), ..event("UserPromptSubmit") };
             handle(&store, &event, None).expect("report");
         }

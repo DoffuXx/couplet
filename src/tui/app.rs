@@ -16,8 +16,7 @@ use super::line_editor::LineEditor;
 use super::rows::{Row, View};
 use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
-use crate::claude::Prompt;
-use crate::claude::{Cancel, Doing, ListedSession};
+use crate::claude::{Cancel, Doing, ListedSession, Prompt, Skill};
 use crate::clock;
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
@@ -79,6 +78,9 @@ impl Tab {
         }
     }
 }
+
+/// Name in the database of the choice to sort the inbox by topic.
+const BY_TOPIC: &str = "view:by-topic";
 
 /// The half of the screen that the arrow keys move in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,6 +276,8 @@ pub struct App {
     /// How the person writes, as Claude described it. It is not kept yet.
     pub style: Option<Vec<String>>,
     pub is_learning_style: bool,
+    /// Claude's skills for the item in the dialog, once somebody asked for them.
+    pub(super) skills: Option<Vec<Skill>>,
     /// The brief as it was when it opened, so its numbers don't move while somebody reads.
     pub brief: Morning,
     pub(super) request: Option<Request>,
@@ -361,6 +365,7 @@ impl App {
             asked: None,
             style: None,
             is_learning_style: false,
+            skills: None,
             brief: Morning::default(),
             request: None,
             closing: Closing::No,
@@ -384,6 +389,7 @@ impl App {
         let last = app.workspace.store.setting(LAST_HERE)?;
         let last = last.and_then(|it| Timestamp::from_second(it.parse().ok()?).ok());
         app.away_since = last.unwrap_or(app.away_since);
+        app.view.is_by_topic = app.workspace.store.setting(BY_TOPIC)?.is_some();
         app.reload()?;
         app.welcome_back();
         app.greet()?;
@@ -716,6 +722,21 @@ impl App {
                 self.arrange();
                 self.say(self.view.order_in(self.tab));
             }
+            Action::ByTopic => {
+                self.view.is_by_topic = !self.view.is_by_topic;
+                let store = &self.workspace.store;
+                if self.view.is_by_topic {
+                    store.remember(BY_TOPIC, "yes")?;
+                } else {
+                    store.drop_setting(BY_TOPIC)?;
+                }
+                self.show(Tab::Inbox);
+                self.say(if self.view.is_by_topic {
+                    "Sorted by what it is about. # sorts by urgency again"
+                } else {
+                    "Sorted by urgency"
+                });
+            }
             Action::Sources => {
                 self.dialog = Some(Dialog::Page { page: Page::Sources, scroll: 0 });
             }
@@ -748,6 +769,11 @@ impl App {
             Action::Item(action) => return self.act_on_item(action),
         }
         Ok(())
+    }
+
+    /// The colour of a person or a topic.
+    pub fn name_style(&self, name: &str) -> Style {
+        self.theme.tag(self.workspace.config.color_of(name))
     }
 
     /// Handles news from the engine.

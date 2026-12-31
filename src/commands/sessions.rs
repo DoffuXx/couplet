@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use crate::claude::{Prompt, brief, prompt_text};
 use crate::config::OpenIn;
 use crate::error::{Error, Result};
 use crate::inbox::{Item, LogKind, Session, SessionStatus, State, find};
@@ -63,6 +64,15 @@ pub fn tell(workspace: &Workspace, name: &str, line: &str) -> Result<()> {
     let item = find(&items, name)?;
     workspace.sessions().tell(item, &text::single_line(line))?;
     println!("Told Claude in {}", item.short_name());
+    Ok(())
+}
+
+/// Prints what a new session of an item gets.
+pub fn prompt(workspace: &Workspace, name: &str) -> Result<()> {
+    let items = workspace.store.items()?;
+    let item = find(&items, name)?;
+    let first = prompt_text(&workspace.paths, Prompt::Session)?;
+    println!("{first}\n\n{}", brief::render(item).trim_end());
     Ok(())
 }
 
@@ -200,7 +210,8 @@ fn git(folder: &Path, args: &[&str]) -> Result<String> {
     }
 }
 
-fn confirm(question: &str) -> Result<bool> {
+/// Asks for a yes in the terminal.
+pub fn confirm(question: &str) -> Result<bool> {
     if !io::stdin().is_terminal() {
         return Err(Error::other("Nothing was changed. Run it in a terminal to answer that"));
     }

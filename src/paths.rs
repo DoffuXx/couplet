@@ -15,6 +15,10 @@ use crate::error::{AtPath, Error, Result};
 /// Environment variable that overrides every location.
 pub const HOME_VARIABLE: &str = "COUPLET_HOME";
 
+/// Environment variable with the name of a profile. `couplet -p` sets it, so that everything
+/// that the inbox starts belongs to the same one.
+pub const PROFILE_VARIABLE: &str = "COUPLET_PROFILE";
+
 /// The folders this app reads and writes.
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -22,11 +26,34 @@ pub struct Paths {
     pub config_dir: PathBuf,
     /// Holds the database and the plugin.
     pub data_dir: PathBuf,
+    /// The name of the profile, when it is not the one without a name.
+    pub profile: Option<String>,
 }
 
 impl Paths {
-    /// Finds the folders for this user, following the XDG rules on Linux.
+    /// Finds the folders for this user and the profile that is in use.
     pub fn discover() -> Result<Self> {
+        let base = Self::base()?;
+        let Some(name) = std::env::var(PROFILE_VARIABLE).ok().filter(|name| !name.is_empty())
+        else {
+            return Ok(base);
+        };
+        let profiles = base.profiles();
+        // A typing mistake must not open an empty inbox that looks like all is done.
+        profiles.iter().find(|paths| paths.profile.as_ref() == Some(&name)).cloned().ok_or_else(
+            || {
+                let names: Vec<_> = profiles.iter().filter_map(|it| it.profile.clone()).collect();
+                let names = if names.is_empty() { "none yet".into() } else { names.join(", ") };
+                Error::other(format!(
+                    "There is no profile `{name}`. There are: {names}. \
+                     Make it with: couplet profile new {name}"
+                ))
+            },
+        )
+    }
+
+    /// The folders without a profile, following the XDG rules on Linux.
+    pub fn base() -> Result<Self> {
         if let Some(home) = std::env::var_os(HOME_VARIABLE).filter(|home| !home.is_empty()) {
             return Ok(Self::inside(home));
         }
@@ -35,13 +62,35 @@ impl Paths {
         Ok(Self {
             config_dir: dirs.config_dir().to_path_buf(),
             data_dir: dirs.data_dir().to_path_buf(),
+            profile: None,
         })
     }
 
     /// Keeps everything in one folder.
     pub fn inside(home: impl Into<PathBuf>) -> Self {
         let home = home.into();
-        Self { config_dir: home.clone(), data_dir: home }
+        Self { config_dir: home.clone(), data_dir: home, profile: None }
+    }
+
+    /// The folders of a profile. Settings, inbox and sessions are all its own.
+    pub fn with_profile(&self, name: &str) -> Self {
+        let place = Path::new("profiles").join(name);
+        Self {
+            config_dir: self.config_dir.join(&place),
+            data_dir: self.data_dir.join(place),
+            profile: Some(name.to_owned()),
+        }
+    }
+
+    /// Every profile with a name.
+    pub fn profiles(&self) -> Vec<Self> {
+        let dirs = fs::read_dir(self.config_dir.join("profiles")).into_iter().flatten().flatten();
+        let mut names: Vec<_> = dirs
+            .filter(|dir| dir.path().is_dir())
+            .filter_map(|dir| dir.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        names.iter().map(|name| self.with_profile(name)).collect()
     }
 
     /// The configuration file.

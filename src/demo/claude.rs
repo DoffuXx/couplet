@@ -38,7 +38,11 @@ pub fn play(args: &[String]) -> Result<ExitCode> {
         ["--version", ..] => println!("2.1.999 (Couplet demo)"),
         ["agents", ..] => println!("{}", agents()?),
         ["auth", "status"] => println!("{}", json!({ "loggedIn": true })),
-        ["mcp", "list"] => SERVERS.iter().for_each(|name| println!("{name}: demo - ✔ Connected")),
+        ["mcp", "list"] => SERVERS
+            .iter()
+            .chain([&"claude.ai Linear"])
+            .for_each(|name| println!("{name}: demo - ✔ Connected")),
+        ["plugin", "list"] => println!("[]"),
         ["--bg", prompt, ..] => background(prompt, value("--name"), value("--settings"))?,
         ["--work", id, ..] => work(id, args.get(2).map_or("", String::as_str))?,
         _ if has("--print") => {
@@ -49,6 +53,7 @@ pub fn play(args: &[String]) -> Result<ExitCode> {
                 schema if schema.contains("\"resolved\"") => check(&prompt, value("--settings"))?,
                 schema if schema.contains("\"answer\"") => answer(&prompt)?,
                 schema if schema.contains("\"lines\"") => style()?,
+                schema if schema.contains("\"file\"") => write_app(value("--settings"))?,
                 schema if schema.contains("\"finished\"") => recheck(&prompt, value("--settings"))?,
                 _ => draft(&prompt)?,
             }
@@ -189,6 +194,12 @@ fn answer(prompt: &str) -> Result<()> {
     };
     let ids: Vec<_> = found.iter().map(|(_, id, _)| id).collect();
     finish(&json!({ "answer": text, "items": ids }))
+}
+
+/// Writes the file for one more app.
+fn write_app(settings: &str) -> Result<()> {
+    read_apps(&[], settings, PAUSE)?;
+    finish(&json!({ "file": include_str!("../../demo/linear.toml") }))
 }
 
 /// Says how the person in the demo writes.

@@ -1,6 +1,6 @@
 //! Couplet is a terminal inbox for work that needs you.
 //!
-//! It reads `ClickUp`, Slack and Circleback through the connectors of Claude Code, lets
+//! It reads your work apps through the connectors of Claude Code, lets
 //! Claude break each item down, and gives each one its own Claude Code session in tmux.
 //!
 //! Where to start reading:
@@ -30,13 +30,14 @@ mod tui;
 mod workspace;
 
 use std::io::Write as _;
+use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
 
 use clap::Parser;
 
 use cli::{Cli, Command};
-use error::Result;
-use paths::Paths;
+use error::{Error, Result};
+use paths::{PROFILE_VARIABLE, Paths};
 use workspace::Workspace;
 
 /// What changed in each version, for the screen and the command line.
@@ -54,7 +55,23 @@ fn main() -> ExitCode {
     }
 }
 
+/// Starts over as this profile. Everything that this process starts then belongs to it too.
+fn switch_to(profile: &str) -> Result<ExitCode> {
+    let mut again = std::process::Command::new(std::env::current_exe()?);
+    again.args(std::env::args_os().skip(1)).env(PROFILE_VARIABLE, profile);
+    // It only comes back when it did not work.
+    Err(again.exec().into())
+}
+
 fn run(cli: Cli) -> Result<ExitCode> {
+    if let Some(profile) = &cli.profile
+        && std::env::var(PROFILE_VARIABLE).ok().as_ref() != Some(profile)
+    {
+        return switch_to(profile);
+    }
+    if let Some(flag) = cli.stray_flag() {
+        return Err(Error::other(format!("{flag} is for the inbox, and not for a command")));
+    }
     let start = cli.start();
     // The first ones have to work without a workspace.
     match cli.command {
@@ -64,6 +81,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Changelog) => std::io::stdout().write_all(CHANGE_LOG.as_bytes())?,
         Some(Command::Init) => commands::init(&Paths::discover()?)?,
         Some(Command::Doctor) => return commands::doctor(Paths::discover()?),
+        Some(Command::Profile { action }) => commands::profile(action.as_ref())?,
         command => {
             let workspace = Workspace::open(Paths::discover()?)?;
             match command {
@@ -83,6 +101,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Some(Command::Done(args)) => commands::done(&workspace, &args.item.join(" "))?,
                 Some(Command::Prepare(args)) => {
                     commands::prepare(&workspace, &args.item.join(" "))?;
+                }
+                Some(Command::App { name }) => commands::app(&workspace, &name.join(" "))?,
+                Some(Command::Prompt(args)) => {
+                    commands::prompt(&workspace, &args.item.join(" "))?;
                 }
                 Some(Command::Tell(args)) => {
                     commands::tell(&workspace, &args.item, &args.words.join(" "))?;

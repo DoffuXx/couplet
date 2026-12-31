@@ -8,14 +8,14 @@ use jiff::Timestamp;
 use super::app::Side;
 use super::app::{App, Jump, Request, RunningCheck, Target, Work};
 use super::dialog::{
-    Confirm, Dialog, FolderDialog, Purpose, SessionDialog, SessionField, SnoozeDialog, TextDialog,
-    Then,
+    Confirm, Dialog, FolderDialog, Page, Purpose, SessionDialog, SessionField, SnoozeDialog,
+    TextDialog, Then,
 };
 use super::keys::ItemAction;
 use super::line_editor::LineEditor;
 use super::screen;
 use super::undo::{Before, Undo};
-use crate::claude::{Cancel, remember};
+use crate::claude::{Cancel, MAX_TOPIC_CHARS, remember};
 use crate::clock::{self, Reminder};
 use crate::config::OpenIn;
 use crate::engine::Trigger;
@@ -94,6 +94,11 @@ impl App {
             ItemAction::Prepare if self.marked.is_empty() => self.start(&item, Then::Prepare)?,
             ItemAction::Prepare => self.prepare_marked()?,
             ItemAction::Tell => self.ask_tell(&item),
+            ItemAction::Skill => self.ask_skill(&item),
+            ItemAction::ShowPrompt => {
+                self.dialog = Some(Dialog::Page { page: Page::Prompt, scroll: 0 });
+            }
+            ItemAction::Topic => self.ask_about_chosen(Purpose::Topic(item.id)),
             // In the details, these keys mean the step that is chosen there.
             ItemAction::Tick | ItemAction::Mark if self.marked_step().is_some() => {
                 self.toggle_step()?;
@@ -123,13 +128,7 @@ impl App {
                 }
             }
             ItemAction::Wait => self.wait()?,
-            ItemAction::HandOver => {
-                let items = self.chosen();
-                self.ask(Purpose::HandOver(item.id), "");
-                if let Some(Dialog::Text(dialog)) = &mut self.dialog {
-                    dialog.items = items;
-                }
-            }
+            ItemAction::HandOver => self.ask_about_chosen(Purpose::HandOver(item.id)),
             ItemAction::Mute => self.mute()?,
             ItemAction::MoreUrgent => self.shift_urgency(true)?,
             ItemAction::LessUrgent => self.shift_urgency(false)?,
@@ -169,6 +168,15 @@ impl App {
 
     /// Opens or prepares a session. Asks for the folder when nobody knows it.
     pub(super) fn start(&mut self, item: &Item, then: Then) -> Result<()> {
+        self.start_in(item, String::new(), then)
+    }
+
+    /// Opens a session with words for Claude.
+    fn start_with(&mut self, item: &Item, words: &str) -> Result<()> {
+        self.start_in(item, words.to_owned(), Then::Open)
+    }
+
+    fn start_in(&mut self, item: &Item, words: String, then: Then) -> Result<()> {
         if then == Then::Prepare && item.session.is_some() {
             self.say("It already has a session. Press a to open it");
             return Ok(());
@@ -176,7 +184,7 @@ impl App {
         let folder = self.workspace.known_folder(item)?;
         let is_known = folder.is_some();
         let folder = folder.map_or_else(std::env::current_dir, Ok)?;
-        let options = self.workspace.launch_options(item, folder);
+        let options = LaunchOptions { words, ..self.workspace.launch_options(item, folder) };
         if is_known {
             self.go_on(item, options, then)
         } else {
@@ -235,18 +243,19 @@ impl App {
         Ok(())
     }
 
-    /// Asks for the next line for Claude, when its session waits for one.
+    /// Asks for the next line for Claude, or for the first one when there is no session.
     fn ask_tell(&mut self, item: &Item) {
-        let reason = if item.session.is_none() {
-            "It has no session yet. Esc, then a starts one"
+        let status = item.session.as_ref().map(|session| session.status);
+        let reason = if matches!(status, None | Some(SessionStatus::Closed))
+            || (item.session_is_your_turn() && self.workspace.sessions().has_window(item))
+        {
+            self.skills = None;
+            self.ask(Purpose::Tell(item.id), "");
+            return;
         } else if item.session_asks_you() {
+            // Nobody should type a sentence to hear that it has nowhere to go.
             "Claude asks for a permission. Esc, then a, so you see what you allow"
         } else if item.session_is_your_turn() {
-            // Nobody should type a sentence to hear that it has nowhere to go.
-            if self.workspace.sessions().has_window(item) {
-                self.ask(Purpose::Tell(item.id), "");
-                return;
-            }
             "It runs in the background. Esc, then a opens it once, and T works from then on"
         } else {
             "Claude does not wait for you there now. Esc, then a to look"
@@ -254,18 +263,59 @@ impl App {
         self.dialog = Some(Dialog::notice(reason));
     }
 
+    /// The same field with the list of skills open.
+    fn ask_skill(&mut self, item: &Item) {
+        self.ask_tell(item);
+        if let Some(Dialog::Text(dialog)) = &mut self.dialog {
+            dialog.editor = LineEditor::new("/");
+            self.find_skills(item.id);
+        }
+    }
+
+    /// Looks for Claude's skills, once for each time that the field is open.
+    pub(super) fn find_skills(&mut self, item_id: i64) {
+        if self.skills.is_none() {
+            let folder = self.item_by_id(item_id).map(|item| self.workspace.known_folder(item));
+            let folder = folder.and_then(|folder| folder.ok().flatten());
+            self.skills = Some(self.workspace.claude.skills(folder.as_deref()));
+        }
+    }
+
+    /// Hands a line to the session of an item, or starts it with that.
     pub(super) fn tell_claude(&mut self, item_id: i64, line: &str) -> Result<()> {
         // Not from the list on the screen, which can be half a second old.
         let Some(item) = self.workspace.store.item(item_id)? else {
             return Ok(());
         };
-        if let Err(error) = self.workspace.sessions().tell(&item, line) {
+        let status = item.session.as_ref().map(|session| session.status);
+        let result = if matches!(status, None | Some(SessionStatus::Closed)) {
+            self.start_with(&item, line)
+        } else {
+            self.workspace.sessions().tell(&item, line).map(|()| {
+                self.say(format!("Told Claude in {}", item.short_name()));
+            })
+        };
+        if result.is_err() {
             self.kept_words.insert(Purpose::Tell(item_id), line.to_owned());
-            return Err(error);
+        } else {
+            self.kept_words.remove(&Purpose::Tell(item_id));
         }
-        self.kept_words.remove(&Purpose::Tell(item_id));
-        self.say(format!("Told Claude in {}", item.short_name()));
-        Ok(())
+        result
+    }
+
+    /// Asks for something that all chosen items get.
+    fn ask_about_chosen(&mut self, purpose: Purpose) {
+        let items = self.chosen();
+        self.ask(purpose, "");
+        if let Some(Dialog::Text(dialog)) = &mut self.dialog {
+            dialog.items = items;
+        }
+    }
+
+    pub(super) fn set_topic(&mut self, items: Vec<Item>, topic: &str) -> Result<()> {
+        self.marked.clear();
+        let topic = text::truncate(&text::single_line(topic), MAX_TOPIC_CHARS);
+        self.change(items, Some(&topic), None, |item| item.triage.topic.clone_from(&topic))
     }
 
     /// Marks everything in the list, or takes all marks away.
@@ -420,7 +470,13 @@ impl App {
                 urgency: item.triage.urgency,
                 own_urgency: item.own_urgency,
                 needs_me: item.needs_me,
-                after: (changed.state, changed.triage.steps, changed.own_urgency),
+                topic: item.triage.topic,
+                after: (
+                    changed.state,
+                    changed.triage.steps,
+                    changed.own_urgency,
+                    changed.triage.topic,
+                ),
                 logged: log,
             });
         }
@@ -757,6 +813,7 @@ impl App {
             editor: LineEditor::new(&text),
             scroll: 0,
             items: Vec::new(),
+            choice: None,
         }));
     }
 
@@ -802,10 +859,12 @@ impl App {
 
 /// Whether a key works on all marked items, or on none.
 fn is_for_many(action: ItemAction) -> bool {
-    use ItemAction::{Finish, HandOver, LessUrgent, Mark, MoreUrgent, Mute, Prepare, Snooze, Wait};
+    use ItemAction::{
+        Finish, HandOver, LessUrgent, Mark, MoreUrgent, Mute, Prepare, Snooze, Topic, Wait,
+    };
     matches!(
         action,
-        Finish | HandOver | LessUrgent | Mark | MoreUrgent | Mute | Prepare | Snooze | Wait
+        Finish | HandOver | LessUrgent | Mark | MoreUrgent | Mute | Prepare | Snooze | Topic | Wait
     )
 }
 

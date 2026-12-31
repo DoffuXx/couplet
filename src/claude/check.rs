@@ -3,6 +3,8 @@
 //! All connectors share one run. That is the cheapest way, because the instructions are
 //! paid for once, and Claude can see that a message and a task are about the same thing.
 
+use std::collections::BTreeSet;
+
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::json;
 
@@ -102,7 +104,9 @@ impl Claude {
         on_progress: Progress<'_>,
     ) -> Result<CheckOutcome> {
         if request.sources.is_empty() {
-            return Err(Error::other("No sources. Set check.sources in config.toml"));
+            return Err(Error::other(
+                "No app is on yet. Press I in the inbox to choose some, or run: couplet init",
+            ));
         }
         let system = prompts::system(
             &self.paths,
@@ -176,6 +180,10 @@ fn prompt(request: &CheckRequest<'_>) -> Result<String> {
             })
         })
         .collect();
+    // From every app, because a message and a task can be about the same thing.
+    let topics: BTreeSet<_> = request.known.iter().map(|item| item.triage.topic.as_str()).collect();
+    let topics: Vec<_> = topics.into_iter().filter(|topic| !topic.is_empty()).collect();
+    let _ = write!(out, "\nTopics in use: {}\n", serde_json::to_string(&topics)?);
     let _ = write!(out, "\nKnown items:\n{}\n", serde_json::to_string(&known)?);
     Ok(out)
 }

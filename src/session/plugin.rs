@@ -33,7 +33,7 @@ const EVENTS: [&str; 8] = [
 pub fn install(paths: &Paths) -> Result<PathBuf> {
     let root = paths.plugin_dir();
     let program = std::env::current_exe()?;
-    let hooks = serde_json::to_string_pretty(&hooks(&program, &paths.data_dir))?;
+    let hooks = serde_json::to_string_pretty(&hooks(&program, paths))?;
     for (name, content) in [
         (".claude-plugin/plugin.json", MANIFEST),
         ("skills/reply/SKILL.md", REPLY_SKILL),
@@ -51,13 +51,14 @@ pub fn install(paths: &Paths) -> Result<PathBuf> {
     Ok(root)
 }
 
-/// Every event runs `couplet hook session`. The data folder is part of the command,
-/// because a background session does not inherit this program's environment.
-fn hooks(program: &Path, data_dir: &Path) -> Value {
+/// Every event runs `couplet hook session`. The folders are part of the command, because a background session does not inherit this program's environment.
+fn hooks(program: &Path, paths: &Paths) -> Value {
     let mut hook = json!({
         "type": "command",
         "command": program,
-        "args": ["hook", "session", "--data-dir", data_dir],
+        "args": [
+            "hook", "session", "--data-dir", paths.data_dir, "--config-dir", paths.config_dir
+        ],
         "timeout": 10,
     });
     let mut events = serde_json::Map::new();

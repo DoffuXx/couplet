@@ -43,15 +43,19 @@ impl Claude {
 
     /// Whether there is a conversation to resume. Before the first message there is none.
     pub fn has_conversation(&self, session_id: &str) -> bool {
-        let home = || directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude"));
         let file = format!("{session_id}.jsonl");
-        self.config_dir()
-            .or_else(home)
+        self.home()
             .and_then(|dir| std::fs::read_dir(dir.join("projects")).ok())
             .into_iter()
             .flatten()
             .flatten()
             .any(|project| project.path().join(&file).is_file())
+    }
+
+    /// Where Claude Code keeps conversations and skills.
+    pub(super) fn home(&self) -> Option<PathBuf> {
+        let home = || directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".claude"));
+        self.config_dir().or_else(home)
     }
 
     /// The folder that [`CONFIG_DIR`] names, when it is set.

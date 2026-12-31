@@ -15,6 +15,8 @@ use crate::inbox::{
 };
 use crate::text;
 
+/// Longest topic. It is a heading, and has to fit in a narrow list.
+pub const MAX_TOPIC_CHARS: usize = 32;
 /// Longest message that is stored.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
@@ -68,6 +70,7 @@ pub(super) struct AnswerItem {
     status: String,
     due: String,
     needs_me: bool,
+    topic: String,
     urgency: String,
     why: String,
     next_step: String,
@@ -166,6 +169,7 @@ pub(super) fn convert(answer: AnswerItem, request: &CheckRequest<'_>) -> Option<
         due: line(&answer.due),
         needs_me: answer.needs_me,
         triage: Triage {
+            topic: text::truncate(&line(&answer.topic), MAX_TOPIC_CHARS),
             urgency: match answer.urgency.as_str() {
                 "now" => Urgency::Now,
                 "later" => Urgency::Later,
@@ -237,7 +241,8 @@ fn people(found: Vec<Person>) -> Vec<Person> {
     found
         .into_iter()
         .map(|person| Person { name: line(&person.name), id: text::single_line(&person.id) })
-        .filter(|person| person.id.chars().all(|c| c.is_ascii_alphanumeric()))
+        // Jira and Linear have `-`, `_`, `:` and `.` in theirs. None of these can end a mention.
+        .filter(|person| person.id.chars().all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c)))
         .take(MAX_LINKED)
         .collect()
 }

@@ -14,6 +14,7 @@ mod jobs;
 mod keys;
 mod line_editor;
 mod navigation;
+mod picks;
 mod questions;
 mod replies;
 mod resume;

@@ -1,6 +1,7 @@
 //! Everything on the command line that is not the inbox itself.
 
 mod add;
+mod app;
 mod ask;
 mod brief;
 mod doctor;
@@ -8,6 +9,7 @@ mod hook;
 mod init;
 mod list;
 mod log;
+mod profile;
 mod sessions;
 mod standup;
 
@@ -24,6 +26,7 @@ use crate::session::{self, PaneOptions};
 use crate::workspace::Workspace;
 
 pub use add::add;
+pub use app::app;
 pub use ask::{ask, asked};
 pub use brief::brief;
 pub use doctor::doctor;
@@ -31,7 +34,8 @@ pub use hook::hook;
 pub use init::init;
 pub use list::{list, status};
 pub use log::{log, receipt};
-pub use sessions::{done, forget, next, prepare, tell, tidy};
+pub use profile::profile;
+pub use sessions::{done, forget, next, prepare, prompt, tell, tidy};
 pub use standup::{standup, standup_text};
 
 /// Time between two looks at a request to end.

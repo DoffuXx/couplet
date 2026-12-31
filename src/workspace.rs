@@ -93,6 +93,7 @@ impl Workspace {
             remote_control: false,
             mode: self.config.claude.session_mode,
             open_in: self.config.tmux.open,
+            words: String::new(),
         }
     }
 

@@ -3,6 +3,9 @@
 An app is one TOML file. It names a connector (an MCP server) that Claude Code can already use, the tools that may
 read with it, and what counts as work. No Rust is needed.
 
+The quick way is `couplet app linear`: Claude looks at the tools of the server and writes the file. This page is for
+those who write it themselves, and for changing what Claude wrote. Claude gets this page too.
+
 ## 1. Connect it to Claude Code
 
 Add it at [claude.ai/customize/connectors](https://claude.ai/customize/connectors), or with `claude mcp add
@@ -13,7 +16,8 @@ $ claude mcp list
 claude.ai Linear: https://… - ✓ Connected
 ```
 
-The part before the colon is what `server` needs.
+The part before the colon is what `server` needs. When somebody else has the same app under another name, such as
+`linear` or `plugin:work:linear`, Couplet finds it.
 
 ## 2. Write the file
 
@@ -67,7 +71,18 @@ arguments = { issueId = "{id}", body = "{text}" }
 | `reserved` | Signs that the app reads as an order, such as its own form of a mention. A reply can't contain them |
 | `direct` | The start of an ID that belongs to a direct conversation. Anywhere else the dialog warns when a reply isn't in a thread |
 | `id_parts` | Splits an `id` like `C1/17.5` at the slashes and names the parts, so that `arguments` can use them |
+| `numbers` | Arguments that have to be a number and not text, such as `["issue_number"]` |
 | `broadcasts` | Words that notify many people. The send dialog warns about them |
+
+An issue on GitHub needs three parts and a number. With an `id` like `owner/repo/12`:
+
+```toml
+[reply]
+tool = "add_issue_comment"
+id_parts = ["owner", "repo", "number"]
+numbers = ["issue_number"]
+arguments = { owner = "{owner}", repo = "{repo}", issue_number = "{number}", body = "{text}" }
+```
 
 `{thread?}` with a question mark leaves the argument out when that part is missing.
 
@@ -75,7 +90,7 @@ The address of a reply always comes from the item's own `id`, never from the wor
 
 ## 4. Turn it on
 
-Change the `sources` line that your settings file has under `[check]`:
+Press `I`, mark it and press `Enter`. Or change the `sources` line that your settings file has under `[check]`:
 
 ```toml
 sources = ["clickup", "slack", "circleback", "linear"]

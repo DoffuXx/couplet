@@ -13,7 +13,7 @@ use super::{Hint, activity, hints, pages, rule, wrap};
 use crate::clock::{self, Reminder, Snooze};
 use crate::config::IconSet;
 use crate::connector::MENTION;
-use crate::inbox::Item;
+use crate::inbox::{Item, SessionStatus};
 use crate::text::{clip, clip_start};
 use crate::tui::actions::HandOver;
 use crate::tui::app::App;
@@ -162,6 +162,7 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         Page::Standup => ("What you did and what is next", pages::standup(app, room)),
         Page::Sent => ("Replies that were posted", pages::sent(app, room)),
         Page::Privacy => ("What leaves this machine", pages::privacy(app, room)),
+        Page::Prompt => ("What Claude gets, word for word", pages::prompt(app, room)),
     };
     let is_log = page == Page::Activity;
     let mut hints = vec![("Space", "next page"), ("j k", "scroll"), ("Esc", "close")];
@@ -592,8 +593,9 @@ fn folder(theme: Theme, dialog: &FolderDialog, name: &str, width: usize, height:
     }
 }
 
-fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
-    let (title, empty, does) = match dialog.purpose {
+/// The question of a text field, what stands in it while it is empty, and what `Enter` does.
+fn asks(app: &App, dialog: &TextDialog) -> (String, &'static str, &'static str) {
+    match dialog.purpose {
         Purpose::Wish(id) => {
             let item = app.item_by_id(id);
             let reader = |item| Item::handed_to(item).unwrap_or(&item.from);
@@ -633,19 +635,39 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
             ("Ask about your inbox".into(), empty, "ask Claude")
         }
         Purpose::Tell(id) => {
-            let name = app.item_by_id(id).map(Item::short_name).unwrap_or_default();
-            (
-                format!("What should Claude do next for {name}?"),
-                if app.kept_words.contains_key(&dialog.purpose) {
-                    "goes to its session. Up brings back what you typed before"
-                } else {
-                    "goes to its session"
-                },
-                "tell Claude",
-            )
+            let item = app.item_by_id(id);
+            let name = item.map(Item::short_name).unwrap_or_default();
+            let session = item.and_then(|item| item.session.as_ref());
+            let is_open = session.is_some_and(|it| it.status != SessionStatus::Closed);
+            let title = match session {
+                Some(_) => format!("What should Claude do next for {name}?"),
+                None => format!("What should Claude do first for {name}?"),
+            };
+            let empty = if app.kept_words.contains_key(&dialog.purpose) {
+                "Up brings back what you typed before"
+            } else {
+                "it knows the task. / lists your skills"
+            };
+            let does = match (app.picked(dialog), is_open) {
+                (Some(_), _) => "use this skill",
+                (None, true) => "tell Claude",
+                (None, false) => "open its session with that",
+            };
+            (title, empty, does)
+        }
+        Purpose::Topic(_) => {
+            let what = match dialog.items.as_slice() {
+                [item] => format!("is {}", item.short_name()),
+                many => format!("are these {}", many.len()),
+            };
+            (format!("What {what} about?"), "a word or two, such as Checkout", "put it there")
         }
         Purpose::NewApp => ("What is the app called?".into(), "such as linear", "write its file"),
-    };
+    }
+}
+
+fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
+    let (title, empty, does) = asks(app, dialog);
     let mut lines = field(app.theme, &dialog.editor, width, empty);
     // The end of a long text stays visible, because that is where people type.
     let room = height.saturating_sub(5).max(1);
@@ -663,6 +685,7 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         Purpose::Note
         | Purpose::NewApp
         | Purpose::HandOver(_)
+        | Purpose::Topic(_)
         | Purpose::Remember
         | Purpose::Ask => None,
     };
@@ -681,15 +704,18 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
     if dialog.purpose == Purpose::Ask {
         return asking(app, dialog, width, title, lines);
     }
+    let mut hints = vec![("Enter", does), ("Esc", "cancel")];
+    if matches!(dialog.purpose, Purpose::Tell(_) | Purpose::Topic(_)) {
+        let is_open = !app.picks(dialog).is_empty();
+        if is_open && app.picked(dialog).is_none() {
+            hints[0] = ("↑↓", "pick");
+        } else if is_open && matches!(dialog.purpose, Purpose::Tell(_)) {
+            hints.insert(1, ("Tab", "add words"));
+        }
+    }
     let mut quote = quoted.filter(|text| !text.is_empty()).map(quote).unwrap_or_default();
     quote.truncate(MAX_QUOTE.min(height.saturating_sub(lines.len() + 5)));
-    Sheet {
-        title,
-        text: quote,
-        pinned: lines,
-        hints: vec![("Enter", does), ("Esc", "cancel")],
-        scroll: 0,
-    }
+    Sheet { title, text: quote, pinned: lines, hints, scroll: 0 }
 }
 
 /// The field for a question, below the last answer.
@@ -772,9 +798,51 @@ fn below_field(app: &App, dialog: &TextDialog, width: usize) -> Vec<Line<'static
                 })
                 .collect();
         }
+        Purpose::Tell(_) | Purpose::Topic(_) => return picks(app, dialog, width),
         _ => return Vec::new(),
     };
     wrap(&says, width, vec!["  ".into()], theme.muted())
+}
+
+/// Lines of a list below a text field.
+const MAX_PICKS: usize = 8;
+
+/// The skills or topics that fit what was typed, around the marked one.
+fn picks(app: &App, dialog: &TextDialog, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let picks = app.picks(dialog);
+    let picked = app.picked(dialog);
+    let marked = picked.and_then(|name| picks.iter().position(|pick| pick.name == name));
+    let start = (marked.unwrap_or(0) + 1).saturating_sub(MAX_PICKS);
+    let widest = picks.iter().map(|pick| pick.name.width()).max().unwrap_or(0).min(width / 2);
+    let mut lines: Vec<_> = picks
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(MAX_PICKS)
+        .map(|(index, pick)| {
+            let is_marked = marked == Some(index);
+            let name = format!("{:<widest$}", clip(&pick.name, widest));
+            Line::from(vec![
+                Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
+                Span::styled(name, if is_marked { theme.strong() } else { theme.text() }),
+                Span::styled(
+                    format!("  {}", clip(&pick.about, width.saturating_sub(widest + 4))),
+                    theme.faint(),
+                ),
+            ])
+        })
+        .collect();
+    if picks.len() > MAX_PICKS {
+        let left = picks.len().saturating_sub(start + MAX_PICKS);
+        lines.push(Line::styled(format!("  {left} more. Type a part of the name"), theme.faint()));
+    }
+    let has_slash = dialog.editor.text().starts_with('/') && !dialog.editor.text().contains(' ');
+    if picks.is_empty() && has_slash && app.skills.is_some() {
+        let says = "No skill of yours has that name. Enter sends it as it is";
+        lines.push(Line::styled(format!("  {says}"), theme.warn()));
+    }
+    lines
 }
 
 /// A folder the way people write it, cut at its start when it is long.

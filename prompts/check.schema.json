@@ -68,6 +68,10 @@
           "needs_me": {
             "type": "boolean"
           },
+          "topic": {
+            "type": "string",
+            "description": "What it is about, in one to three words. Take a topic that is in use word for word when it is about the same thing."
+          },
           "urgency": {
             "type": "string",
             "enum": [
@@ -177,6 +181,7 @@
           "kind",
           "status",
           "needs_me",
+          "topic",
           "urgency",
           "why",
           "next_step",

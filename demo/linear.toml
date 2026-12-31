@@ -1,0 +1,22 @@
+label = "Linear"
+tag = "LI"
+color = "yellow"
+server = "claude.ai Linear"
+hosts = ["linear.app"]
+
+# A check can call these tools and no others.
+read = ["list_issues", "get_issue", "list_comments"]
+
+instructions = """
+Call list_issues with assignee "me", updated since the start time. Read the comments of every issue \
+that is new or changed.
+
+One item is one issue.
+- id: the issue ID.
+- reference: the identifier such as ENG-42.
+- place: the team name.
+"""
+
+[reply]
+tool = "create_comment"
+arguments = { issueId = "{id}", body = "{text}" }

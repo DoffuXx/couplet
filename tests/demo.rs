@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -850,4 +850,67 @@ fn a_style_is_kept_only_after_a_look() {
     terminal.press(&["u"]);
     terminal.sees("Replies are written as before");
     assert!(!fs::read_to_string(&file).expect("the style").contains("- No greeting"));
+}
+
+#[test]
+fn a_skill_starts_the_session_of_an_item() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "S"]);
+    terminal.sees("explain-to-client");
+    terminal.press(&["t", "e", "s", "t"]);
+    terminal.sees("❯ test-plan");
+    terminal.press(&["Enter"]);
+    terminal.wait("the session", |_| {
+        let output = terminal.tmux(&["capture-pane", "-p", "-J", "-t", "demo:1"]);
+        let link = "> /test-plan WEB-142 https://app.clickup.com/t/demo142";
+        String::from_utf8_lossy(&output.stdout).contains(link)
+    });
+}
+
+#[test]
+fn the_inbox_can_be_sorted_by_topic() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["#"]);
+    terminal.sees("Product photos  2");
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter"]);
+    terminal.press(&[":", "t", "o", "p", "i", "c", "Enter"]);
+    terminal.sees("about?");
+    terminal.press(&["p", "h", "o", "t", "Down", "Enter", "Escape"]);
+    terminal.sees("Product photos  3");
+    terminal.press(&["u"]);
+    terminal.sees("Product photos  2");
+    terminal.press(&["#"]);
+    terminal.sees("Can wait  1");
+}
+
+#[test]
+fn what_claude_gets_is_shown_word_for_word() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["P"]);
+    terminal.sees("Then tell me the next step and wait for me.");
+    terminal.sees("# WEB-138 · Product photos load too late");
+}
+
+/// Runs a command of the app outside of the demo, with the settings in `home`.
+fn run(home: &Path, args: &[&str]) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_couplet"));
+    // Without a `PATH`, no real `claude` can answer.
+    command.env("COUPLET_HOME", home).env("PATH", "").env_remove("COUPLET_PROFILE").args(args);
+    let output = command.stdin(Stdio::null()).output().expect("couplet runs");
+    [output.stdout, output.stderr].map(|it| String::from_utf8_lossy(&it).into_owned()).concat()
+}
+
+#[test]
+fn every_profile_has_an_inbox_of_its_own() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let home = dir.path();
+    let says = run(home, &["-p", "desk", "list"]);
+    assert!(says.contains("There is no profile `desk`"), "{says}");
+    run(home, &["profile", "new", "desk"]);
+    run(home, &["-p", "desk", "add", "Only here"]);
+    assert!(run(home, &["list", "--profile", "desk"]).contains("Only here"));
+    assert!(!run(home, &["list"]).contains("Only here"));
+    let list = run(home, &["-p", "desk", "profile"]);
+    assert!(list.contains("* desk") && list.contains("  (no profile)"), "{list}");
+    assert!(run(home, &["profile", "new", "desk"]).contains("already"));
 }

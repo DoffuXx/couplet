@@ -2,10 +2,35 @@
 
 ## 0.4.0
 
+Couplet for other people's work, not only for whoever uses ClickUp, Slack and Circleback.
+
+### New
+
+- Profiles: `couplet profile new support` makes a setup with an inbox of its own, and `couplet -p support` opens it.
+- `couplet profile share` writes your apps, prompts and statuses into a folder for others, without anything about you.
+  `couplet profile new NAME --from FOLDER` shows what it may do and asks first.
+- `couplet app linear` lets Claude write the file for any app that it is connected to. You see the tools before it is on.
+- `couplet init` turns on the apps that you have.
+- Items about the same thing stand together. `#` sorts the whole inbox by topic, and `:topic` changes the topic of an item.
+- `T` works before there is a session: your words start it.
+- `S` lists your Claude skills and uses one on the item.
+- `P` and `couplet prompt` show what Claude gets, word for word. docs/PROMPTS.md explains all prompts.
+- The first message of a session is a prompt that you can change: `I`, then `session`.
+- People and topics have colours that never change. `[colors]` in the settings sets your own.
+- In an app file, `numbers` names the arguments of a reply that have to be a number, such as an issue on GitHub.
+
+### Changed
+
+- No app is on without a settings file. Run `couplet init` once if you never did. A settings file that names its apps
+  works as before.
+- The first message asks Claude to read the task in its app, because the description is not in what it gets.
+
 ### Fixed
 
 - An app that is connected under another name is found, such as `circleback` in place of `claude.ai Circleback`. A check
   reads it at once, and `couplet doctor` says the name.
+- Claude was told "Answer Claude in its session" as its next step when it had asked something before.
+- `@Name` notifies people in apps whose IDs have dashes or dots, such as Jira and Linear.
 - A server that takes long to connect is no longer reported as missing after it was read.
 
 ## 0.3.0

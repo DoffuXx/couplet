@@ -16,8 +16,10 @@ mod reading;
 mod recheck;
 mod send;
 mod sessions;
+mod skills;
 mod stream;
 mod style;
+mod write_app;
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -31,15 +33,18 @@ use crate::error::{Error, Result};
 use crate::paths::Paths;
 use crate::process::{find_program, output_within};
 
+pub use answer::MAX_TOPIC_CHARS;
 pub use ask::Answer;
 pub use check::{CheckOutcome, CheckRequest, Finding, Source, SourceHealth};
 pub use doing::{Doing, Progress, describe_work};
 pub use guard::{Policy, ToolCall};
 pub use prompts::{
-    Prompt, keep_style, remember, save as save_prompt, unremember, write_missing as write_prompts,
+    Prompt, keep_style, remember, save as save_prompt, unremember, words_of as prompt_text,
+    write_missing as write_prompts,
 };
 pub use recheck::{RecheckRequest, Verdict};
 pub use sessions::ListedSession;
+pub use skills::Skill;
 pub use stream::Cancel;
 pub use style::own_messages;
 

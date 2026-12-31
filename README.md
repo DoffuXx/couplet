@@ -5,8 +5,8 @@
 
 An inbox in your terminal for work that needs you.
 
-Couplet reads Slack, ClickUp, Circleback and, when you turn it on, Gmail through the connectors of your own Claude account. Each thread, task
-or action item becomes one item: why it needs you, what to do, what to avoid, and a reply you can send. Press `a`,
+Couplet reads the work apps that your own Claude account is connected to. Slack, ClickUp, Circleback and Gmail are
+built in, and Claude [adds any other one](#more-apps). Each thread, task or action item becomes one item: why it needs you, what to do, what to avoid, and a reply you can send. Press `a`,
 and the item opens as its own Claude Code session in tmux. It keeps that session for good.
 
 There are no API keys. Everything goes through the `claude` binary you already use.
@@ -29,14 +29,15 @@ You need:
 
 - Rust 1.91 or newer, to build it
 - Claude Code 2.1.295 or newer, signed in with your Claude account
-- The Slack, ClickUp or Circleback connector, added at [claude.ai/customize/connectors](https://claude.ai/customize/connectors)
+- At least one work app connected to Claude, at [claude.ai/customize/connectors](https://claude.ai/customize/connectors)
+  or with `claude mcp add`
 - tmux, if sessions should open next to the inbox. Without it they open in the same terminal
 - A [Nerd Font](https://www.nerdfonts.com) in your terminal for the icons. Without one, choose plain signs with `,`
 - Optional: `gh` for the state of pull requests, `notify-send` for notifications
 
 ```bash
 cargo install --path .
-couplet init      # writes the settings file, and changes nothing else
+couplet init      # writes the settings file, and turns on the apps that Claude is connected to
 couplet doctor    # says what is missing
 couplet           # opens the inbox. Press r for the first check
 ```
@@ -47,7 +48,7 @@ The first check looks three days back. `couplet doctor` uses no model, so run it
 
 A check can't post anything, so this is safe:
 
-1. Run `couplet doctor`. Slack, ClickUp and Circleback should say "is connected".
+1. Run `couplet doctor`. Every app should say "is connected".
 2. Open `couplet` and press `r`. The bottom line shows what Claude does, and `f` shows every step.
 3. Press `i` when it is done. Every app should say "read just now", or why it could not be read.
 4. Compare two or three items with the browser. `o` opens the selected one.
@@ -87,7 +88,10 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `n` | Add something yourself. With `@fri 14:00` or `@5pm` at the end, it goes away and comes back then |
 | `Space` | Select items, so that `d`, `z`, `m`, `M` or `b` takes all of them. `V` selects the whole list, which is good after a search |
 | `N` | Go to the next Claude session that waits for you, also to one that was prepared with `b` |
-| `T` | Tell Claude the next thing without leaving the inbox, once its session was opened. A permission it asks for is only given in its session, where you see it |
+| `T` | Write to Claude about the item: the first thing it should do, or the next one. It knows the item already. A permission it asks for is only given in its session, where you see it |
+| `S` | Use one of your Claude skills on the item. Type a part of its name and press `Enter`. `Tab` lets you add words first |
+| `P` | See what Claude gets about the item, word for word. [docs/PROMPTS.md](docs/PROMPTS.md) explains it with diagrams |
+| `#` | Sort the inbox by what the items are about, or by how soon they matter. Couplet remembers it |
 | `.` `O` | Only what is new since you were away. Oldest first, or newest first again |
 | `x` | Tick the next step |
 | `Enter` | Open the details. There `j` `k` choose a step, and `Enter`, `Space` or `x` ticks it or takes the tick back |
@@ -97,7 +101,7 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `/` | A new search through everything, also what is done |
 | `,` | Settings: theme, icons, where sessions open |
 | `c` | What changed in Couplet |
-| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:remember`, `:learn-style`, `:mute`, `:standup`, `:sent`, `:privacy` and `:forget` |
+| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:topic`, `:remember`, `:learn-style`, `:mute`, `:standup`, `:sent`, `:privacy` and `:forget` |
 | `?` | All keys, and what the marks mean |
 
 **Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
@@ -115,6 +119,10 @@ While Claude works, `f` opens the log and keeps up with it. `r` stops the check.
 
 Things that happen by themselves:
 
+- Items about the same thing stand together under one heading, also when one is a Slack thread and the other a task. A
+  check names the topic, it stays the same from then on, and `:topic` changes it.
+- Every person and every topic has a colour that comes from the name, so it is always the same one. `[colors]` in the
+  settings changes it.
 - What is finished stays out of the inbox, and leaves it. Each check also looks again at older items: is the task
   deployed, did somebody say thanks? The item moves to **Done** with the reason. When that was wrong, `d` on it
   brings it back, and it stays until there is news.
@@ -143,6 +151,7 @@ Outside the inbox:
 | `couplet next` | Goes to the next session that waits for you, also to one that was prepared with `b` |
 | `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, and the rest that needs you |
 | `couplet forget WEB-142` | Deletes an item with its messages and log, after a question. Of replies that were posted, time and place stay |
+| `couplet prompt WEB-142` | What Claude gets about that item, the same as `P` |
 | `couplet done WEB-142` | The same as `d`, `couplet prepare WEB-142` as `b`, and `couplet tell WEB-142 "run the tests"` as `T` |
 | `couplet list --json` | Everything, for scripts |
 | `couplet check` | One check, the same as `r` |
@@ -260,7 +269,7 @@ CLAUDE_CONFIG_DIR = "~/.claude-work"     # any environment variable, for this bi
 An alias of your shell is not a program. When `claude2` is one, take `command = "claude"` and write what the alias sets
 into `[claude.env]`. `couplet doctor` says which binary is used and whether it is signed in.
 
-For two inboxes, one per account, start Couplet with a folder of its own: `COUPLET_HOME=~/.couplet-work couplet`.
+For two inboxes, one per account, make a [profile](#profiles) for each.
 
 ### Keys of your own
 
@@ -274,7 +283,7 @@ An own key is one more key for something the app does. The built-in ones stay.
 ```
 
 A key is a sign, `ctrl+` with a letter, or `f1` to `f12`. The names:
-`session`, `session-options`, `prepare`, `next-session`, `tell`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
+`session`, `session-options`, `prepare`, `next-session`, `tell`, `skill`, `prompt`, `topic`, `by-topic`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
 `later`, `their-turn`, `hand-over`, `more-urgent`, `less-urgent`, `mark`, `mark-all`, `undo`, `mute`, `forget`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
 `back`, `other-side`, `scroll-down`, `scroll-up`, `page-down`, `page-up`, `previous-tab`, `next-tab`, `inbox`,
 `waiting`, `put-away`, `finished`, `sessions`, `search`, `news`, `order`, `related`, `check`, `note`, `browser`, `pull-request`,
@@ -305,13 +314,47 @@ there does not get the improvements of later versions. The form of the answer ca
 
 ## More apps
 
-Gmail is built in and off at first: press `I`, mark `gmail` and press `Enter`. It only reads, so a mail is answered in
-the browser (`o`).
+`couplet init` turns on the built-in apps that Claude is connected to, and `I` turns each one on or off. Gmail only
+reads, so a mail is answered in the browser (`o`).
 
-Press `I` and choose **New app**: it opens a file to fill in, and turns the app on.
+For any other app, let Claude write the file:
+
+```bash
+claude mcp list          # what Claude is connected to
+couplet app linear       # Claude looks at the tools of Linear, calls none, and writes connectors/linear.toml
+```
+
+You see which tools may read and which one may post before anything is turned on. The first check shows whether it finds
+the right things, and `I`, then `e`, changes the file.
 
 An app is one TOML file: which connector, which tools it may read with, and how to find work.
-[docs/CONNECTORS.md](docs/CONNECTORS.md) shows how to write one.
+[docs/CONNECTORS.md](docs/CONNECTORS.md) shows how to write one by hand.
+
+## Profiles
+
+A profile is a whole setup of its own: apps, prompts, settings, inbox and sessions. One for work and one for a side
+project, or one for each client. Without a name, everything is as before.
+
+```bash
+couplet profile new support     # makes one, and finds its apps
+couplet -p support              # opens it. Every command takes -p
+couplet profile                 # lists them
+```
+
+The name stands next to the logo. For a second Claude account, put `CLAUDE_CONFIG_DIR` into the settings of that
+profile, see [above](#another-claude-binary-or-a-second-account).
+
+**Share how you work.** This writes your apps, your prompts and your finished statuses into a folder, to put on GitHub or
+to send to a colleague:
+
+```bash
+couplet profile share ./our-support
+couplet profile new support --from ./our-support     # what the others do
+```
+
+Your account, projects, keys, items, `about-me` and `my-style` stay with you. Read the files once before you give them away,
+because a prompt can name a client. Whoever uses them sees which tools may read and post, and has to agree. A shared
+folder can't set which program runs.
 
 Anything that can print JSON can add items too:
 
