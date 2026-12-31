@@ -62,6 +62,9 @@ pub struct Connector {
     pub color: Accent,
     /// Name of the MCP server, as `claude mcp list` prints it.
     pub server: String,
+    /// The name that the server has on this machine, when it is another one.
+    #[serde(skip)]
+    pub goes_by: Option<String>,
     /// Hosts that links may point to. `*.` allows subdomains.
     pub hosts: Vec<String>,
     /// Tools a check may call.
@@ -202,12 +205,37 @@ impl Connector {
         format!("mcp__{}__{tool}", self.server_id())
     }
 
+    /// The name of the server on this machine.
+    pub fn server_name(&self) -> &str {
+        self.goes_by.as_deref().unwrap_or(&self.server)
+    }
+
     /// The server name as it appears inside tool names.
     pub fn server_id(&self) -> String {
-        self.server
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
-            .collect()
+        server_id(self.server_name())
+    }
+
+    /// This connector's server in what Claude Code lists, with its state.
+    ///
+    /// The same app has another name when somebody added it with `claude mcp add` or in a
+    /// plugin: `claude.ai Linear`, `linear` and `plugin:work:linear` are one app. Claude Code
+    /// then lists only one of them.
+    pub fn find_server<'a>(&self, servers: &'a [(String, String)]) -> Option<(&'a str, &'a str)> {
+        let named = |wanted: &str| {
+            servers.iter().find(|(name, _)| *name == wanted || *name == server_id(wanted))
+        };
+        let bare = bare_name(&self.server);
+        let alike = || servers.iter().filter(|(name, _)| bare_name(name) == bare);
+        named(self.server_name())
+            .or_else(|| named(&self.server))
+            .or_else(|| alike().find(|(_, state)| state.to_lowercase().ends_with("connected")))
+            .or_else(|| alike().next())
+            .map(|(name, state)| (name.as_str(), state.as_str()))
+    }
+
+    /// Whether a name from Claude Code is the one that is in use.
+    pub fn is_known_as(&self, name: &str) -> bool {
+        name == self.server_name() || name == self.server_id()
     }
 
     /// The link when it points to this app, and nothing otherwise.
@@ -226,6 +254,18 @@ impl Connector {
             })
             .then_some(link)
     }
+}
+
+/// A server name the way Claude Code writes it inside tool names.
+fn server_id(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
+/// The name of an app without where it was added, in small letters and digits.
+fn bare_name(server: &str) -> String {
+    let name = server.strip_prefix("claude.ai ").unwrap_or(server);
+    let name = name.rsplit(':').next().unwrap_or(name);
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// Splits an `https` address into its host and the rest. Addresses with a user name, a
@@ -249,6 +289,28 @@ mod tests {
 
     fn built_in(name: &str) -> Connector {
         Connector::load(name, Path::new("/nowhere")).expect("built-in connector")
+    }
+
+    #[test]
+    fn a_server_is_found_under_its_other_names() {
+        let list = |names: &[(&str, &str)]| -> Vec<(String, String)> {
+            names.iter().map(|(name, state)| ((*name).into(), (*state).into())).collect()
+        };
+        let mut connector = built_in("circleback");
+        for name in ["claude.ai Circleback", "circleback", "plugin:notes:circleback", "CircleBack"]
+        {
+            let servers = list(&[("claude.ai Slack", "connected"), (name, "connected")]);
+            assert_eq!(connector.find_server(&servers), Some((name, "connected")));
+        }
+        assert_eq!(connector.find_server(&list(&[("circleback-old", "connected")])), None);
+        let both = list(&[("plugin:x:circleback", "failed"), ("circleback", "connected")]);
+        assert_eq!(connector.find_server(&both), Some(("circleback", "connected")));
+        assert!(!connector.is_known_as("circleback"));
+        connector.goes_by = Some("circleback".into());
+        assert_eq!(connector.full_tool_name("ReadMeetings"), "mcp__circleback__ReadMeetings");
+        // The name in the file counts again once the other one is gone.
+        let back = list(&[("claude.ai Circleback", "connected")]);
+        assert_eq!(connector.find_server(&back), Some(("claude.ai Circleback", "connected")));
     }
 
     #[test]

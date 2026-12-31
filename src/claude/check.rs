@@ -35,6 +35,8 @@ pub struct CheckRequest<'a> {
     pub finished: &'a [String],
     /// Read this one item completely instead of looking for new ones.
     pub focus: Option<&'a Item>,
+    /// Estimated cost it may reach.
+    pub max_usd: f64,
 }
 
 /// One place to look.
@@ -60,6 +62,17 @@ pub struct CheckOutcome {
     pub cost_usd: f64,
 }
 
+impl CheckOutcome {
+    /// Adds what a second look at some of the sources found.
+    pub fn add(&mut self, rest: Self) {
+        self.health.retain(|old| !rest.health.iter().any(|new| new.source == old.source));
+        self.health.extend(rest.health);
+        self.findings.extend(rest.findings);
+        self.resolved.extend(rest.resolved);
+        self.cost_usd += rest.cost_usd;
+    }
+}
+
 /// Something that a check found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
@@ -76,6 +89,8 @@ pub struct SourceHealth {
     pub source: String,
     /// Why it was not read, or nothing when it was.
     pub problem: Option<String>,
+    /// The name of its server, when it is not the one that was asked for.
+    pub goes_by: Option<String>,
 }
 
 impl Claude {
@@ -99,7 +114,7 @@ impl Claude {
             prompt: prompt(request)?,
             schema: SCHEMA,
             max_turns: MAX_TURNS,
-            max_usd: self.config.max_usd_per_check,
+            max_usd: request.max_usd,
             counts: "title",
             writing: &|count| match count {
                 0 => "Writing down what it found".into(),
@@ -186,6 +201,7 @@ pub(super) mod tests {
             known: &[],
             finished: &[],
             focus: None,
+            max_usd: 0.5,
         }
     }
 }

@@ -30,24 +30,31 @@ impl Workspace {
     pub fn open(paths: Paths) -> Result<Self> {
         let config = Config::load(&paths.config_file())?;
         create_private_dir(&paths.data_dir)?;
-        Ok(Self {
-            connectors: Connector::load_all(&config.check.sources, &paths.connectors_dir())?,
-            claude: Claude::new(config.claude.clone(), paths.clone()),
-            store: Store::open(&paths.database())?,
-            config,
-            paths,
-        })
+        let mut connectors = Connector::load_all(&config.check.sources, &paths.connectors_dir())?;
+        let store = Store::open(&paths.database())?;
+        use_server_names(&mut connectors, &store)?;
+        let claude = Claude::new(config.claude.clone(), paths.clone());
+        Ok(Self { paths, config, connectors, claude, store })
     }
 
     /// The same workspace with its own database connection, for another thread.
     pub fn for_thread(&self) -> Result<Self> {
+        let mut connectors = self.connectors.clone();
+        let store = Store::open(&self.paths.database())?;
+        // Another check may have found one since.
+        use_server_names(&mut connectors, &store)?;
         Ok(Self {
             paths: self.paths.clone(),
             config: self.config.clone(),
-            connectors: self.connectors.clone(),
+            connectors,
             claude: self.claude.clone(),
-            store: Store::open(&self.paths.database())?,
+            store,
         })
+    }
+
+    /// Remembers what the server of a connector is called on this machine.
+    pub fn remember_server(&self, connector: &Connector, name: &str) -> Result<()> {
+        self.store.remember(&server_key(connector), name)
     }
 
     /// The connector an item came from.
@@ -131,6 +138,18 @@ impl Workspace {
     pub fn remember_folder(&self, item: &Item, folder: &Path) -> Result<()> {
         self.store.remember(&folder_key(item), &folder.to_string_lossy())
     }
+}
+
+/// The name in the file is part of the key, so a change there always counts.
+fn server_key(connector: &Connector) -> String {
+    format!("server:{}", connector.server)
+}
+
+fn use_server_names(connectors: &mut [Connector], store: &Store) -> Result<()> {
+    for connector in connectors {
+        connector.goes_by = store.setting(&server_key(connector))?;
+    }
+    Ok(())
 }
 
 fn folder_key(item: &Item) -> String {

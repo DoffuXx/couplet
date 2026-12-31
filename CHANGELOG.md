@@ -1,5 +1,13 @@
 # Change log
 
+## 0.4.0
+
+### Fixed
+
+- An app that is connected under another name is found, such as `circleback` in place of `claude.ai Circleback`. A check
+  reads it at once, and `couplet doctor` says the name.
+- A server that takes long to connect is no longer reported as missing after it was read.
+
 ## 0.3.0
 
 Six test personas each lived a working day with the demo, in several rounds. This is what came of it.

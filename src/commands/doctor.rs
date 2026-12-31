@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::claude::Claude;
 use crate::config::{Config, IconSet};
+use crate::connector::Connector;
 use crate::error::Result;
 use crate::paths::Paths;
 use crate::process::{find_program, output_within};
@@ -78,39 +79,38 @@ fn claude(claude: &Claude) -> Vec<Diagnosis> {
 
 /// Asks Claude Code about its servers. This uses no model.
 fn connectors(workspace: &Workspace) -> Vec<Diagnosis> {
-    let list = match workspace.claude.output(["mcp", "list"]) {
-        Ok(list) => list,
+    let servers = match workspace.claude.servers() {
+        Ok(servers) => servers,
         Err(error) => return vec![Diagnosis::Broken(format!("The connectors: {error}"))],
     };
-    workspace
-        .connectors
-        .iter()
-        .map(|connector| {
-            let line = list
-                .lines()
-                .find(|line| line.trim_start().starts_with(&format!("{}:", connector.server)));
-            match line {
-                Some(line) if line.contains("Connected") => {
-                    Diagnosis::Good(format!("{} is connected", connector.label))
-                }
-                Some(line) => {
-                    let state =
-                        crate::text::single_line(line.rsplit(" - ").next().unwrap_or("unknown"));
-                    let text = format!("{}: {state}", connector.label);
-                    if state.starts_with("Not checked") {
-                        Diagnosis::Optional(text)
-                    } else {
-                        Diagnosis::Broken(text)
-                    }
-                }
-                None => Diagnosis::Broken(format!(
-                    "{} is not connected. Connect it at claude.ai/customize/connectors, or remove \
-                     \"{}\" from check.sources in config.toml",
-                    connector.label, connector.name
-                )),
-            }
-        })
-        .collect()
+    workspace.connectors.iter().map(|it| connection(workspace, it, &servers)).collect()
+}
+
+fn connection(
+    workspace: &Workspace,
+    connector: &Connector,
+    servers: &[(String, String)],
+) -> Diagnosis {
+    let label = &connector.label;
+    let Some((name, state)) = connector.find_server(servers) else {
+        return Diagnosis::Broken(format!(
+            "{label} is not connected. Connect it at claude.ai/customize/connectors, or press I \
+             in the inbox to turn it off"
+        ));
+    };
+    if !connector.is_known_as(name)
+        && let Err(error) = workspace.remember_server(connector, name)
+    {
+        return Diagnosis::Broken(format!("{label}: {error}"));
+    }
+    if state.ends_with("Connected") {
+        let other = if name == connector.server { "" } else { &format!(", as \"{name}\"") };
+        Diagnosis::Good(format!("{label} is connected{other}"))
+    } else if state.starts_with("Not checked") {
+        Diagnosis::Optional(format!("{label}: {state}"))
+    } else {
+        Diagnosis::Broken(format!("{label}: {state}"))
+    }
 }
 
 /// Looks at the theme and the keys, and shows a few icons, because only a person can see

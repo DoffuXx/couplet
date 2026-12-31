@@ -143,6 +143,11 @@ impl Claude {
         Ok(status["loggedIn"] == true)
     }
 
+    /// Every MCP server that Claude Code knows, with its state in words. This uses no model.
+    pub fn servers(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.output(["mcp", "list"])?.lines().filter_map(server_in).collect())
+    }
+
     /// Runs a short command such as `claude agents --json` and returns what it prints.
     pub fn output<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(&self, args: I) -> Result<String> {
         let output = output_within(self.command()?.args(args), SHORT)?;
@@ -152,6 +157,13 @@ impl Claude {
             Err(stream::explain(&String::from_utf8_lossy(&output.stderr)))
         }
     }
+}
+
+/// Reads `claude.ai Linear: https://… - ✔ Connected`.
+fn server_in(line: &str) -> Option<(String, String)> {
+    let (name, rest) = line.trim().split_once(": ")?;
+    let (_, state) = rest.rsplit_once(" - ")?;
+    Some((crate::text::single_line(name), crate::text::single_line(state)))
 }
 
 #[cfg(test)]
