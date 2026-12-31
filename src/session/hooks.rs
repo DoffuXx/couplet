@@ -1,6 +1,9 @@
 //! What a running session reports about itself.
 
 use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -11,10 +14,14 @@ use crate::claude::{brief, describe_work};
 use crate::error::Result;
 use crate::inbox::{ActivityKind, Draft, DraftOrigin, Item, LogKind, SessionStatus, Store};
 use crate::paths::Paths;
+use crate::process::output_within;
 use crate::text;
 
 /// Length of the last answer that the inbox shows.
 const LAST_WORDS_CHARS: usize = 600;
+
+/// How long git may take. Claude Code waits for this hook.
+const GIT_LIMIT: Duration = Duration::from_secs(2);
 
 /// The fields of a hook event that matter here.
 #[derive(Debug, Default, Deserialize)]
@@ -26,6 +33,7 @@ struct Event {
     notification_type: String,
     last_assistant_message: String,
     prompt: String,
+    cwd: PathBuf,
     tool_name: String,
     tool_input: Value,
 }
@@ -96,6 +104,8 @@ fn handle(store: &Store, event: &Event, item_id: Option<i64>) -> Result<Report> 
     // Opening a session is not work yet. Saying something in it is.
     let is_work = event.hook_event_name == "UserPromptSubmit" && event.prompt != PROMPT;
     let log: &[LogKind] = if is_work { &[LogKind::Session] } else { &[] };
+    // Asked before the database is locked, because git can take a moment.
+    let uncommitted = if is_turn_over { changes_in(&event.cwd) } else { None };
     let changed = store.change_and_log(item.id, log, |item| {
         if let Some(text) = reply.filter(|_| is_turn_over) {
             let is_their_own = |draft: &Draft| draft.origin == DraftOrigin::You;
@@ -119,6 +129,7 @@ fn handle(store: &Store, event: &Event, item_id: Option<i64>) -> Result<Report> 
             }
             if is_turn_over {
                 session.last_words = text::truncate(&text::sanitize(&words), LAST_WORDS_CHARS);
+                session.changes = uncommitted.unwrap_or_default();
             }
         }
     })?;
@@ -132,6 +143,30 @@ fn handle(store: &Store, event: &Event, item_id: Option<i64>) -> Result<Report> 
         })
     });
     Ok(Report { answer, waits: changed.filter(|_| waits && before != status) })
+}
+
+/// What is not committed in a folder, as `3 files, +40 -2`. Nothing when that is not known or
+/// when there is nothing. New files count too, though git knows no lines of them.
+fn changes_in(folder: &Path) -> Option<String> {
+    let git = |args: &[&str]| {
+        let mut command = Command::new("git");
+        command.arg("-C").arg(folder).args(args);
+        let output = output_within(&mut command, GIT_LIMIT).ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    if !folder.is_absolute() {
+        return None;
+    }
+    let files = git(&["status", "--porcelain"])?.lines().count();
+    let numbers = git(&["diff", "HEAD", "--numstat"]).unwrap_or_default();
+    let sum = |column: usize| {
+        numbers
+            .lines()
+            .filter_map(|line| line.split('\t').nth(column)?.parse::<usize>().ok())
+            .sum::<usize>()
+    };
+    let word = if files == 1 { "file" } else { "files" };
+    (files > 0).then(|| format!("{files} {word}, +{} -{}", sum(0), sum(1)))
 }
 
 /// Shows which tool a session uses. This report is not waited for, so it can come late, when
@@ -246,6 +281,26 @@ mod tests {
         handle(&store, &edit, None).expect("report");
         assert_eq!(doing(), "", "a late report changes nothing");
         assert_eq!(store.activity(10).expect("log").len(), 1);
+    }
+
+    #[test]
+    fn what_a_session_left_uncommitted_is_counted() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=a", "-c", "user.email=a@example.com"];
+            let mut command = Command::new("git");
+            command.arg("-C").arg(dir.path()).args(who).args(args);
+            assert!(command.output().expect("git runs").status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        assert_eq!(changes_in(dir.path()), None);
+        std::fs::write(dir.path().join("a"), "1\n2\n").expect("written");
+        git(&["add", "a"]);
+        git(&["commit", "-qm", "a"]);
+        std::fs::write(dir.path().join("a"), "1\n3\n4\n").expect("written");
+        std::fs::write(dir.path().join("b"), "new\n").expect("written");
+        assert_eq!(changes_in(dir.path()).as_deref(), Some("2 files, +2 -1"));
+        assert_eq!(changes_in(Path::new("")), None);
     }
 
     #[test]

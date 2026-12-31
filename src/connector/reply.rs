@@ -59,6 +59,8 @@ pub struct OutgoingReply {
     pub broadcasts: Vec<String>,
     /// It lands in a channel and not in a thread or a direct conversation.
     pub is_for_everyone: bool,
+    /// It lands in a thread of a channel.
+    pub is_in_thread: bool,
 }
 
 impl ReplyRules {
@@ -84,10 +86,15 @@ impl ReplyRules {
             self.link_mentions(text, &item.people);
         let broadcasts: Vec<_> =
             self.broadcasts.iter().filter(|word| text.contains(word.as_str())).cloned().collect();
-        plain_mentions.retain(|name| !broadcasts.contains(&format!("@{name}")));
+        // `@channel Hi` is read as a name of two words.
+        let is_broadcast = |name: &str| {
+            let first = name.split_whitespace().next().unwrap_or_default();
+            broadcasts.iter().any(|word| word.strip_prefix('@') == Some(first))
+        };
+        plain_mentions.retain(|name| !is_broadcast(name));
 
         let mut arguments = Map::new();
-        let mut is_outside_thread = false;
+        let (mut is_outside_thread, mut has_thread) = (false, false);
         for (name, template) in &self.arguments {
             let value = match template {
                 Value::String(template) => {
@@ -95,6 +102,8 @@ impl ReplyRules {
                         is_outside_thread = true;
                         continue;
                     };
+                    // Only the place of a thread can be missing.
+                    has_thread |= template.contains("?}");
                     Value::String(value)
                 }
                 fixed => fixed.clone(),
@@ -111,6 +120,7 @@ impl ReplyRules {
             plain_mentions,
             broadcasts,
             is_for_everyone: is_outside_thread && !is_direct,
+            is_in_thread: has_thread && !is_direct,
         })
     }
 

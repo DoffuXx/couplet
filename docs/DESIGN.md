@@ -72,8 +72,13 @@ What shaped it:
   is true for everybody.
 - **A key means what the screen shows.** A dialog keeps the item it was opened for, and a mark goes when its item
   leaves the list. A check that ends in between can't hand the key to the next item.
-- **No typed word gets lost.** `Esc` keeps what was in a text field for the next time, and `q` waits for a reply that
-  is being written or sent.
+- **The list never moves under a key.** When a check or a sent reply hands the selection to another item, the next key
+  for an item only says which one it is. The same goes for a letter right after a tab number, because `3d` means three
+  items to a Vim user.
+- **No typed word gets lost.** `Esc` keeps what was in a text field for the next time, the database keeps it when the
+  connection breaks, and `q` waits for a reply that is being written or sent.
+- **A refused key takes the words that follow.** Whoever types a sentence after `w` without looking would finish items
+  with it, so the box that says why stays until `Esc`.
 - **Dialogs open at the bottom**, where Claude Code opens its own, with numbered choices. `Esc` always
   means no. In the send dialog a number only chooses, and `Enter` sends.
 - **The hints only show keys that work right now.** `?` shows the rest.
@@ -271,6 +276,20 @@ Left out:
 - **`couplet --resume`** and `--continue`, back to a session from the shell.
 - **`couplet standup`** writes the daily update from what you really did.
 - **`couplet next`** on a tmux key: from one waiting session to the next.
+- **A command list** on `:`, with other words that people type for a command. It has the rare things without a key too.
+- **`T`** hands your words to a session from the inbox. Never for a permission: whoever allows something has to see it.
+- **A record of what was posted**, in its own table `sent`, because the conversation of an item gets shorter with time.
+  `couplet forget` takes the words out of it and leaves time and place.
+- **The morning brief** comes from the database alone, so it costs nothing and is there at once. Five items have a
+  number, because a longer list is the inbox again. What looks like a scam is not in it.
+- **Quick answers** come with the check that reads the conversation, so they cost no run of their own. They go through the
+  same question as every other reply.
+- **A question about the inbox** goes to Claude with a short form of every item, and without any tool. So an answer can
+  only come from what is here, and nothing that somebody wrote can make it do something.
+- **A promise** is offered for every time that a reply names, and only marked for "I'll" and its like. When a part of the
+  time makes no sense, there is no offer, because a wrong day is worse than none.
+- **`:mute`** keeps the item up to date and only takes its voice. `:forget` can't do that, because the next check would find
+  the item again and could not know it.
 - **`couplet demo`**: the whole app with a made-up team, without an account.
 - **Undo** for what you did to an item: done, later, waiting, a tick, a new draft, a note. A sent reply stays sent.
 - **`couplet tidy`** removes old worktrees, and leaves everything alone that could hold work.
@@ -279,6 +298,15 @@ Left out:
 
 - **Sending without a question.** One key too many is better than one message too many.
 - **A delay before sending**, like in some mail apps. The dialog already shows everything, and a delay makes you wait.
+- **Counts such as `3j`.** The digits are the tabs.
+- **Answering a permission from the inbox.** The list has no room for the change that it is about.
+- **Words for a session that works or runs in the background.** Claude Code has no documented way to hand them over.
+- **Assigning a task in ClickUp.** `M` notes who has it, for you alone. Changing the task would be a second thing that
+  Couplet can write, next to replies.
+- **Repeating tasks and quiet hours.** `cron` with `couplet add` does the first, and every desktop has the second.
+- **Acting without a question for things you allowed once.** What is sent has to be seen, each time.
+- **Learning about you behind your back.** `:remember` keeps only what you typed, and `:learn-style` shows what it found
+  before anything is kept.
 - **Mouse.** It would take away selecting text with the mouse in the terminal.
 - **A board with columns.** ClickUp has one.
 - **Points and streaks.** An inbox shouldn't want attention for itself.

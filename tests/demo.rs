@@ -174,11 +174,141 @@ fn a_reply_is_sent_once_and_only_after_the_question() {
     terminal.sees("Send this to");
     terminal.press(&["Enter", "s"]);
     terminal.sees("on the way");
-    terminal.sees("Sent");
+    terminal.sees("It is in Waiting now");
     terminal.press(&["Escape", "Escape", "2"]);
     terminal.sees("Sticky header");
+    // What is typed after a refused key may not act on the inbox.
+    thread::sleep(Duration::from_millis(500));
+    terminal.press(&["s", "d", "d"]);
+    terminal.sees("You answered already");
+}
+
+#[test]
+fn words_after_a_refused_key_never_act_on_the_inbox() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "h", "o", "s", "t", "i", "n", "g", "Enter"]);
+    terminal.press(&["w", "r", "e", "m", "i", "n", "d", "Space", "d"]);
+    terminal.sees("no place for a reply");
+    // Enter ends a sentence that is typed without looking, so it closes nothing.
+    terminal.press(&["Enter", "d", "Escape"]);
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn a_key_right_after_the_list_moved_by_itself_only_says_so() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["j", "j", "j"]);
+    terminal.sees("Tomasz gets the numbers");
+    terminal.press(&["r"]);
+    terminal.sees("Inbox 6");
+    terminal.press(&["d"]);
+    terminal.sees("Press it again if you mean it");
+    terminal.sees("Inbox 6");
+    terminal.press(&["g", "d", "3", "d", "1", "j", "d"]);
+    terminal.sees("Inbox 5");
+    terminal.sees("Later 1");
+}
+
+#[test]
+fn undo_means_the_last_key_and_not_what_claude_finished() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter"]);
+    terminal.press(&["w", "s", "o", "o", "n", "Enter", "d"]);
+    terminal.sees("which is in Done now");
+    terminal.press(&["u"]);
+    terminal.sees("Undone: ");
+    terminal.sees("│ Soon.");
+}
+
+#[test]
+fn a_secret_is_told_before_it_is_sent() {
+    let edit = "echo 'password: hunter2' > \"$1\"";
+    let Some(terminal) = Terminal::open_with_editor(120, 40, edit) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "e"]);
+    terminal.sees("hunter2");
     terminal.press(&["s"]);
-    terminal.sees("No reply yet");
+    terminal.sees("holds a password");
+    terminal.sees("❯ 4. Edit it first");
+}
+
+#[test]
+fn a_command_is_found_by_its_words() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&[":", "t", "h", "e", "m", "e", "Enter"]);
+    terminal.sees("Background");
+    terminal.press(&["Escape", ":", "p", "r", "i", "v", "a", "c", "y", "Enter"]);
+    terminal.sees("To your apps");
+    // One Ctrl+C too many, after a session, closes nothing.
+    terminal.press(&["Escape", "C-c"]);
+    terminal.sees("again to quit");
+    terminal.press(&["C-c"]);
+    terminal.ends();
+}
+
+#[test]
+fn an_item_comes_back_when_the_person_says() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "v", "o", "u", "c", "h", "Enter"]);
+    terminal.press(&["z", "2", "d"]);
+    terminal.sees("Back ");
+    // Every letter went into the field, and nothing happens before Enter.
+    terminal.sees("Later 1");
+    terminal.press(&["Enter"]);
+    terminal.sees("Later 2");
+    terminal.sees("Inbox 6");
+}
+
+#[test]
+fn many_are_only_finished_after_a_question_and_undo_stays_in_the_search() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "h", "e", "a", "d", "e", "r", "Enter", "d"]);
+    terminal.sees("Done: ");
+    terminal.press(&["u"]);
+    terminal.sees("Undone");
+    terminal.sees(" found");
+}
+
+#[test]
+fn an_item_is_deleted_after_a_question() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "v", "o", "u", "c", "h", "Enter", ":", "f", "o", "r", "g", "e", "t"]);
+    terminal.press(&["Enter"]);
+    terminal.sees("for good?");
+    terminal.press(&["Enter", "y"]);
+    terminal.sees("Deleted");
+    terminal.sees("Inbox 6");
+    terminal.press(&["Escape", ":", "s", "t", "a", "n", "d", "u", "p", "Enter"]);
+    terminal.sees("copy it with links");
+}
+
+#[test]
+fn selected_items_are_prepared_with_one_question() {
+    let Some(terminal) = Terminal::open(150, 40) else { return };
+    terminal.press(&["/", "t", "o", "m", "a", "s", "z", "Enter", "V", "b"]);
+    terminal.sees("Which folder is");
+    terminal.press(&["Enter"]);
+    terminal.sees("Sessions 4");
+}
+
+#[test]
+fn the_next_waiting_session_opens_also_when_it_was_only_prepared() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "w", "i", "n", "s", "Enter", "b"]);
+    terminal.sees("Shall I go on?");
+    let names = || {
+        let output = terminal.tmux(&["list-windows", "-t", "demo", "-F", "#{window_name}"]);
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    for name in ["web-138", "which-discount"] {
+        terminal.press(&["N"]);
+        let started = Instant::now();
+        while !names().contains(name) {
+            assert!(started.elapsed() < PATIENCE, "no {name} in {}", names());
+            thread::sleep(Duration::from_millis(50));
+        }
+        terminal.tmux(&["select-window", "-t", "demo:0"]);
+        thread::sleep(Duration::from_millis(300));
+    }
 }
 
 #[test]
@@ -565,4 +695,159 @@ fn steps_are_ticked_in_the_details() {
     terminal.wait("a tick", |screen| screen.matches('■').count() > before.matches('■').count());
     terminal.press(&["Enter"]);
     terminal.wait("no tick", |screen| screen.matches('■').count() == before.matches('■').count());
+}
+
+#[test]
+fn claude_is_told_the_next_thing_from_the_inbox() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    // WEB-138 asks for a permission, and that is only given where it can be seen.
+    terminal.press(&["T"]);
+    terminal.sees("so you see what you allow");
+    terminal.press(&["Escape", "/", "v", "o", "u", "c", "h", "Enter", "a"]);
+    thread::sleep(Duration::from_millis(800));
+    terminal.tmux(&["select-window", "-t", "demo:0"]);
+    terminal.sees("your turn");
+    terminal.press(&["T", "g", "o", "Enter"]);
+    terminal.sees("Edits header.css");
+    terminal.sees("The next step is ready");
+}
+
+#[test]
+fn the_order_can_be_turned_around() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let is_first = |screen: &str, one: &str, other: &str| screen.find(one) < screen.find(other);
+    terminal.wait("newest", |it| is_first(it, "Which discount", "Access to the photo"));
+    terminal.press(&["O"]);
+    terminal.wait("oldest", |it| is_first(it, "Access to the photo", "Which discount"));
+}
+
+#[test]
+fn the_brief_leads_to_an_item() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["B"]);
+    terminal.sees("5 items need you");
+    terminal.press(&["3"]);
+    terminal.misses("5 items need you");
+    terminal.sees("Aisha Bello mentioned you");
+}
+
+#[test]
+fn a_short_answer_goes_to_the_question_and_not_out() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w"]);
+    terminal.sees("Tomasz knows the rule");
+    terminal.press(&["Down", "C-n", "Enter"]);
+    terminal.sees("Send this to Slack #bike-shop?");
+    terminal.sees("│ The voucher wins, never both.");
+    // The order was not looked up yet, so the work is not over.
+    terminal.sees("❯ 2. Send, and I still have work here");
+    terminal.press(&["Escape"]);
+    terminal.sees("yours, not sent");
+}
+
+#[test]
+fn somebody_else_can_have_an_item() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter"]);
+    terminal.press(&["M", "t", "o", "m", "Space", "3", "d"]);
+    terminal.sees("Tomasz Nowak has it. It comes back");
+    terminal.misses("has that name yet");
+    terminal.press(&["Enter"]);
+    terminal.sees("Tomasz Nowak has it now");
+    terminal.press(&["Escape", "2"]);
+    terminal.sees("Tomasz Nowak  1");
+    terminal.press(&["1", "u"]);
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn urgency_and_reminders_are_the_persons_own() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "+"]);
+    terminal.sees("Now. Press u to undo");
+    terminal.press(&["Escape", "n", "C", "a", "l", "l", "Space", "@", "3", "d"]);
+    terminal.sees("Comes back");
+    terminal.press(&["Enter"]);
+    terminal.sees("Later 2");
+}
+
+#[test]
+fn a_name_for_a_hand_over_is_asked_again_when_the_day_is_wrong() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["M", "j", "o", "n", "Space", "2", "5", ":", "0", "0", "Enter"]);
+    terminal.sees("I can't read when");
+    terminal.press(&["Escape", "j", "M"]);
+    // The words belong to the item that they were typed for.
+    terminal.sees("a name, and a day");
+    terminal.press(&["Escape", "k", "M", "C-u", "@", "f", "r", "i", "Enter"]);
+    terminal.sees("Write a name first");
+}
+
+#[test]
+fn what_claude_was_told_can_be_taken_back() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&[":", "r", "e", "m", "e", "m", "b", "e", "r", "Enter"]);
+    terminal.sees("What should Claude know about you?");
+    terminal.press(&["b", "r", "i", "e", "f", "Enter"]);
+    terminal.sees("Claude knows it from now on");
+    terminal.press(&["u"]);
+    terminal.sees("Claude forgot it");
+}
+
+#[test]
+fn a_promise_comes_back_at_its_time() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w", "Down", "Enter"]);
+    terminal.sees("❯ 5. Send, and remind me");
+    terminal.press(&["Enter"]);
+    terminal.sees("It comes back");
+    terminal.press(&["Escape", "3"]);
+    terminal.sees("Later 2");
+}
+
+#[test]
+fn a_question_about_the_inbox_leads_to_its_items() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["Q", "v", "o", "u", "c", "h", "e", "r", "s", "Enter"]);
+    terminal.sees("Claude looks through your inbox");
+    terminal.sees("These fit your question");
+    // Letters go into the next question and never to the inbox.
+    terminal.press(&["1", "Space", "d", "u"]);
+    terminal.sees("1 du");
+    terminal.press(&["C-u", "1", "Enter"]);
+    terminal.misses("Ask about your inbox");
+    terminal.sees("Inbox 7");
+    // The answer is still there for the next item.
+    terminal.press(&["Q"]);
+    terminal.sees("These fit your question");
+}
+
+#[test]
+fn a_muted_item_stays_away_after_a_check() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "h", "e", "a", "d", "e", "r", "Enter"]);
+    terminal.press(&[":", "m", "u", "t", "e", "Enter"]);
+    terminal.sees("Muted for good");
+    terminal.press(&["Escape", "r"]);
+    terminal.sees("Finished elsewhere");
+    terminal.press(&["4"]);
+    terminal.sees("Muted. Sam Rivera");
+    terminal.press(&["1", "u"]);
+    terminal.sees("Undone: Sticky header");
+}
+
+#[test]
+fn a_style_is_kept_only_after_a_look() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&[":", "l", "e", "a", "r", "n", "Enter"]);
+    terminal.sees("Let Claude read 5 messages that you wrote?");
+    terminal.press(&["y"]);
+    terminal.sees("Asks with a real question");
+    terminal.press(&["Enter"]);
+    terminal.sees("Replies sound like you from now on");
+    let file = terminal.home().join("prompts/my-style.md");
+    assert!(fs::read_to_string(&file).expect("the style").contains("- No greeting"));
+    terminal.press(&["u"]);
+    terminal.sees("Replies are written as before");
+    assert!(!fs::read_to_string(&file).expect("the style").contains("- No greeting"));
 }

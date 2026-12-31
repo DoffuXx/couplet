@@ -1,6 +1,6 @@
 //! Turns the person's rough words into a reply.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::prompts::{self, Prompt};
 use super::stream::{Cancel, Run};
@@ -12,23 +12,44 @@ use crate::text;
 impl Claude {
     /// Writes a reply that says what the person wants to say.
     ///
-    /// This run has no tools at all. It gets text and gives text back.
+    /// This run only gets text and gives text back.
     pub fn draft(&self, item: &Item, wish: &str, cancel: &Cancel) -> Result<String> {
-        self.version()?;
         let schema = json!({
             "type": "object",
             "properties": { "reply": { "type": "string" } },
             "required": ["reply"],
         });
-        let system = prompts::system(&self.paths, &[Prompt::Draft])?;
+        let system =
+            prompts::system(&self.paths, &[Prompt::Draft, Prompt::AboutMe, Prompt::MyStyle])?;
+        let prompt = format!(
+            "{}\n{}# What the user wants to say\n\n{wish}\n",
+            brief::render(item),
+            reader(item)
+        );
+        self.write(&system, prompt, &schema, cancel)?["reply"]
+            .as_str()
+            .map(text::sanitize)
+            .filter(|reply| !reply.is_empty())
+            .ok_or_else(|| Error::Claude("it wrote no reply".into()))
+    }
+
+    /// One run that has no tools at all. It gets text and gives an answer in this form.
+    pub(super) fn write(
+        &self,
+        system: &str,
+        prompt: String,
+        schema: &Value,
+        cancel: &Cancel,
+    ) -> Result<Value> {
+        self.version()?;
         let run = Run {
             guard: None,
-            prompt: format!("{}\n# What the user wants to say\n\n{wish}\n", brief::render(item)),
+            prompt,
             args: [
                 "--model",
                 &self.config.draft_model,
                 "--system-prompt",
-                &system,
+                system,
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -39,12 +60,14 @@ impl Claude {
             .to_vec(),
         };
         let outcome = self.run(run, cancel, |_| {})?;
-        outcome
-            .answer
-            .as_ref()
-            .and_then(|answer| answer["reply"].as_str())
-            .map(text::sanitize)
-            .filter(|reply| !reply.is_empty())
-            .ok_or_else(|| Error::Claude("it wrote no reply".into()))
+        outcome.answer.ok_or_else(|| Error::Claude("it gave no answer".into()))
+    }
+}
+
+/// Who the reply is for, when that is not whoever wrote last.
+fn reader(item: &Item) -> String {
+    match item.handed_to() {
+        Some(name) => format!("# Who the reply is for\n\n{name}, who has it now. Name them.\n\n"),
+        None => String::new(),
     }
 }

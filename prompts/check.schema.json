@@ -97,6 +97,12 @@
           "draft": {
             "type": "string"
           },
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "settled": {
             "type": "boolean"
           },

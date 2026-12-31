@@ -1,6 +1,8 @@
 //! Everything on the command line that is not the inbox itself.
 
 mod add;
+mod ask;
+mod brief;
 mod doctor;
 mod hook;
 mod init;
@@ -22,13 +24,15 @@ use crate::session::{self, PaneOptions};
 use crate::workspace::Workspace;
 
 pub use add::add;
+pub use ask::{ask, asked};
+pub use brief::brief;
 pub use doctor::doctor;
 pub use hook::hook;
 pub use init::init;
 pub use list::{list, status};
-pub use log::log;
-pub use sessions::{next, tidy};
-pub use standup::standup;
+pub use log::{log, receipt};
+pub use sessions::{done, forget, next, prepare, tell, tidy};
+pub use standup::{standup, standup_text};
 
 /// Time between two looks at a request to end.
 const LOOK_EVERY: Duration = Duration::from_millis(200);

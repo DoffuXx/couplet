@@ -37,6 +37,18 @@ pub enum Action {
     ChangeLog,
     Activity,
     Help,
+    Commands,
+    NextSession,
+    MarkAll,
+    News,
+    Order,
+    Ask,
+    Brief,
+    LearnStyle,
+    Remember,
+    Standup,
+    Sent,
+    Privacy,
     Quit,
     /// Something that needs a selected item.
     Item(ItemAction),
@@ -48,6 +60,7 @@ pub enum ItemAction {
     OpenSession,
     SessionOptions,
     Prepare,
+    Tell,
     Tick,
     Untick,
     LookCloser,
@@ -63,6 +76,11 @@ pub enum ItemAction {
     OpenPull,
     CopyLink,
     NextRelated,
+    Forget,
+    Mute,
+    HandOver,
+    MoreUrgent,
+    LessUrgent,
 }
 
 /// A key press.
@@ -137,8 +155,9 @@ const fn bind(
 
 use Action::Item;
 use ItemAction::{
-    CopyDraft, CopyLink, Edit, Finish, LookCloser, Mark, NextRelated, OpenLink, OpenPull,
-    OpenSession, Prepare, Send, SessionOptions, Snooze, Tick, Untick, Wait, Wish,
+    CopyDraft, CopyLink, Edit, Finish, Forget, HandOver, LessUrgent, LookCloser, Mark, MoreUrgent,
+    Mute, NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send, SessionOptions, Snooze,
+    Tell, Tick, Untick, Wait, Wish,
 };
 use Key::{Char, Code, Ctrl};
 use KeyCode::{BackTab, End, Enter, Esc, Home, Left, PageDown, PageUp, Right};
@@ -152,6 +171,8 @@ pub const GROUPS: [Group; 5] = [
             bind("session", &[Char('a')], "a", Item(OpenSession), "Open its Claude session, or go back"),
             bind("session-options", &[Char('A')], "A", Item(SessionOptions), "Choose folder and mode first"),
             bind("prepare", &[Char('b')], "b", Item(Prepare), "Let Claude prepare it in the background"),
+            bind("next-session", &[Char('N')], "N", Action::NextSession, "Go to the next Claude session that waits for you"),
+            bind("tell", &[Char('T')], "T", Item(Tell), "Tell Claude the next thing, without going to its session"),
             bind("tick", &[Char('x')], "x", Item(Tick), "Tick the next step"),
             bind("untick", &[Char('X')], "X", Item(Untick), "Take the last tick back"),
             bind("read-again", &[Char('R')], "R", Item(LookCloser), "Read this one again, completely"),
@@ -171,9 +192,15 @@ pub const GROUPS: [Group; 5] = [
         bindings: &[
             bind("done", &[Char('d')], "d", Item(Finish), "Done, or open again"),
             bind("later", &[Char('z')], "z", Item(Snooze), "Later: choose when it comes back"),
-            bind("their-turn", &[Char('m')], "m", Item(Wait), "It is their turn now"),
-            bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Mark it, then d, z or m takes all of them"),
+            bind("their-turn", &[Char('m')], "m", Item(Wait), "Their turn: you wait for an answer, and it comes back with one"),
+            bind("hand-over", &[Char('M')], "M", Item(HandOver), "Somebody else has it now: name them, and when you want to ask again"),
+            bind("more-urgent", &[Char('+')], "+ -", Item(MoreUrgent), "More urgent, less urgent. It stays like that until there is news"),
+            bind("less-urgent", &[Char('-')], "", Item(LessUrgent), "Less urgent"),
+            bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Select it, then d, z, m or b takes all of them"),
+            bind("mark-all", &[Char('V')], "V", Action::MarkAll, "Select the whole list, or nothing. Good after a search"),
             bind("undo", &[Char('u')], "u", Action::Undo, "Undo"),
+            bind("mute", &[], "", Item(Mute), "Never bring it back, whatever is written there. Again, or d, takes that back"),
+            bind("forget", &[], "", Item(Forget), "Delete it here for good, after a question"),
         ],
     },
     Group {
@@ -188,7 +215,7 @@ pub const GROUPS: [Group; 5] = [
             bind("open", &[Code(Enter), Code(Right), Char('l')], "l Enter", Action::Open, "Read it"),
             bind("back", &[Code(Esc), Code(Left), Char('h')], "h Esc", Action::Back, "Back to the list"),
             bind("other-side", &[Code(KeyCode::Tab)], "Tab", Action::OtherSide, "Switch between list and details"),
-            bind("scroll-down", &[Char('J')], "J K", Action::ScrollDown, "Scroll the details from the list"),
+            bind("scroll-down", &[Char('J')], "J K", Action::ScrollDown, "Scroll the details while you stay in the list"),
             bind("scroll-up", &[Char('K')], "", Action::ScrollUp, "Scroll the details up"),
             bind("page-down", &[Code(PageDown), Ctrl('d'), Ctrl('f')], "^d ^u", Action::PageDown, "Page down, page up. ^f and ^b too"),
             bind("page-up", &[Code(PageUp), Ctrl('u'), Ctrl('b')], "", Action::PageUp, "Page up"),
@@ -200,6 +227,8 @@ pub const GROUPS: [Group; 5] = [
             bind("finished", &[Char('4')], "", Action::Show(Tab::Done), "Go to Done"),
             bind("sessions", &[Char('5')], "", Action::Show(Tab::Sessions), "Go to Sessions"),
             bind("search", &[Char('/')], "/", Action::Search, "Search everything"),
+            bind("news", &[Char('.')], ".", Action::News, "Only what is new since you were away"),
+            bind("order", &[Char('O')], "O", Action::Order, "Oldest first in each section, or newest first again"),
             bind("related", &[Char('t')], "t", Item(NextRelated), "Go to a related item"),
         ],
     },
@@ -207,7 +236,7 @@ pub const GROUPS: [Group; 5] = [
         title: "Everything else",
         bindings: &[
             bind("check", &[Char('r')], "r", Action::Check, "Check your apps now, or stop the check"),
-            bind("note", &[Char('n')], "n", Action::AddNote, "Add something yourself"),
+            bind("note", &[Char('n')], "n", Action::AddNote, "Add something yourself. With @fri 14:00 at the end, it reminds you then"),
             bind("browser", &[Char('o')], "o", Item(OpenLink), "Open it in the browser"),
             bind("pull-request", &[Char('p')], "p", Item(OpenPull), "Open its pull request"),
             bind("copy-link", &[Char('Y')], "Y", Item(CopyLink), "Copy its link"),
@@ -216,14 +245,90 @@ pub const GROUPS: [Group; 5] = [
             bind("settings", &[Char(',')], ",", Action::Settings, "Theme, icons and other settings"),
             bind("apps", &[Char('I')], "I", Action::Apps, "Add apps, turn them off, edit prompts"),
             bind("change-log", &[Char('c')], "c", Action::ChangeLog, "What changed in Couplet"),
+            bind("ask", &[Char('Q')], "Q", Action::Ask, "Ask Claude about your inbox: what did I promise Aisha?"),
+            bind("brief", &[Char('B')], "B", Action::Brief, "The morning brief: what needs you today, and who has something of yours"),
+            bind("remember", &[], "", Action::Remember, "Tell Claude something about you, for every check and reply"),
+            bind("learn-style", &[], "", Action::LearnStyle, "Let Claude look at how you write, so that replies sound like you"),
+            bind("standup", &[], "", Action::Standup, "What you did and what is next, to paste for your team"),
+            bind("sent", &[], "", Action::Sent, "Every reply that was posted from here, word for word"),
+            bind("privacy", &[], "", Action::Privacy, "What leaves this machine, and what stays"),
+            bind("commands", &[Char(':'), Ctrl('p')], ": ^p", Action::Commands, "Find a command by its words, and run it"),
             bind("help", &[Char('?')], "?", Action::Help, "This help"),
             bind("quit", &[Char('q')], "q", Action::Quit, "Quit. Sessions keep running"),
         ],
     },
 ];
 
+/// Other words that people type for a command.
+const ALSO: [(&str, &str); 19] = [
+    ("ask", "question find who what when promise"),
+    ("mute", "ignore never silence"),
+    ("learn-style", "my style voice tone writing"),
+    ("note", "remind reminder todo"),
+    ("hand-over", "delegate assign owner person"),
+    ("more-urgent", "priority raise"),
+    ("less-urgent", "priority lower"),
+    ("remember", "memory rule preference about me"),
+    ("later", "snooze postpone"),
+    ("done", "finish close archive complete"),
+    ("their-turn", "wait"),
+    ("session-options", "worktree git copy phone model"),
+    ("session", "resume start"),
+    ("tell", "queue prompt"),
+    ("check", "refresh sync update reload"),
+    ("search", "find filter"),
+    ("forget", "remove erase privacy"),
+    ("sent", "history posted log"),
+    ("standup", "report daily summary end of day"),
+];
+
 fn bindings() -> impl Iterator<Item = &'static Binding> {
     GROUPS.iter().flat_map(|group| group.bindings)
+}
+
+/// The commands that fit what was typed: a key such as `q`, or words of what it does. An
+/// exact key or name comes first.
+pub fn commands(typed: &str) -> Vec<&'static Binding> {
+    let words: Vec<_> = typed.split_whitespace().map(str::to_lowercase).collect();
+    let mut found: Vec<_> = bindings()
+        // Moving is for the hands. In a list of commands it would only be in the way.
+        .filter(|binding| !matches!(binding.action, Action::Commands | Action::Up | Action::Down))
+        // A line that another one speaks for, such as `}` for `{`.
+        .filter(|binding| {
+            // `less-urgent` is no such line, because people type it.
+            use Action::{NextTab, PageUp, PreviousSection, ScrollUp};
+            !matches!(binding.action, NextTab | PageUp | PreviousSection | ScrollUp)
+        })
+        .filter_map(|binding| {
+            let is_key =
+                !words.is_empty() && binding.shown.split(' ').any(|key| key == typed.trim());
+            let also = ALSO.iter().find(|(name, _)| *name == binding.name);
+            let also = also.map_or("", |(_, words)| words);
+            let all = format!("{} {} {also}", binding.name, binding.help).to_lowercase();
+            let is_match = is_key || words.iter().all(|word| all.contains(word));
+            let is_name = words.first().is_some_and(|word| binding.name.starts_with(word.as_str()));
+            is_match.then_some((!is_key, !is_name, binding))
+        })
+        .collect();
+    // The order of the table stays, because the most useful ones are on top there.
+    found.sort_by_key(|(is_no_key, is_no_name, _)| (*is_no_key, *is_no_name));
+    found.into_iter().map(|(.., binding)| binding).collect()
+}
+
+impl Binding {
+    /// What it does.
+    pub fn action(&self) -> Action {
+        self.action
+    }
+
+    /// Its first key, as people read it. Empty when it has none.
+    pub fn key(&self) -> String {
+        match (self.shown.split(' ').next(), self.keys.first()) {
+            (Some(shown), _) if !shown.is_empty() => shown.to_owned(),
+            (_, Some(Char(sign))) => sign.to_string(),
+            _ => String::new(),
+        }
+    }
 }
 
 /// The built-in keys together with the ones of the settings.
@@ -292,6 +397,19 @@ mod tests {
                 keys.push(*key);
             }
         }
+    }
+
+    #[test]
+    fn a_command_is_found_by_key_name_and_words() {
+        let first = |typed: &str| commands(typed).first().map(|binding| binding.name);
+        assert_eq!(first("q"), Some("quit"));
+        assert_eq!(first("theme"), Some("settings"));
+        assert_eq!(first("snooze"), Some("later"));
+        assert_eq!(first("worktree"), Some("session-options"));
+        assert_eq!(first("their"), Some("their-turn"));
+        assert_eq!(first("folder mode"), Some("session-options"));
+        assert_eq!(first("nonsense"), None);
+        assert_eq!(first(""), Some("session"));
     }
 
     #[test]

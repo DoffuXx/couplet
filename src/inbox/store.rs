@@ -15,6 +15,9 @@ use super::merge::{Change, merge};
 use crate::error::{Error, Result};
 use crate::paths::create_private_file;
 
+/// How the log line of a question about the inbox starts.
+pub const ASKED: &str = "Asked about ";
+
 /// Finished items that are still listed.
 const DONE_LIMIT: i64 = 200;
 
@@ -35,6 +38,14 @@ const SCHEMA: &str = "
         item_id INTEGER NOT NULL,
         name    TEXT NOT NULL,
         title   TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS sent (
+        at      INTEGER NOT NULL,
+        item_id INTEGER NOT NULL,
+        target  TEXT NOT NULL,
+        address TEXT NOT NULL,
+        text    TEXT NOT NULL,
+        url     TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS checks (
         at        INTEGER NOT NULL,
@@ -78,10 +89,30 @@ pub struct LogEntry {
     pub at: Timestamp,
     /// What.
     pub kind: LogKind,
+    /// The item. It can be gone.
+    pub item_id: i64,
     /// Reference of the item.
     pub name: String,
     /// Title of the item.
     pub title: String,
+}
+
+/// A reply that was posted. It is kept apart from its item, whose conversation gets shorter
+/// with time, so it can still be shown what was said in the person's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentReply {
+    /// When.
+    pub at: Timestamp,
+    /// The item it belongs to.
+    pub item_id: i64,
+    /// Where it went, in words.
+    pub target: String,
+    /// The place in the app, as the app names it.
+    pub address: String,
+    /// The exact words.
+    pub text: String,
+    /// Link to the conversation. Can be empty.
+    pub url: String,
 }
 
 /// What a log entry is about.
@@ -176,6 +207,8 @@ impl Store {
     fn prepare(db: Connection) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        // What is changed or deleted would otherwise stay readable in the free parts of the file.
+        db.pragma_update(None, "secure_delete", true)?;
         db.execute_batch(SCHEMA)?;
         Ok(Self { db })
     }
@@ -257,6 +290,78 @@ impl Store {
         Ok(())
     }
 
+    /// Removes an item and everything that is written down about it. Of a reply that was
+    /// posted, only the words go: that something was said in the person's name stays on record.
+    pub fn forget(&self, item: &Item) -> Result<()> {
+        let transaction = self.begin()?;
+        transaction.execute("DELETE FROM log WHERE item_id = ?1", [item.id])?;
+        transaction.execute("UPDATE sent SET text = '' WHERE item_id = ?1", [item.id])?;
+        transaction.execute("DELETE FROM items WHERE id = ?1", [item.id])?;
+        transaction.execute("DELETE FROM settings WHERE key LIKE 'words:%:' || ?1", [item.id])?;
+        transaction.execute(
+            "DELETE FROM activity WHERE app = ?1 OR instr(text, ?1) > 0",
+            [item.short_name()],
+        )?;
+        // A question about the inbox can hold words of any item.
+        transaction.execute("DELETE FROM settings WHERE key = 'words:ask'", [])?;
+        transaction.execute(
+            "UPDATE activity SET text = ?1 || 'your inbox (you deleted the words)'
+             WHERE text LIKE ?1 || '%'",
+            [ASKED],
+        )?;
+        transaction.commit()?;
+        // Older versions of the item can still be in the free parts of the file and in the log
+        // of SQLite. This writes the file again without them, and empties the log.
+        self.db.execute_batch("VACUUM")?;
+        let is_busy: bool =
+            self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if is_busy {
+            return Err(Error::other(
+                "It is deleted, but the file is in use, so old text can still be in it. Close \
+                 Couplet everywhere, and it goes",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Writes down a reply that was posted.
+    pub fn record_sent(&self, reply: &SentReply) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO sent (at, item_id, target, address, text, url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                reply.at.as_millisecond(),
+                reply.item_id,
+                reply.target,
+                reply.address,
+                reply.text,
+                reply.url
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The newest replies that were posted, oldest first.
+    pub fn sent(&self, limit: usize) -> Result<Vec<SentReply>> {
+        let mut query = self.db.prepare(
+            "SELECT at, item_id, target, address, text, url FROM sent
+             ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let rows = query.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
+            Ok(SentReply {
+                at: timestamp(row.get(0)?),
+                item_id: row.get(1)?,
+                target: row.get(2)?,
+                address: row.get(3)?,
+                text: row.get(4)?,
+                url: row.get(5)?,
+            })
+        })?;
+        let mut sent = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        sent.reverse();
+        Ok(sent)
+    }
+
     /// Adds what a check found, or updates what is already there.
     pub fn merge(&self, found: Item) -> Result<(Item, Change)> {
         let transaction = self.begin()?;
@@ -266,6 +371,9 @@ impl Store {
             params![found.source, found.external_id],
         )?;
         let (mut item, change) = merge(known, found);
+        if matches!(change, Change::New | Change::Reopened | Change::News) {
+            item.arrived_at = Some(Timestamp::now());
+        }
         write(&transaction, &mut item)?;
         transaction.commit()?;
         Ok((item, change))
@@ -289,9 +397,9 @@ impl Store {
 
     /// The log since a moment, oldest first.
     pub fn log_since(&self, since: Timestamp) -> Result<Vec<LogEntry>> {
-        let mut query = self
-            .db
-            .prepare("SELECT at, kind, name, title FROM log WHERE at >= ?1 ORDER BY at, rowid")?;
+        let mut query = self.db.prepare(
+            "SELECT at, kind, item_id, name, title FROM log WHERE at >= ?1 ORDER BY at, rowid",
+        )?;
         let mut rows = query.query([since.as_millisecond()])?;
         let mut entries = Vec::new();
         while let Some(row) = rows.next()? {
@@ -301,8 +409,9 @@ impl Store {
                 entries.push(LogEntry {
                     at: timestamp(row.get(0)?),
                     kind,
-                    name: row.get(2)?,
-                    title: row.get(3)?,
+                    item_id: row.get(2)?,
+                    name: row.get(3)?,
+                    title: row.get(4)?,
                 });
             }
         }
@@ -399,6 +508,12 @@ impl Store {
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             [key, value],
         )?;
+        Ok(())
+    }
+
+    /// Forgets a remembered value.
+    pub fn drop_setting(&self, key: &str) -> Result<()> {
+        self.db.execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
     }
 
@@ -540,6 +655,53 @@ mod tests {
             .map(|entry| entry.kind)
             .collect();
         assert_eq!(kinds, [LogKind::Replied]);
+    }
+
+    #[test]
+    fn what_is_forgotten_is_gone_everywhere() {
+        let store = Store::in_memory().expect("store");
+        let (item, _) = store.merge(found("1")).expect("merge");
+        let (other, _) = store.merge(found("2")).expect("merge");
+        for item in [&item, &other] {
+            store.log(LogKind::Done, item, Timestamp::UNIX_EPOCH).expect("log");
+            let reply = SentReply {
+                at: Timestamp::UNIX_EPOCH,
+                item_id: item.id,
+                target: "ClickUp".into(),
+                address: "1".into(),
+                text: "ok".into(),
+                url: String::new(),
+            };
+            store.record_sent(&reply).expect("record");
+        }
+        let asked = format!("{ASKED}2 items: what about the budget?");
+        store.add_activity(super::super::ActivityKind::Start, "", &asked).expect("activity");
+        store.forget(&item).expect("forget");
+        let activity = store.activity(10).expect("activity");
+        assert!(activity.iter().all(|(_, it)| !it.text.contains("budget")), "{activity:?}");
+        assert_eq!(store.items().expect("items").len(), 1);
+        assert_eq!(store.log_since(Timestamp::UNIX_EPOCH).expect("log").len(), 1);
+        let sent = store.sent(10).expect("sent");
+        let words: Vec<_> = sent.iter().map(|it| (it.item_id, it.text.as_str())).collect();
+        assert_eq!(words, [(item.id, ""), (other.id, "ok")], "that it was sent stays");
+    }
+
+    #[test]
+    fn what_is_forgotten_is_not_in_the_file_either() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = Store::open(&dir.path().join("inbox.db")).expect("store");
+        let (item, _) = store.merge(found("1")).expect("merge");
+        // Longer each time, so SQLite moves it and leaves the old place behind.
+        for times in [1, 200, 3000] {
+            let title = "hunter2 ".repeat(times);
+            store.change(item.id, |item| item.title = title).expect("change");
+        }
+        store.forget(&item).expect("forget");
+        for file in std::fs::read_dir(dir.path()).expect("files") {
+            let path = file.expect("a file").path();
+            let bytes = std::fs::read(&path).expect("bytes");
+            assert!(!bytes.windows(7).any(|it| it == b"hunter2"), "{}", path.display());
+        }
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub enum Change {
 /// and "done" survive, unless somebody wrote something new.
 pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
     let Some(known) = known else {
-        let state = turn(&found).unwrap_or(State::Open);
+        let state = turn(&found).unwrap_or_else(|| found.state.clone());
         let newest = found.newest();
         if let Some(draft) = &mut found.draft {
             draft.knows_until = newest;
@@ -61,7 +61,7 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         kind: found.kind,
         status: or_known(found.status, &known.status),
         due: found.due,
-        needs_me: found.needs_me,
+        needs_me: found.needs_me || (known.needs_me && known.own_urgency.is_some() && !has_news),
         reference: or_known(found.reference, &known.reference),
         url: or_known(found.url, &known.url),
         place: or_known(found.place, &known.place),
@@ -70,6 +70,8 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         pull_requests: join_pulls(&known.pull_requests, found.pull_requests),
         triage: Triage {
             steps: join_steps(&known.triage.steps, &found.triage.steps),
+            // The person knew the messages when they decided, but not the new ones.
+            urgency: known.own_urgency.filter(|_| !has_news).unwrap_or(found.triage.urgency),
             ..found.triage
         },
         draft: match known.draft.clone() {
@@ -83,8 +85,20 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         active_at: known.active_at.max(found.active_at),
         seen_at: found.seen_at.or(known.seen_at),
         stays_open: known.stays_open && !has_news,
+        own_urgency: known.own_urgency.filter(|_| !has_news),
         ..known.clone()
     };
+
+    // It is still kept up to date, so it is true once the person wants it back.
+    if known.is_muted {
+        if has_news && let Some(message) = item.last_from_others() {
+            let text = text::truncate(&text::single_line(&message.text), 120);
+            item.note = format!("Muted. {}: {text}", message.from);
+        }
+        item.unread = false;
+        let is_same = item == Item { seen_at: item.seen_at, unread: false, ..known };
+        return (item, if is_same { Change::Unchanged } else { Change::Updated });
+    }
 
     // Somebody may have written, and the person answered already in the other app.
     let reply = if has_replied { turn(&item) } else { None };
@@ -107,6 +121,8 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         && let Some(state) = reply
     {
         item.note = "You replied".into();
+        item.waits_on.clear();
+        item.follow_up_at = None;
         item.state = state;
     }
     // That somebody looked is no change.
@@ -231,6 +247,13 @@ mod tests {
     }
 
     #[test]
+    fn a_new_item_can_be_put_away_already() {
+        let until = time(99);
+        let (item, _) = merge(None, Item { state: State::Snoozed { until }, ..found(&[]) });
+        assert_eq!(item.state, State::Snoozed { until });
+    }
+
+    #[test]
     fn a_new_question_opens() {
         let (item, change) = merge(None, found(&[message("sam", 1)]));
         assert_eq!((item.state, change), (State::Open, Change::New));
@@ -349,6 +372,29 @@ mod tests {
         };
         let (item, change) = merged(known.clone(), &[message("sam", 1)]);
         assert_eq!((item, change), (known, Change::Unchanged));
+    }
+
+    #[test]
+    fn a_muted_item_stays_away_whatever_is_written() {
+        let mut known = found(&[message("sam", 1)]);
+        (known.is_muted, known.state) = (true, State::Done { at: time(3) });
+        let (item, change) = merged(known, &[message("sam", 5)]);
+        assert_eq!(
+            (item.state, item.unread, change),
+            (State::Done { at: time(3) }, false, Change::Updated)
+        );
+        assert_eq!(item.messages.len(), 2, "it still knows what was written");
+    }
+
+    #[test]
+    fn the_persons_own_urgency_stays_until_there_is_news() {
+        let mut known = found(&[message("sam", 1)]);
+        known.shift_urgency(true);
+        let (item, _) = merged(known.clone(), &[message("sam", 1)]);
+        assert_eq!(item.triage.urgency, known.triage.urgency);
+        let (item, _) = merged(known, &[message("sam", 5)]);
+        assert_eq!(item.own_urgency, None);
+        assert_eq!(item.triage.urgency, found(&[]).triage.urgency);
     }
 
     #[test]

@@ -33,6 +33,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect, is_tall: bool) {
         let is_searching = !search.text().trim().is_empty();
         let found = if is_searching { format!("{} found ", app.rows.len()) } else { String::new() };
         lines.push(between(spans, vec![Span::styled(found, app.theme.faint())], width));
+    } else if let Some(since) = app.view.since {
+        // Without this, the items that are not listed would seem to be gone.
+        let since = format!(" Only what is new since {}", clock::moment(since, &app.now));
+        let keys =
+            vec![Span::styled(". ", app.theme.accent()), Span::styled("all ", app.theme.muted())];
+        let left = vec![Span::styled(clip(&since, width.saturating_sub(8)), app.theme.accent())];
+        lines.push(between(left, keys, width));
     } else if app.rows.is_empty() {
         frame.render_widget(Paragraph::new(empty(app, width)), area);
         return;
@@ -48,7 +55,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect, is_tall: bool) {
                 if place > 0 && is_tall {
                     lines.push(Line::default());
                 }
-                lines.push(Line::styled(format!(" {title}"), app.theme.section()));
+                let after = &app.rows[place + 1..];
+                let count = after.iter().take_while(|it| !matches!(it, Row::Section(_))).count();
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {title}"), app.theme.section()),
+                    Span::styled(format!("  {count}"), app.theme.faint()),
+                ]));
             }
             Row::Item(index) => {
                 let entry = item_lines(app, &app.items[*index], is_selected, width);
@@ -141,14 +153,29 @@ fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<
         let label = if is_busy { &session.doing } else { session.status.label() };
         right.push(Span::styled(format!("{} ", clip(label, width / 2)), style));
     }
+    if app.search.is_some() {
+        // A search finds everything, and `d` on a finished item opens it again.
+        let place = match item.state {
+            State::Open => "",
+            State::Waiting { .. } => "their turn ",
+            State::Snoozed { .. } => "later ",
+            State::Done { .. } => "done ",
+        };
+        right.push(Span::styled(place, theme.good()));
+    }
     let taken: usize = right.iter().map(Span::width).sum();
     let (headline, style) = match app.search_hit(item) {
         Some(hit) => (hit, theme.text()),
         None if !item.triage.warning.is_empty() => {
             (icons::before(theme.icons.warning) + &item.triage.warning, theme.bad())
         }
-        None if item.note.is_empty() || item.session_asks_you() => {
+        None if item.note.is_empty() || item.session_waits() => {
             (item.headline().to_owned(), theme.muted())
+        }
+        // The heading says who has it.
+        None if app.tab == Tab::Waiting && item.follow_up_at.is_some() => {
+            let back = item.follow_up_at.map(|at| clock::moment(at, &app.now));
+            (format!("Comes back {}", back.unwrap_or_default()), theme.text())
         }
         None => (item.note.clone(), theme.text()),
     };
@@ -229,9 +256,17 @@ fn empty(app: &App, width: usize) -> Vec<Line<'static>> {
             ("Reading your apps", "The first items show up as soon as Claude has read them.")
         }
         (Tab::Inbox, Some(failure)) => ("Your apps could not be read", failure.as_str()),
-        (Tab::Inbox, None) if app.last_check.is_none() => ("Welcome", welcome.as_str()),
+        (Tab::Inbox, None) if app.last_check.is_none() && app.items.is_empty() => {
+            ("Welcome", welcome.as_str())
+        }
         (Tab::Inbox, None) => {
-            ("All clear", "Nothing needs you. Press r to check again, or n to add a note.")
+            let count =
+                app.items.iter().filter(|it| !it.is_done() && it.session_asks_you()).count();
+            if count > 0 {
+                ("Claude waits for you", "It asks something in a session. Press N to go there.")
+            } else {
+                ("All clear", "Nothing needs you. Press r to check again, or n to add a note.")
+            }
         }
         (Tab::Waiting, _) => (
             "Nobody owes you an answer",

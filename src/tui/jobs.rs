@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 
 use super::dialog::SendChoice;
-use crate::claude::{Cancel, Doing, ListedSession};
+use crate::claude::{Answer, Cancel, Doing, ListedSession};
+use crate::commands::asked;
+use crate::config::Config;
 use crate::connector::OutgoingReply;
 use crate::engine::{self, CheckReport, Recorder, Trigger};
 use crate::error::{Error, Result};
@@ -47,6 +49,15 @@ pub enum JobReport {
         /// The reply.
         result: Result<String>,
     },
+    /// Claude answered a question about the inbox.
+    Answered {
+        /// When it was asked, see [`Asked`](super::app::Asked).
+        asked_at: Instant,
+        /// The answer.
+        result: Result<Answer>,
+    },
+    /// Claude looked at how the person writes.
+    Learned(Result<Vec<String>>),
     /// A background session started, or not.
     Prepared {
         /// The item it belongs to.
@@ -67,6 +78,8 @@ pub struct Jobs {
     reports: Sender<JobReport>,
     /// Stops the replies that Claude is writing.
     cancel_drafts: Cancel,
+    /// Stops the answer that Claude is writing.
+    cancel_question: Cancel,
     /// Checks and drafts, which end early when the inbox closes.
     stoppable: Vec<JoinHandle<()>>,
 }
@@ -74,13 +87,19 @@ pub struct Jobs {
 impl Jobs {
     /// Sends every report to this channel.
     pub fn new(reports: Sender<JobReport>) -> Self {
-        Self { reports, cancel_drafts: Cancel::default(), stoppable: Vec::new() }
+        Self {
+            reports,
+            cancel_drafts: Cancel::default(),
+            cancel_question: Cancel::default(),
+            stoppable: Vec::new(),
+        }
     }
 
     /// Stops what Claude is writing, and waits a moment until every run that was asked to
     /// stop has ended. A reply on its way is left alone.
     pub fn stop(&self) {
         self.cancel_drafts.cancel();
+        self.stop_asking();
         let deadline = Instant::now() + STOP_WITHIN;
         while self.stoppable.iter().any(|job| !job.is_finished()) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
@@ -115,6 +134,14 @@ impl Jobs {
             let result = workspace
                 .connector_of(&item)
                 .ok_or_else(|| Error::other(format!("No connector for {}", item.source)))
+                .and_then(|connector| {
+                    // Read again, because somebody may have turned it off while this inbox is open.
+                    if Config::load(&workspace.paths.config_file())?.send {
+                        Ok(connector)
+                    } else {
+                        Err(Error::other("Sending is off in config.toml. Nothing was posted"))
+                    }
+                })
                 .and_then(|connector| workspace.claude.send(connector, &reply));
             recorder.finish(&result, |()| "Posted".into());
             JobReport::Sent { item_id: item.id, text, then, newest: item.newest(), result }
@@ -131,6 +158,47 @@ impl Jobs {
             let result = workspace.claude.draft(&item, &wish, &cancel);
             recorder.finish(&result, |_| "The reply is written. It is not sent".into());
             JobReport::Drafted { item_id: item.id, newest: item.newest(), result, wish }
+        })?;
+        self.stoppable.push(job);
+        Ok(())
+    }
+
+    /// Lets Claude answer a question about these items. Only one runs at a time.
+    pub fn ask(
+        &mut self,
+        workspace: &Workspace,
+        items: Vec<Item>,
+        question: String,
+        asked_at: Instant,
+        before: Option<(String, String)>,
+    ) -> Result<()> {
+        self.stop_asking();
+        self.cancel_question = Cancel::default();
+        let cancel = self.cancel_question.clone();
+        let job = self.spawn(workspace, move |workspace| {
+            let recorder = Recorder::start(&workspace.store, &asked(&question, items.len()));
+            let result = workspace.claude.ask(&items, &question, before.as_ref(), &cancel);
+            recorder.finish(&result, |_| "Answered".into());
+            JobReport::Answered { asked_at, result }
+        })?;
+        self.stoppable.push(job);
+        Ok(())
+    }
+
+    /// Stops the question that Claude is answering.
+    pub fn stop_asking(&self) {
+        self.cancel_question.cancel();
+    }
+
+    /// Lets Claude describe how these messages are written.
+    pub fn learn_style(&mut self, workspace: &Workspace, messages: Vec<String>) -> Result<()> {
+        let cancel = self.cancel_drafts.clone();
+        let job = self.spawn(workspace, move |workspace| {
+            let title = format!("Looking at {} messages of yours", messages.len());
+            let recorder = Recorder::start(&workspace.store, &title);
+            let result = workspace.claude.learn_style(&messages, &cancel);
+            recorder.finish(&result, |_| "Nothing is kept before you say so".into());
+            JobReport::Learned(result)
         })?;
         self.stoppable.push(job);
         Ok(())

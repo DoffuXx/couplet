@@ -47,6 +47,8 @@ pub fn play(args: &[String]) -> Result<ExitCode> {
             match value("--json-schema") {
                 "" => post(value("--allowedTools"), value("--settings"))?,
                 schema if schema.contains("\"resolved\"") => check(&prompt, value("--settings"))?,
+                schema if schema.contains("\"answer\"") => answer(&prompt)?,
+                schema if schema.contains("\"lines\"") => style()?,
                 schema if schema.contains("\"finished\"") => recheck(&prompt, value("--settings"))?,
                 _ => draft(&prompt)?,
             }
@@ -153,6 +155,50 @@ fn write_part(part: &str) -> Result<()> {
         "type": "content_block_delta",
         "delta": { "type": "input_json_delta", "partial_json": part },
     } }))
+}
+
+/// Finds the items that share a word with the question. The real Claude reads them.
+fn answer(prompt: &str) -> Result<()> {
+    thread::sleep(PAUSE * 3);
+    let (inbox, question) = prompt.rsplit_once("# The question").unwrap_or((prompt, ""));
+    let question = question.to_lowercase();
+    let words: Vec<_> =
+        question.split(|c: char| !c.is_alphanumeric()).filter(|word| word.len() > 4).collect();
+    let mut found: Vec<(usize, i64, &str)> = inbox
+        .split("\n## [")
+        .skip(1)
+        .filter_map(|item| {
+            let (id, rest) = item.split_once("] ")?;
+            let lower = rest.to_lowercase();
+            let hits = words.iter().filter(|word| lower.contains(**word)).count();
+            let item = (hits, id.parse().ok()?, rest.lines().next()?);
+            (hits > 0).then_some(item)
+        })
+        .collect();
+    found.sort_by_key(|(hits, ..)| std::cmp::Reverse(*hits));
+    found.truncate(3);
+    let names: Vec<_> = found.iter().map(|(_, _, name)| format!("- {name}")).collect();
+    let text = if names.is_empty() {
+        "Nothing in your inbox is about that. (This is the demo, so only words are compared.)"
+            .into()
+    } else {
+        format!(
+            "These fit your question. (This is the demo, so only words are compared.)\n{}",
+            names.join("\n")
+        )
+    };
+    let ids: Vec<_> = found.iter().map(|(_, id, _)| id).collect();
+    finish(&json!({ "answer": text, "items": ids }))
+}
+
+/// Says how the person in the demo writes.
+fn style() -> Result<()> {
+    thread::sleep(PAUSE * 3);
+    finish(&json!({ "lines": [
+        "No greeting and no sign-off. Starts with the point.",
+        "Small letters at the start, and mostly one sentence.",
+        "Asks with a real question, and says please.",
+    ] }))
 }
 
 /// Turns the last words of the prompt into a sentence.
@@ -299,6 +345,12 @@ fn talk(id: &str, name: &str, first: &str) -> Result<()> {
     let paths = Paths::discover()?;
     let report = |event: &str, words: &str| report(&paths, id, event, "", words);
     report("SessionStart", "")?;
+    let item = Store::open(&paths.database())?.item_of_session(id)?;
+    let last_words = item.and_then(|item| item.session).map_or(String::new(), |it| it.last_words);
+    if last_words.contains("May I") {
+        // The real one shows its question again too, and still waits for the answer.
+        report("PermissionRequest", "")?;
+    }
     println!("\x1b[1m{}\x1b[0m\n", if name.is_empty() { "Resumed session" } else { name });
     println!(
         "This is the demo, so no Claude is running here. In the real app, Claude Code opens in"
@@ -307,18 +359,16 @@ fn talk(id: &str, name: &str, first: &str) -> Result<()> {
     if !first.starts_with("--") {
         println!("\x1b[2m> {first}\x1b[0m\n");
     }
-    let item = Store::open(&paths.database())?.item_of_session(id)?;
-    if let Some(session) = item.and_then(|item| item.session)
-        && !session.last_words.is_empty()
-    {
-        println!("{}\n", session.last_words);
+    if !last_words.is_empty() {
+        println!("{last_words}\n");
     }
     println!("Type something to see the inbox follow along, or exit to close.");
     loop {
         print!("\n> ");
         io::stdout().flush()?;
         let mut line = String::new();
-        if io::stdin().lock().read_line(&mut line)? == 0 || line.trim() == "exit" {
+        if io::stdin().lock().read_line(&mut line)? == 0 || ["exit", "/exit"].contains(&line.trim())
+        {
             break;
         }
         report("UserPromptSubmit", "")?;

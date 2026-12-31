@@ -51,7 +51,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
 
     app.sizes.is_split = area.width >= SPLIT_FROM;
     if app.sizes.is_split {
-        let width = (area.width * 2 / 5).clamp(40, 68);
+        // The details never use more than their widest line, so the titles get the rest.
+        let spare = area.width.saturating_sub(details::WIDEST);
+        let width = (area.width * 9 / 20).clamp(40, 72).max(spare.min(110));
         let [list, details] =
             Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(body);
         list::draw(frame, app, list, is_tall);

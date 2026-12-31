@@ -65,6 +65,26 @@ fn status(app: &App, width: usize) -> Option<Line<'static>> {
             Span::styled(text, theme.text()),
         ]));
     }
+    let is_asking = app.asked.as_ref().is_some_and(|asked| asked.answer.is_none());
+    if is_asking || app.is_learning_style {
+        let text = if is_asking {
+            "Claude looks through your inbox…"
+        } else {
+            "Claude looks at how you write…"
+        };
+        return Some(Line::from(vec![
+            Span::styled(format!(" {} ", spinner()), theme.accent()),
+            Span::styled(text, theme.text()),
+        ]));
+    }
+    if app.asked.as_ref().is_some_and(|asked| asked.is_new) {
+        return Some(Line::from(vec![
+            Span::styled(" · ", theme.accent()),
+            Span::styled("Claude answered your question. ", theme.text()),
+            Span::styled("Q", theme.accent()),
+            Span::styled(" shows it", theme.text()),
+        ]));
+    }
     let problem = app.sources.iter().find_map(|source| source.problem.as_ref())?;
     Some(Line::from(vec![
         Span::styled(" ! ", theme.warn()),
@@ -84,7 +104,19 @@ fn keys(app: &App, width: usize) -> Line<'static> {
         keys.extend([("Enter", "keep the list"), ("Esc", "clear")]);
     } else if !app.marked.is_empty() {
         spans.push(Span::styled(format!("{} marked   ", app.marked.len()), theme.strong()));
-        keys.extend([("d", "done"), ("z", "later"), ("m", "their turn"), ("Esc", "unmark")]);
+        let prepare = if is_narrow { "Claude" } else { "Claude prepares" };
+        let is_all = |fits: fn(&Item) -> bool| {
+            app.marked.iter().filter_map(|id| app.item_by_id(*id)).all(fits)
+        };
+        // The keys that put items away bring them back when all of them are away already.
+        let done = if is_all(Item::is_done) { "open again" } else { "done" };
+        let wait = if is_all(|it| matches!(it.state, State::Waiting { .. })) {
+            "back to inbox"
+        } else {
+            "their turn"
+        };
+        keys.extend([("d", done), ("z", "later"), ("m", wait), ("M", "hand over"), ("b", prepare)]);
+        keys.push(("Esc", "unmark"));
     } else {
         if !app.sizes.is_split && app.selected.is_some() {
             let is_reading = app.side == Side::Details;
@@ -104,8 +136,8 @@ fn keys(app: &App, width: usize) -> Line<'static> {
         }
     }
 
-    // Help always fits, so there is always a way to find out more.
-    let help = hints(theme, &[("?", "help")], width);
+    // These always fit, so there is always a way to find out more, and one to leave.
+    let help = hints(theme, &[("?", "help"), ("q", "quit")], width);
     let taken: usize = spans.iter().chain(&help).map(Span::width).sum();
     let help = if app.is_typing_search { Vec::new() } else { help };
     spans.extend(hints(theme, &keys, width.saturating_sub(taken)));
@@ -115,8 +147,7 @@ fn keys(app: &App, width: usize) -> Line<'static> {
 
 /// The keys that are not about an item.
 fn app_keys(app: &App) -> Vec<Hint> {
-    let check = app.check.is_none().then_some(("r", "check"));
-    check.into_iter().chain([("q", "quit")]).collect()
+    app.check.is_none().then_some(("r", "check")).into_iter().collect()
 }
 
 /// The keys that an item is opened for.
@@ -136,6 +167,7 @@ fn item_keys(app: &App, item: &Item, is_narrow: bool) -> Vec<Hint> {
         && item.triage.warning.is_empty();
     if can_reply {
         keys.push(match (item.draft.is_some(), is_narrow) {
+            (true, _) if !app.workspace.config.send => ("y", "copy reply"),
             (true, true) => ("s", "send"),
             (true, false) => ("s", "send reply"),
             (false, true) => ("w", "reply"),

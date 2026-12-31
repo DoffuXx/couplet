@@ -81,8 +81,17 @@ impl CheckReport {
         }
         match self.finished.as_slice() {
             [] => {}
-            [item] => parts.push(format!("{} was finished elsewhere", item.short_name())),
-            many => parts.push(format!("{} were finished elsewhere", many.len())),
+            [item] => parts.push(format!("Finished elsewhere: {}", item.short_name())),
+            [first, second] => parts.push(format!(
+                "Finished elsewhere: {} and {}",
+                first.short_name(),
+                second.short_name()
+            )),
+            many => parts.push(format!(
+                "Finished elsewhere: {} and {} more, see Done",
+                many[0].short_name(),
+                many.len() - 1
+            )),
         }
         if parts.is_empty() { "Nothing new".into() } else { parts.join(". ") }
     }
@@ -232,6 +241,7 @@ fn to_recheck(
     let mut items = workspace.store.items()?;
     items.retain(|item| {
         is_wanted(item)
+            && !item.is_muted
             && workspace.connector_of(item).is_some()
             && !is_broken(item)
             && last_look(item).is_none_or(|at| now.duration_since(at) > fresh)
@@ -366,6 +376,7 @@ fn was_over(item: &Item, finished: &[String]) -> bool {
 /// finished while it was open in its app is not opened again.
 fn is_open_again(known: &Item, status: &str, finished: &[String]) -> bool {
     known.is_done()
+        && !known.is_muted
         && was_over(known, finished)
         && known.has_new_status(status)
         && !is_finished(status, finished)

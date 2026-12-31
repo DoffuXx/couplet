@@ -8,21 +8,22 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::Style;
 
-use super::dialog::{Dialog, Page, Purpose, cycle};
+use super::dialog::{CommandsDialog, Dialog, Page, Purpose, TextDialog, cycle};
 use super::icons;
 use super::jobs::{JobReport, Jobs};
 use super::keys::{Action, Keymap};
 use super::line_editor::LineEditor;
-use super::rows::Row;
+use super::rows::{Row, View};
 use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
 use crate::claude::Prompt;
 use crate::claude::{Cancel, Doing, ListedSession};
+use crate::clock;
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
-use crate::engine::{CheckReport, Engine, News, Trigger};
+use crate::engine::{CheckReport, Engine, News, Trigger, items_of_now};
 use crate::error::{Error, Result};
-use crate::inbox::{Activity, CheckRecord, Item, Kind, SourceRecord, Usage};
+use crate::inbox::{Activity, CheckRecord, Item, Kind, Morning, SourceRecord, Usage, morning};
 use crate::session::PaneOptions;
 use crate::text;
 use crate::workspace::Workspace;
@@ -31,10 +32,20 @@ use crate::workspace::Workspace;
 const READ_AFTER: Duration = Duration::from_millis(1500);
 /// Without a key for this long, nobody may be looking.
 const AWAY_AFTER: Duration = Duration::from_mins(1);
+/// Without a key for this long, the person comes back and wants to know what is new.
+const BACK_AFTER: Duration = Duration::from_mins(5);
+/// Name in the database of the moment of the last key.
+const LAST_HERE: &str = "last_here";
 /// How long a message stays at the bottom.
 const TOAST_FOR: Duration = Duration::from_secs(5);
 /// Errors stay longer, because they ask for something.
 const PROBLEM_FOR: Duration = Duration::from_secs(15);
+/// How long the second key of a pair can take.
+const SECOND_KEY_WITHIN: Duration = Duration::from_secs(1);
+/// How long a key after a number can still belong to it.
+const COUNT_WITHIN: Duration = Duration::from_millis(400);
+/// How long nobody may have seen that the selection moved.
+const UNSEEN_FOR: Duration = Duration::from_hours(1);
 /// Lines that the details scroll from the list.
 const SCROLL: isize = 3;
 /// Lines of the log that the screen knows.
@@ -97,6 +108,21 @@ pub struct Toast {
     until: Instant,
 }
 
+/// A question about the inbox.
+#[derive(Debug, Clone)]
+pub struct Asked {
+    /// When it was asked. It tells two questions apart.
+    pub at: Instant,
+    /// The question.
+    pub question: String,
+    /// The answer, once it is there.
+    pub answer: Option<String>,
+    /// The items that it is about.
+    pub items: Vec<i64>,
+    /// Nobody has seen the answer yet.
+    pub is_new: bool,
+}
+
 /// Something that needs the whole terminal, so the main loop has to do it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -104,6 +130,8 @@ pub enum Request {
     Session(i64, PaneOptions),
     /// Edit the reply of an item.
     Edit(i64),
+    /// Edit the reply of an item, and go back to the question whether to send it.
+    EditToSend(i64),
     /// Edit the settings file.
     EditSettings,
     /// Edit the file of a connector.
@@ -213,6 +241,10 @@ pub struct App {
     pub(super) tab: Tab,
     pub(super) rows: Vec<Row>,
     pub(super) selected: Option<Target>,
+    /// Which entries of the tab are listed, and how.
+    pub(super) view: View,
+    /// What came in after this is new to the person.
+    pub(super) away_since: Timestamp,
     /// Items that the next `d`, `z` or `m` is for.
     pub(super) marked: BTreeSet<i64>,
     pub(super) side: Side,
@@ -237,9 +269,18 @@ pub struct App {
     pub(super) sizes: Sizes,
     /// Quits as soon as a session was opened, for a tmux popup.
     pub(super) is_popup: bool,
+    /// The last question about the inbox.
+    pub asked: Option<Asked>,
+    /// How the person writes, as Claude described it. It is not kept yet.
+    pub style: Option<Vec<String>>,
+    pub is_learning_style: bool,
+    /// The brief as it was when it opened, so its numbers don't move while somebody reads.
+    pub brief: Morning,
     pub(super) request: Option<Request>,
     pub(super) closing: Closing,
     pub(super) undo: Vec<Undo>,
+    /// The item whose session the key for the next one went to.
+    pub(super) last_visit: Option<i64>,
     pub(super) jobs: Jobs,
     /// Where the engine reports to.
     events: Sender<News>,
@@ -248,6 +289,17 @@ pub struct App {
     /// Since when the selected item is on the screen.
     pub(super) shown_since: Instant,
     last_key: Instant,
+    /// Until when a key for the selected item only says which one that is. The selection moved
+    /// without the person, or a moment ago.
+    pub(super) guard_until: Option<Instant>,
+    /// When `g` was pressed, the first half of `gg`, `gt` and `gT`.
+    pressed_g: Option<Instant>,
+    /// How many undo steps there were when Claude started to write a reply.
+    pub(super) undo_at: BTreeMap<i64, usize>,
+    /// When Ctrl+C was pressed. Only a second time quits.
+    asked_to_quit: Option<Instant>,
+    /// What is in the text field, as the database has it.
+    typed_words: String,
     /// When to look at the sessions of this machine again.
     pub(super) next_sessions: Instant,
 }
@@ -255,6 +307,8 @@ pub struct App {
 impl Drop for App {
     /// Work that nobody waits for any more must not go on using Claude.
     fn drop(&mut self) {
+        let now = Timestamp::now().as_second().to_string();
+        let _ = self.workspace.store.remember(LAST_HERE, &now);
         self.cancel_check();
         self.jobs.stop();
     }
@@ -287,6 +341,8 @@ impl App {
             tab: Tab::Inbox,
             rows: Vec::new(),
             selected: None,
+            view: View::default(),
+            away_since: Timestamp::now(),
             marked: BTreeSet::new(),
             side: Side::List,
             scroll: 0,
@@ -302,20 +358,34 @@ impl App {
             busy: BTreeMap::new(),
             sizes: Sizes::default(),
             is_popup,
+            asked: None,
+            style: None,
+            is_learning_style: false,
+            brief: Morning::default(),
             request: None,
             closing: Closing::No,
             undo: Vec::new(),
+            last_visit: None,
             jobs: Jobs::new(reports),
             events,
             engine: None,
             version: 0,
             shown_since: Instant::now(),
             last_key: Instant::now(),
+            guard_until: None,
+            pressed_g: None,
+            undo_at: BTreeMap::new(),
+            asked_to_quit: None,
+            typed_words: String::new(),
             next_sessions: Instant::now(),
             workspace,
         };
         app.restart_engine()?;
+        let last = app.workspace.store.setting(LAST_HERE)?;
+        let last = last.and_then(|it| Timestamp::from_second(it.parse().ok()?).ok());
+        app.away_since = last.unwrap_or(app.away_since);
         app.reload()?;
+        app.welcome_back();
         app.greet()?;
         app.report_problem(mistake.map_or(Ok(()), Err));
         Ok(app)
@@ -328,6 +398,33 @@ impl App {
         self.check.take_if(|check| check.cancel.is_none());
         self.engine = Some(Engine::start(&self.workspace, self.events.clone())?);
         Ok(())
+    }
+
+    /// Shows the brief when the person comes back on another day than they left.
+    pub fn open_brief(&mut self) {
+        let last = self.away_since.to_zoned_datetime(self.now.time_zone().clone()).date();
+        let is_wanted = self.workspace.config.brief && !self.items.is_empty() && !self.is_popup;
+        let is_free = self.dialog.is_none() && self.request.is_none() && !self.is_typing_search;
+        if is_wanted && is_free && last < self.now.date() {
+            let result = self.show_brief();
+            self.report_problem(result);
+        }
+    }
+
+    fn show_brief(&mut self) -> Result<()> {
+        // A reminder can be due before the engine has looked.
+        self.brief = morning(&items_of_now(&self.workspace)?, &self.now);
+        self.dialog = Some(Dialog::Page { page: Page::Brief, scroll: 0 });
+        Ok(())
+    }
+
+    /// Says how much came in while nobody looked.
+    fn welcome_back(&mut self) {
+        let count = self.count_news();
+        if count > 0 {
+            let since = clock::moment(self.away_since, &self.now);
+            self.say(format!("{count} new since {since}. Press . to see only those"));
+        }
     }
 
     /// Says once that there is a new version, and always that something is wrong.
@@ -376,13 +473,35 @@ impl App {
         Ok(())
     }
 
+    /// Remembers that the selection moved, when it is not on `before` any more. Nobody can see
+    /// that as fast as a key follows, so the next key for an item only says which one it is.
+    fn guard_selection(&mut self, before: Option<&Target>) {
+        if before.is_some() && self.selected.as_ref() != before {
+            self.guard_until = Some(Instant::now() + UNSEEN_FOR);
+        }
+    }
+
     /// Does what is due without a key press. Says whether the screen changed.
     pub fn tick(&mut self) -> Result<bool> {
+        let before = self.selected.clone();
+        let result = self.do_what_is_due();
+        self.guard_selection(before.as_ref());
+        result
+    }
+
+    fn do_what_is_due(&mut self) -> Result<bool> {
         self.now = ZonedDateTime::now();
         let mut changed = false;
         if self.toast.as_ref().is_some_and(|toast| toast.until <= Instant::now()) {
             self.toast = None;
             changed = true;
+        }
+        if let Some(Dialog::Text(TextDialog { purpose, editor, .. })) = &self.dialog
+            && editor.text() != self.typed_words
+        {
+            // The connection can break in the middle of a sentence.
+            self.save_words(*purpose, editor.text());
+            self.typed_words = editor.text().to_owned();
         }
         if self.workspace.store.version()? != self.version {
             self.reload()?;
@@ -412,7 +531,13 @@ impl App {
 
     /// Handles a key.
     pub fn handle_key(&mut self, key: KeyEvent) {
+        let away = self.last_key.elapsed();
         self.last_key = Instant::now();
+        let is_back = away >= BACK_AFTER;
+        if is_back {
+            self.away_since = SignedDuration::try_from(away)
+                .map_or(self.away_since, |away| Timestamp::now() - away);
+        }
         // Terminals send Esc and a quick next key as Alt and that key. Without this, the
         // second key would still go to the dialog that Esc was meant to close.
         // In a text field, it can also be a letter that was typed with Alt by accident, and
@@ -427,8 +552,13 @@ impl App {
             return;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            // Whoever just left a session with it may press it once too often. Claude Code
+            // wants it twice too.
+            let is_second = self.asked_to_quit.is_some_and(|at| at.elapsed() < TOAST_FOR);
+            self.asked_to_quit = Some(Instant::now());
             match self.closing {
-                Closing::No => self.quit(),
+                Closing::No if is_second => self.quit(),
+                Closing::No => self.say("Press Ctrl+C again to quit"),
                 // The second time means it.
                 Closing::WhenReady | Closing::Now => self.closing = Closing::Now,
             }
@@ -451,9 +581,41 @@ impl App {
             // Only Enter ticks. `l` opens too, and is pressed twice by accident.
             self.toggle_step()
         } else {
-            self.keys.action(key).map_or(Ok(()), |action| self.act(action))
+            self.action_of(key).map_or(Ok(()), |action| self.act(action))
         };
         self.report_problem(result);
+        if is_back {
+            if self.toast.is_none() {
+                self.welcome_back();
+            }
+            self.open_brief();
+        }
+    }
+
+    /// What a key does. `g` waits for a second key, as in Vim, so that `gd` and other habits
+    /// don't act on the first item.
+    fn action_of(&mut self, key: KeyEvent) -> Option<Action> {
+        let action = self.keys.action(key);
+        if self.pressed_g.take().is_some_and(|at| at.elapsed() < SECOND_KEY_WITHIN) {
+            return match key.code {
+                KeyCode::Char('t') => Some(Action::NextTab),
+                KeyCode::Char('T') => Some(Action::PreviousTab),
+                KeyCode::Char('g') => Some(Action::First),
+                KeyCode::Char(_) => None,
+                _ => action,
+            };
+        }
+        if key.code == KeyCode::Char('g') && action == Some(Action::First) {
+            self.pressed_g = Some(Instant::now());
+            return None;
+        }
+        if matches!((key.code, action), (KeyCode::Char('1'..='9'), Some(Action::Show(_)))) {
+            // Whoever types `3d` means three items and not the first one in Later.
+            self.guard_until = Some(Instant::now() + COUNT_WITHIN);
+        } else if !matches!(action, Some(Action::Item(_))) {
+            self.guard_until = None;
+        }
+        action
     }
 
     /// The text field that has the cursor.
@@ -461,6 +623,8 @@ impl App {
         match &self.dialog {
             Some(Dialog::Text(dialog)) => Some(&dialog.editor),
             Some(Dialog::Folder(dialog)) => Some(&dialog.filter),
+            Some(Dialog::Commands(dialog)) => Some(&dialog.filter),
+            Some(Dialog::Snooze(dialog)) => dialog.typed.as_ref(),
             Some(_) => None,
             None => self.search.as_ref().filter(|_| self.is_typing_search),
         }
@@ -490,6 +654,12 @@ impl App {
         match &mut self.dialog {
             Some(Dialog::Text(dialog)) => dialog.editor.insert(text),
             Some(Dialog::Folder(dialog)) => dialog.filter.insert(text),
+            Some(Dialog::Commands(dialog)) => dialog.filter.insert(text),
+            Some(Dialog::Snooze(dialog)) => {
+                if let Some(typed) = &mut dialog.typed {
+                    typed.insert(text);
+                }
+            }
             None if self.is_typing_search => {
                 if let Some(search) = &mut self.search {
                     search.insert(text);
@@ -501,7 +671,7 @@ impl App {
     }
 
     /// Does what a key stands for.
-    fn act(&mut self, action: Action) -> Result<()> {
+    pub(super) fn act(&mut self, action: Action) -> Result<()> {
         match action {
             Action::Up => self.step(-1),
             Action::Down => self.step(1),
@@ -526,12 +696,26 @@ impl App {
             Action::PreviousTab => self.show(cycle(&Tab::ALL, self.tab, -1)),
             Action::Search => {
                 // Marks on items that a search hides would be a surprise.
-                self.marked.clear();
+                if !self.marked.is_empty() {
+                    self.say(format!("{} no longer selected", self.marked.len()));
+                    self.marked.clear();
+                }
                 self.search = Some(LineEditor::default());
                 self.is_typing_search = true;
                 self.side = Side::List;
             }
             Action::Help => self.dialog = Some(Dialog::Page { page: Page::Help, scroll: 0 }),
+            Action::Commands => {
+                self.dialog = Some(Dialog::Commands(CommandsDialog::default()));
+            }
+            Action::NextSession => return self.go_to_next_session(),
+            Action::MarkAll => self.mark_all(),
+            Action::News => self.show_news(),
+            Action::Order => {
+                self.view.is_reversed = !self.view.is_reversed;
+                self.arrange();
+                self.say(self.view.order_in(self.tab));
+            }
             Action::Sources => {
                 self.dialog = Some(Dialog::Page { page: Page::Sources, scroll: 0 });
             }
@@ -541,6 +725,20 @@ impl App {
             Action::Activity => {
                 self.dialog = Some(Dialog::Page { page: Page::Activity, scroll: Page::END });
             }
+            Action::Ask => {
+                if let Some(asked) = &mut self.asked {
+                    asked.is_new = false;
+                }
+                self.ask(Purpose::Ask, "");
+            }
+            Action::LearnStyle => self.ask_learn_style(),
+            Action::Brief => self.show_brief()?,
+            Action::Remember => self.ask(Purpose::Remember, ""),
+            Action::Standup => self.dialog = Some(Dialog::Page { page: Page::Standup, scroll: 0 }),
+            Action::Sent => {
+                self.dialog = Some(Dialog::Page { page: Page::Sent, scroll: Page::END });
+            }
+            Action::Privacy => self.dialog = Some(Dialog::Page { page: Page::Privacy, scroll: 0 }),
             Action::Settings => self.open_settings(),
             Action::Apps => self.open_apps(0),
             Action::Quit => self.quit(),
@@ -554,6 +752,7 @@ impl App {
 
     /// Handles news from the engine.
     pub fn handle_event(&mut self, event: News) {
+        let before = self.selected.clone();
         let result = match event {
             News::CheckProgress(doing) => {
                 self.show_progress(&doing);
@@ -569,11 +768,13 @@ impl App {
             }
             News::Problem(error) => Err(error),
         };
+        self.guard_selection(before.as_ref());
         self.report_problem(result);
     }
 
     /// Handles the report of a job.
     pub fn handle_report(&mut self, report: JobReport) {
+        let before = self.selected.clone();
         let result = match report {
             JobReport::CheckProgress(doing) => {
                 self.show_progress(&doing);
@@ -586,10 +787,15 @@ impl App {
             JobReport::Drafted { item_id, wish, newest, result } => {
                 self.finish_draft(item_id, &wish, newest, result)
             }
+            JobReport::Answered { asked_at, result } => self.finish_answer(asked_at, result),
+            JobReport::Learned(result) => self.finish_style(result),
             JobReport::Prepared { item_id, result } => {
                 self.busy.remove(&item_id);
                 result.and_then(|()| {
-                    self.say("Claude prepares it in the background. Press a to look at it");
+                    // With more than one, the line that counts them says more.
+                    if self.toast.is_none() {
+                        self.say("Claude prepares it in the background. Press a to look at it");
+                    }
                     self.reload()
                 })
             }
@@ -605,6 +811,7 @@ impl App {
                 Ok(())
             }
         };
+        self.guard_selection(before.as_ref());
         let has_failed = result.is_err();
         self.report_problem(result);
         let is_ready = !self.is_doing(Work::Sending) && !self.is_doing(Work::Drafting);
@@ -627,6 +834,8 @@ impl App {
 
     fn finish_check(&mut self, result: Result<CheckReport>) -> Result<()> {
         let was_shown = self.check.take().is_some();
+        // It can have ticked or added steps, and the cursor would stand on another one.
+        self.step_at = None;
         self.reload()?;
         let report = match result {
             // New settings stopped it, and the engine starts it again when it is due.
@@ -655,7 +864,8 @@ impl App {
 
     /// Whether something on the screen moves by itself.
     pub fn is_animated(&self) -> bool {
-        self.check.is_some() || !self.busy.is_empty()
+        let is_asking = self.asked.as_ref().is_some_and(|asked| asked.answer.is_none());
+        self.check.is_some() || !self.busy.is_empty() || is_asking || self.is_learning_style
     }
 
     /// A sign and a colour that say where an item came from. Always two columns wide.

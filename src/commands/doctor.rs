@@ -35,6 +35,9 @@ pub fn doctor(paths: Paths) -> Result<ExitCode> {
         diagnoses.extend(connectors(&workspace));
     }
     diagnoses.push(look(&workspace));
+    if !workspace.config.send {
+        diagnoses.push(Diagnosis::Optional("Sending replies is off, as the settings say".into()));
+    }
     diagnoses.extend(secret(&workspace));
     diagnoses.extend(broken_items(&workspace)?);
     diagnoses.extend(projects(&workspace.config));

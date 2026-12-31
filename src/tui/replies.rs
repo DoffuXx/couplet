@@ -2,37 +2,47 @@
 
 use jiff::Timestamp;
 
-use super::app::{App, Jump, Request, Work};
+use super::app::{App, Jump, Request, Target, Work};
 use super::dialog::{Dialog, Purpose, SendChoice, SendDialog};
 use super::undo::Undo;
 use crate::clock;
-use crate::connector::OutgoingReply;
+use crate::connector::{Connector, OutgoingReply};
 use crate::engine;
 use crate::error::{Error, Result};
-use crate::inbox::{Draft, DraftOrigin, Item, LogKind, Message, SENT_FROM_HERE, State};
+use crate::inbox::{
+    Draft, DraftOrigin, Item, LogKind, Message, SENT_FROM_HERE, SentReply, State, promise,
+};
+use crate::text;
 
 impl App {
     /// Whether this item can have a reply that was not sent yet, or why not.
     fn can_reply(&mut self, item: &Item) -> bool {
+        let Some(reason) = self.no_reply_reason(item) else {
+            return true;
+        };
+        // A line at the bottom is seen too late: the words that follow would act on the
+        // inbox. This takes them.
+        self.dialog = Some(Dialog::notice(reason));
+        false
+    }
+
+    fn no_reply_reason(&self, item: &Item) -> Option<String> {
         if self.workspace.reply_rules(item).is_none() {
-            self.say("This item has no place for a reply");
-            return false;
+            let place =
+                if item.url.is_empty() { "" } else { ". Esc, then o opens it in the browser" };
+            return Some(format!("This item has no place for a reply{place}"));
         }
         if let Some(since) = item.sending_since {
-            self.say(if self.busy.contains_key(&item.id) {
+            return Some(if self.busy.contains_key(&item.id) {
                 "Its reply is on the way".into()
             } else {
                 let until = since + engine::lost_after(&self.workspace.config);
                 let until = clock::moment(until, &self.now);
                 format!("Another window sends its reply. If that window is gone, try again {until}")
             });
-            return false;
         }
-        if self.busy.get(&item.id) == Some(&Work::Drafting) {
-            self.say("Claude is still writing its reply");
-            return false;
-        }
-        true
+        let is_drafting = self.busy.get(&item.id) == Some(&Work::Drafting);
+        is_drafting.then(|| "Claude is still writing its reply".into())
     }
 
     pub(super) fn edit(&mut self, item: &Item) {
@@ -47,15 +57,35 @@ impl App {
         }
     }
 
-    /// Hands rough words to Claude.
+    /// Hands rough words to Claude. A quick reply is ready as it is, so it goes straight to the
+    /// question whether to send it.
     pub(super) fn write_wish(&mut self, item_id: i64, wish: &str) -> Result<()> {
         // Not from the list on the screen, which can be half a second old.
         let Some(item) = self.workspace.store.item(item_id)? else {
             return Ok(());
         };
+        if item.quick_replies().iter().any(|reply| reply == wish) {
+            self.save_draft(item_id, wish.to_owned(), DraftOrigin::You, item.newest())?;
+            return match self.item_by_id(item_id).cloned() {
+                Some(item) => self.confirm_send(&item),
+                None => Ok(()),
+            };
+        }
+        if text::has_secret(wish) {
+            self.kept_words.insert(Purpose::Wish(item_id), wish.to_owned());
+            let text = "That looks like a password, so Claude was not told. e writes it yourself";
+            self.dialog = Some(Dialog::Notice { text: text.into(), keys: "e" });
+            return Ok(());
+        }
         self.jobs.draft(&self.workspace, item, wish.to_owned())?;
         self.busy.insert(item_id, Work::Drafting);
+        self.undo_at.insert(item_id, self.undo.len());
         Ok(())
+    }
+
+    /// Closes the box that said why a key did nothing, once the reason is gone.
+    fn close_notice(&mut self) {
+        self.dialog.take_if(|dialog| matches!(dialog, Dialog::Notice { .. }));
     }
 
     pub(super) fn finish_draft(
@@ -66,6 +96,7 @@ impl App {
         result: Result<String>,
     ) -> Result<()> {
         self.busy.remove(&item_id);
+        self.close_notice();
         if result.is_err() {
             // The words go back into the field, so nobody has to type them again.
             if self.dialog.is_none() {
@@ -74,11 +105,40 @@ impl App {
                 self.kept_words.insert(Purpose::Wish(item_id), wish.to_owned());
             }
         }
-        self.save_draft(item_id, result?, DraftOrigin::Wish, newest)?;
-        let name = self.item_by_id(item_id).map(Item::short_name).unwrap_or_default();
-        self.jump = Some(Jump::Reply);
-        self.say(format!("Reply ready for {name}. s shows it before it is sent"));
+        let text = result?;
+        let after = Some(Draft { text, origin: DraftOrigin::Wish, knows_until: newest });
+        let before = self.replace_draft(item_id, after.clone())?;
+        let at = self.undo_at.remove(&item_id).unwrap_or(usize::MAX);
+        self.remember_below(
+            Undo::Draft { item_id, before, after, wish: Some(wish.to_owned()) },
+            at,
+        );
+        self.reload()?;
+        let Some(item) = self.item_by_id(item_id) else { return Ok(()) };
+        let name = item.short_name();
+        let place = match item.state {
+            State::Open => "",
+            State::Waiting { .. } => ", which is in Waiting now",
+            State::Snoozed { .. } => ", which is in Later now",
+            State::Done { .. } => ", which is in Done now",
+        };
+        // Only for the item that `s` would really open.
+        if self.selected == Some(Target::Item(item_id)) {
+            self.jump = Some(Jump::Reply);
+            self.say(format!("Reply ready for {name}{place}. s shows it before it is sent"));
+        } else {
+            self.say(format!("Reply ready for {name}{place}"));
+        }
         Ok(())
+    }
+
+    /// Puts another reply in place, and returns the one before.
+    fn replace_draft(&mut self, item_id: i64, draft: Option<Draft>) -> Result<Option<Draft>> {
+        let mut before = None;
+        self.workspace.store.change(item_id, |item| {
+            before = std::mem::replace(&mut item.draft, draft);
+        })?;
+        Ok(before)
     }
 
     /// Keeps a reply that the person wrote or asked for. An empty one removes it.
@@ -93,11 +153,8 @@ impl App {
     ) -> Result<()> {
         let is_empty = text.is_empty();
         let after = (!is_empty).then_some(Draft { text, origin, knows_until: newest });
-        let mut before = None;
-        self.workspace.store.change(item_id, |item| {
-            before = std::mem::replace(&mut item.draft, after.clone());
-        })?;
-        self.remember(Undo::Draft { item_id, before, after });
+        let before = self.replace_draft(item_id, after.clone())?;
+        self.remember(Undo::Draft { item_id, before, after, wish: None });
         if is_empty {
             self.say("The reply is gone. Press u to undo");
         }
@@ -116,12 +173,22 @@ impl App {
 
     /// Shows the exact reply once more.
     pub(super) fn confirm_send(&mut self, item: &Item) -> Result<()> {
-        if !self.can_reply(item) {
-            return Ok(());
-        }
-        match self.send_dialog(item)? {
-            Some(dialog) => self.dialog = Some(Dialog::Send(Box::new(dialog))),
-            None => self.say("No reply yet. Press w and say what you mean, or e to write it"),
+        let reason = self.no_reply_reason(item);
+        if self.busy.get(&item.id) == Some(&Work::Sending) {
+            // The line that says how it went must not be covered.
+            self.say(reason.unwrap_or_default());
+        } else if let Some(reason) = reason {
+            self.dialog = Some(Dialog::notice(reason));
+        } else if !self.workspace.config.send {
+            let reason = "Sending is off in config.toml. y copies the reply";
+            self.dialog = Some(Dialog::Notice { text: reason.into(), keys: "y" });
+        } else if let Some(dialog) = self.send_dialog(item)? {
+            self.dialog = Some(Dialog::Send(Box::new(dialog)));
+        } else {
+            let is_answered = item.messages.last().is_some_and(|message| message.mine);
+            let start = if is_answered { "You answered already" } else { "No reply yet" };
+            let text = format!("{start}. Press w and say what you mean, or e to write it");
+            self.dialog = Some(Dialog::Notice { text, keys: "we" });
         }
         Ok(())
     }
@@ -133,21 +200,31 @@ impl App {
             return Ok(None);
         };
         let reply = rules.prepare(item, &draft.text).map_err(Error::Other)?;
-        let target = match (&*item.reference, &*item.place) {
-            ("", "") => connector.label.clone(),
-            ("", place) => format!("{} {place}", connector.label),
-            (reference, _) => format!("{} {reference}", connector.label),
+        let is_risky = !item.triage.warning.is_empty()
+            || text::has_secret(&draft.text)
+            || item.draft_is_stale()
+            || item.may_be_sent;
+        let morning = self.workspace.config.morning;
+        let promise = promise(&draft.text, &self.now, morning);
+        let likely = SendChoice::likely(item, &draft.text);
+        let choice = match promise {
+            _ if is_risky => SendChoice::EDIT,
+            // Any other time is only offered.
+            Some(promise) if promise.is_mine => SendChoice::ALL.len(),
+            _ => likely,
         };
-        let choice = SendChoice::likely(item, &draft.text);
         Ok(Some(SendDialog {
             item_id: item.id,
-            target,
-            warnings: warnings(item, &reply),
+            target: target(connector, item),
+            title: item.title.clone(),
+            alert: None,
+            warnings: warnings(item, &reply, &draft.text),
             facts: facts(item, self.now.timestamp()),
             text: draft.text.clone(),
             newest: item.newest(),
-            address: format!("{} ID {}", connector.label, item.external_id),
+            address: address(connector, item),
             reply,
+            remind_at: promise.map(|promise| promise.remind_at),
             choice,
             width: 0,
             scroll: 0,
@@ -172,12 +249,17 @@ impl App {
         if !is_same || has_new_warning || has_news {
             old.choice = SendChoice::EDIT;
         }
-        if has_news {
+        let alert = if !is_same {
+            Some("The reply was written again just now. Read it before you send it")
+        } else if has_news {
             // The warning may read the same as the one before, so this says it is another.
-            self.toast("A new message came in just now. Look at it before you send this", true);
-        }
+            Some("A new message came in just now. Look at it before you send this")
+        } else {
+            old.alert
+        };
         *old = SendDialog {
-            choice: old.choice,
+            choice: old.choice.min(new.choices().len() - 1),
+            alert,
             width: old.width,
             scroll: if is_same { old.scroll } else { 0 },
             ..new
@@ -189,7 +271,7 @@ impl App {
         let mut claim = Err("This item is gone");
         let item = self.workspace.store.change(dialog.item_id, |item| {
             let is_warned = |warning| dialog.warnings.contains(warning);
-            claim = if warnings(item, &dialog.reply).iter().all(is_warned)
+            claim = if warnings(item, &dialog.reply, &dialog.text).iter().all(is_warned)
                 && !item.has_news_since(dialog.newest)
             {
                 item.claim_reply(&dialog.text, Timestamp::now())
@@ -241,14 +323,34 @@ impl App {
             settle(item, text, then, newest, now);
         })?;
         if let Some(item) = item {
+            let (target, address) = match self.workspace.connector_of(&item) {
+                Some(connector) => (target(connector, &item), address(connector, &item)),
+                None => (item.name().to_owned(), item.external_id.clone()),
+            };
+            self.workspace.store.record_sent(&SentReply {
+                at: now,
+                item_id,
+                target: target.clone(),
+                address,
+                text: text.to_owned(),
+                url: item.url.clone(),
+            })?;
             self.workspace.store.log(LogKind::Replied, &item, now)?;
             if item.is_done() {
                 self.workspace.store.log(LogKind::Done, &item, now)?;
             }
-            self.remember(Undo::Sent(item.name().to_owned()));
+            self.remember(Undo::Sent { item_id, name: item.name().to_owned() });
             let and =
                 if item.has_news_since(newest) { ". Meanwhile somebody wrote again" } else { "" };
-            self.say(format!("Sent to {}{and}", item.name()));
+            let now = match item.state {
+                State::Open => "It stays in the inbox",
+                State::Waiting { .. } => "It is in Waiting now",
+                State::Snoozed { until } => {
+                    &format!("It comes back {}", clock::moment(until, &self.now))
+                }
+                State::Done { .. } => "It is in Done now",
+            };
+            self.say(format!("Sent to {target}. {now}{and}"));
         }
         self.reload()
     }
@@ -275,24 +377,72 @@ fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now:
         item.state = State::Open;
         return;
     }
-    item.note = "You replied".into();
+    item.note = match item.addressee(text) {
+        "" => "You replied".into(),
+        name => format!("You replied to {name}"),
+    };
+    // Whoever still has work here may only have said that they will answer.
+    if !matches!(then, SendChoice::Keep | SendChoice::Remind(_)) {
+        item.tick_answer();
+    }
+    item.triage.replies.clear();
+    let had_it = item.handed_to().map(str::to_owned);
+    // A few words that name nobody don't take the item from whoever has it.
+    let name = item.addressee(text);
+    if item.waits_on.is_empty() || name != item.from || text.contains(name) {
+        item.waits_on = name.to_owned();
+    }
     item.state = match then {
         SendChoice::Wait => State::Waiting { since: now },
         SendChoice::Finish => State::Done { at: now },
         SendChoice::Keep | SendChoice::Edit => State::Open,
+        SendChoice::Remind(until) => State::Snoozed { until },
     };
+    // The day to ask again belongs to whoever has it.
+    if item.handed_to() != had_it.as_deref() {
+        item.follow_up_at = None;
+    }
+    if let SendChoice::Remind(at) = then {
+        item.follow_up_at = Some(at);
+        // Their own words say best what it is about.
+        item.note = format!("You wrote: {}", text::truncate(&text::single_line(text), QUOTE_CHARS));
+    }
 }
 
+/// Where a reply goes, in words: `ClickUp WEB-142` or `Slack #bike-shop`.
+fn target(connector: &Connector, item: &Item) -> String {
+    let place = if item.reference.is_empty() { &item.place } else { &item.reference };
+    format!("{} {place}", connector.label).trim_end().to_owned()
+}
+
+/// The place in the app, as the app names it.
+fn address(connector: &Connector, item: &Item) -> String {
+    format!("{} ID {}", connector.label, item.external_id)
+}
+
+/// Characters of a message that a warning quotes.
+const QUOTE_CHARS: usize = 160;
+
 /// What the person should know before the reply leaves.
-fn warnings(item: &Item, reply: &OutgoingReply) -> Vec<String> {
+fn warnings(item: &Item, reply: &OutgoingReply, text: &str) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !item.triage.warning.is_empty() {
+        warnings.push(item.triage.warning.clone());
+    }
+    if text::has_secret(text) {
+        warnings.push("It looks like this holds a password or a key".into());
+    }
     if item.may_be_sent {
         warnings.push("The last try may have worked. Look at the conversation first".into());
     }
     if item.draft_is_stale()
         && let Some(message) = item.last_from_others()
     {
-        warnings.push(format!("{} wrote something that this reply does not know", message.from));
+        let words = text::truncate(&text::single_line(&message.text), QUOTE_CHARS);
+        warnings.push(format!("This reply does not know what {} wrote: {words}", message.from));
+    }
+    if let Some(name) = item.handed_to().filter(|name| !text.contains(name)) {
+        warnings.push(format!("{name} has it now, and this reply does not name them"));
     }
     if reply.is_for_everyone {
         warnings.push("It goes to the whole channel, not into a thread".into());
@@ -314,9 +464,10 @@ const MAX_FACTS: usize = 3;
 /// Facts that a reply can contradict by accident: a newer message, or "it's live" while the
 /// pull request is still open.
 fn facts(item: &Item, now: Timestamp) -> Vec<String> {
-    let last = item
-        .last_from_others()
-        .map(|message| format!("{} wrote last, {}", message.from, clock::ago(message.at, now)));
+    let last = item.last_from_others().map(|message| {
+        let words = text::truncate(&text::single_line(&message.text), QUOTE_CHARS);
+        format!("{}, {}: {words}", message.from, clock::ago(message.at, now))
+    });
     let pulls = item
         .pull_requests
         .iter()
@@ -353,12 +504,16 @@ mod tests {
             plain_mentions: plain.iter().map(ToString::to_string).collect(),
             broadcasts: broadcasts.iter().map(ToString::to_string).collect(),
             is_for_everyone,
+            is_in_thread: false,
         };
-        assert!(warnings(&item, &reply(&[], &[], false)).is_empty());
+        assert!(warnings(&item, &reply(&[], &[], false), "ok").is_empty());
         message.at = at(20);
         item.messages.push(message);
         item.lose_reply();
-        assert_eq!(warnings(&item, &reply(&["kim"], &["@here"], true)).len(), 5);
+        assert_eq!(warnings(&item, &reply(&["kim"], &["@here"], true), "ok").len(), 5);
+        item.triage.warning = "It asks for a password".into();
+        let warned = warnings(&item, &reply(&[], &[], false), "password: hunter2");
+        assert!(warned[0].contains("asks for") && warned[1].contains("holds a password"));
     }
 
     #[test]
@@ -382,5 +537,18 @@ mod tests {
         assert_eq!(sent(SendChoice::Wait, &[5]), State::Waiting { since: at(20) });
         assert_eq!(sent(SendChoice::Keep, &[5]), State::Open, "there is still work in it");
         assert_eq!(sent(SendChoice::Finish, &[5, 9]), State::Open, "nobody has read the 9");
+    }
+
+    #[test]
+    fn words_to_whoever_has_it_change_nothing_about_that() {
+        let at = |second| Timestamp::from_second(second).expect("time");
+        let mut item = Item::new("slack", "1", "Voucher", Kind::Mention, at(1));
+        item.from = "Aisha".into();
+        item.wait_for("Tomasz", Some(at(99)), at(2));
+        assert_eq!(SendChoice::ALL[SendChoice::likely(&item, "Please answer")], SendChoice::Wait);
+        settle(&mut item, "@Tomasz, which one wins?", SendChoice::Wait, at(1), at(3));
+        assert_eq!((item.handed_to(), item.follow_up_at), (Some("Tomasz"), Some(at(99))));
+        settle(&mut item, "@Aisha, it is the voucher", SendChoice::Wait, at(1), at(4));
+        assert_eq!((item.holder(), item.follow_up_at), ("Aisha", None));
     }
 }

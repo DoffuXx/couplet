@@ -44,6 +44,13 @@
       "coding": true,
       "messages": [
         {
+          "from": "You",
+          "at": "-205m",
+          "text": "is it only on phones, or on tablets too?",
+          "mine": true,
+          "asks_me": false
+        },
+        {
           "from": "Mina Park",
           "at": "-190m",
           "text": "Desktop is fine for me, I tested Firefox and Safari.",
@@ -71,7 +78,12 @@
       "pull_requests": [
         "https://github.com/example/bike-shop/pull/88"
       ],
-      "settled": false
+      "settled": false,
+      "replies": [
+        "Yes, 15:00 works.",
+        "I need until 16:00.",
+        "Show it without the menu today."
+      ]
     },
     {
       "source": "slack",
@@ -111,7 +123,12 @@
         }
       ],
       "pull_requests": [],
-      "settled": false
+      "settled": false,
+      "replies": [
+        "I'll check the code and tell you by noon.",
+        "The voucher wins, never both.",
+        "Tomasz knows the rule. I'll ask him."
+      ]
     },
     {
       "source": "clickup",
@@ -139,6 +156,13 @@
       "draft": "@Tomasz Nowak before I start: when only some products in the cart have a member price, does the voucher count for the rest?",
       "coding": true,
       "messages": [
+        {
+          "from": "You",
+          "at": "-1560m",
+          "text": "what do customers ask for most?",
+          "mine": true,
+          "asks_me": false
+        },
         {
           "from": "Tomasz Nowak",
           "at": "-1500m",
@@ -259,6 +283,13 @@
       "coding": true,
       "messages": [
         {
+          "from": "You",
+          "at": "-2960m",
+          "text": "which phone do you test on?",
+          "mine": true,
+          "asks_me": false
+        },
+        {
           "from": "Mina Park",
           "at": "-2900m",
           "text": "It takes 4 seconds until the first photo shows on my old phone. The rest of the page is quick.",
@@ -339,6 +370,13 @@
       "draft": "",
       "coding": false,
       "messages": [
+        {
+          "from": "You",
+          "at": "-420m",
+          "text": "can we take the hours from the settings, please?",
+          "mine": true,
+          "asks_me": false
+        },
         {
           "from": "Mina Park",
           "at": "-310m",

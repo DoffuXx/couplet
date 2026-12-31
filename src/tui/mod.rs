@@ -14,6 +14,7 @@ mod jobs;
 mod keys;
 mod line_editor;
 mod navigation;
+mod questions;
 mod replies;
 mod resume;
 mod rows;
@@ -53,7 +54,7 @@ const REDRAW_AFTER: Duration = Duration::from_secs(20);
 
 /// Looks for mistakes in the settings that only the screen would find.
 pub fn check_settings(config: &Config, paths: &Paths) -> Result<()> {
-    Theme::load(&config.look, &paths.themes_dir(), false)?;
+    Theme::load(&config.look, &paths.themes_dir(), None)?;
     Keymap::new(&config.keys)?;
     Ok(())
 }
@@ -71,6 +72,12 @@ pub fn run(workspace: Workspace, start: &Start, is_popup: bool) -> Result<()> {
     let mut app = App::new(workspace, reports, events, is_popup)?;
     // Before the screen opens, so a name that fits nothing is told in the shell.
     app.start_at(start)?;
+    if *start == Start::Inbox {
+        app.open_brief();
+    }
+    if app.closing == Closing::Now {
+        return Ok(());
+    }
     let mut screen = Screen::open()?;
     let mut is_dirty = true;
     let mut last_draw = Instant::now();
@@ -123,7 +130,19 @@ fn fulfil(screen: &mut Screen, app: &mut App, request: Request) -> Result<()> {
     let result = match request {
         Request::Session(id, options) => {
             let result = screen.lend(|| session::run_in_pane(workspace.sessions(), id, options))?;
-            result.and_then(|()| app.reload())
+            result.and_then(|()| {
+                app.say("Back in the inbox. a opens the session again");
+                app.reload()
+            })
+        }
+        Request::EditToSend(id) => {
+            fulfil(screen, app, Request::Edit(id))?;
+            // After an editor that failed, its reason has to be read first.
+            let is_fine = app.toast.as_ref().is_none_or(|toast| !toast.is_problem);
+            match app.item_by_id(id).cloned() {
+                Some(item) if is_fine && item.draft.is_some() => app.confirm_send(&item),
+                _ => return Ok(()),
+            }
         }
         Request::Edit(id) => match workspace.store.item(id) {
             Ok(Some(item)) => {

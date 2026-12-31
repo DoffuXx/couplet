@@ -2,9 +2,13 @@
 
 use ratatui::text::{Line, Span};
 
-use super::wrap;
+use super::{spinner, wrap};
 use crate::clock;
+use crate::commands;
+use crate::connector::{Connector, ReadTool};
 use crate::inbox::SessionStatus;
+use crate::text::clip;
+use crate::text::join_words;
 use crate::tui::app::App;
 use crate::tui::keys;
 use crate::tui::theme::Theme;
@@ -12,11 +16,15 @@ use crate::tui::theme::Theme;
 /// All keys, and what the signs mean.
 pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
-    let mut lines = Vec::new();
+    let mut lines = vec![Line::styled("Five keys to start with", theme.section())];
+    for (key, does) in STARTERS {
+        let key = Span::styled(format!("  {key:<9}"), theme.accent());
+        lines.extend(wrap(does, width, vec![key], theme.text()));
+    }
+    lines.push(Line::default());
+    marks(app, &mut lines);
     for group in keys::GROUPS {
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
+        lines.push(Line::default());
         lines.push(Line::styled(group.title, theme.section()));
         for binding in group.bindings.iter().filter(|binding| !binding.shown.is_empty()) {
             let key = Span::styled(format!("  {:<9}", binding.shown), theme.accent());
@@ -31,7 +39,21 @@ pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
         let key = Span::styled(format!("  {key:<9}"), theme.accent());
         lines.extend(wrap(help, width, vec![key], theme.text()));
     }
-    lines.push(Line::default());
+    lines
+}
+
+/// The keys of a whole round: find it, read it, answer it, put it away, take that back.
+const STARTERS: [(&str, &str); 5] = [
+    ("↑ ↓", "Go through the list"),
+    ("Enter", "Read an item. Esc goes back"),
+    ("s", "Look at the reply. Nothing is sent before you press Enter there"),
+    ("d", "Done with it"),
+    ("u", "Undo that"),
+];
+
+/// What the signs in the list mean.
+fn marks(app: &App, lines: &mut Vec<Line<'static>>) {
+    let theme = app.theme;
     lines.push(Line::styled("What the marks mean", theme.section()));
     let mut mark = |mark: &str, style, text: &str| {
         lines.push(Line::from(vec![
@@ -54,6 +76,192 @@ pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
     ] {
         let (symbol, style) = theme.session(status);
         mark(symbol, style, text);
+    }
+}
+
+/// A question about the inbox, and what Claude says.
+pub fn answer(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let Some(asked) = &app.asked else { return Vec::new() };
+    // One line, so that a small window has room for the answer.
+    let question = clip(&asked.question, width.saturating_sub(2));
+    let mut lines = vec![Line::styled(format!("│ {question}"), theme.muted())];
+    let Some(answer) = &asked.answer else {
+        let text = format!(" {} ", spinner());
+        lines.push(Line::from(vec![
+            Span::styled(text, theme.accent()),
+            Span::styled("Claude looks through your inbox", theme.muted()),
+        ]));
+        return lines;
+    };
+    for line in answer.lines() {
+        lines.extend(wrap(line, width, Vec::new(), theme.text()));
+    }
+    lines.push(Line::default());
+    for (index, id) in asked.items.iter().enumerate() {
+        if let Some(item) = app.item_by_id(*id) {
+            let number = Span::styled(format!("{}  ", index + 1), theme.accent());
+            let name = format!("{} {}", item.reference, item.title);
+            lines.extend(wrap(name.trim_start(), width, vec![number], theme.text()));
+        }
+    }
+    let text = "From what is in this inbox. Claude can be wrong, so look before you rely on it";
+    lines.extend(wrap(text, width, Vec::new(), theme.faint()));
+    lines
+}
+
+/// How the person writes, before it is kept.
+pub fn style(app: &App, width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if app.style.is_none() {
+        let text = "Claude looks at messages that you wrote in your apps. Nothing is kept before \
+                    you say so. Esc goes on working, and the result waits here";
+        return wrap(text, width, Vec::new(), app.theme.muted());
+    }
+    for rule in app.style.iter().flatten() {
+        lines.extend(wrap(rule, width, vec!["· ".into()], app.theme.text()));
+    }
+    lines.push(Line::default());
+    let text = "Replies follow this once you keep it. It changes how they sound, never what they \
+                say. I, then my-style, changes it later";
+    lines.extend(wrap(text, width, Vec::new(), app.theme.muted()));
+    lines
+}
+
+/// The morning brief, as `couplet brief` prints it.
+pub fn brief(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let brief = &app.brief;
+    let mut lines = vec![Line::styled(brief.title.clone(), theme.strong()), Line::default()];
+    for (index, ask) in brief.asks.iter().enumerate() {
+        let number = Span::styled(format!("{}  ", index + 1), theme.accent());
+        lines.extend(wrap(&ask.name, width, vec![number], theme.text()));
+        for line in [&ask.news, &ask.next].into_iter().filter(|line| !line.is_empty()) {
+            lines.extend(wrap(line, width, vec!["   ".into()], theme.muted()));
+        }
+    }
+    if brief.more > 0 {
+        lines.push(Line::styled(format!("   and {} more in the inbox", brief.more), theme.muted()));
+    }
+    for (title, facts) in &brief.parts {
+        lines.push(Line::default());
+        lines.push(Line::styled(*title, theme.section()));
+        for fact in facts {
+            lines.extend(wrap(fact, width, vec!["  ".into()], theme.text()));
+        }
+    }
+    lines
+}
+
+/// What was done and what is next, as `couplet standup` prints it.
+pub fn standup(app: &App, width: usize) -> Vec<Line<'static>> {
+    let text = commands::standup_text(&app.workspace, None, false)
+        .unwrap_or_else(|error| error.to_string());
+    let line = |line: &str| match line.strip_prefix("**").and_then(|it| it.strip_suffix("**")) {
+        Some(title) => vec![Line::styled(title.to_owned(), app.theme.section())],
+        None => wrap(line, width, Vec::new(), app.theme.text()),
+    };
+    text.lines().flat_map(line).collect()
+}
+
+/// Replies that the page shows.
+const MAX_SENT: usize = 100;
+
+/// Every reply that was posted, as `couplet log --sent` prints it.
+pub fn sent(app: &App, width: usize) -> Vec<Line<'static>> {
+    let sent = app.workspace.store.sent(MAX_SENT).unwrap_or_default();
+    if sent.is_empty() {
+        return vec![Line::styled("Nothing was sent yet", app.theme.muted())];
+    }
+    let mut lines = Vec::new();
+    for reply in &sent {
+        lines.extend(wrap(&commands::receipt(reply), width, Vec::new(), app.theme.text()));
+        lines.push(Line::default());
+    }
+    lines
+}
+
+/// What leaves this machine. The README says the same with more words.
+pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let labels: Vec<_> = app.workspace.connectors.iter().map(|it| it.label.as_str()).collect();
+    let tools = |connector: &Connector| {
+        let posts = connector.reply.as_ref().map_or("nothing", |reply| reply.tool.as_str());
+        // A tool that can also write is only allowed in its reading half.
+        let read = |read: &ReadTool| {
+            let limits: Vec<_> = read
+                .only
+                .iter()
+                .map(|(name, values)| {
+                    let values: Vec<_> =
+                        values.iter().map(|it| it.to_string().replace('"', "")).collect();
+                    format!("{name} {}", values.join(" or "))
+                })
+                .collect();
+            match limits.as_slice() {
+                [] => read.tool.clone(),
+                _ => format!("{} (only with {})", read.tool, limits.join(", and ")),
+            }
+        };
+        let reads: Vec<_> = connector.read.iter().map(read).collect();
+        format!("{}: reads with {}. Posts with {posts}", connector.label, reads.join(", "))
+    };
+    let mut parts = vec![(
+        "To Claude, through your own account",
+        vec![
+            format!("When you check: what your connectors find in {}", join_words(&labels)),
+            "When you press w: the conversation of that item and your rough words".into(),
+            "When you press Q: a short form of every item, and your question".into(),
+            "When you run `:learn-style`: up to 60 messages that you wrote in your apps".into(),
+            "With each of these: what you told it with `:remember`, and how you write".into(),
+            "When you open or prepare a session, or press T: that item, and what Claude reads there"
+                .into(),
+        ],
+    )];
+    parts[0].1.push(
+        "To your phone, only for a session where you turn on \"Also on phone\" under A".into(),
+    );
+    parts.push((
+        "To your apps",
+        vec![
+            if app.workspace.config.send {
+            "Only a reply, after you pressed Enter under its exact words. `:sent` lists them".into()
+        } else {
+            "Nothing from the inbox. Sending is off in the settings".into()
+        },
+            "A session that you open can use your connectors too, like any session of Claude Code. \
+             It asks you first, unless your own Claude settings allow it"
+                .into(),
+        ],
+    ));
+    parts.push(("What each app allows", app.workspace.connectors.iter().map(tools).collect()));
+    parts.push((
+        "Only on this machine",
+        vec![
+            format!("Items, replies and the log: {}", app.workspace.paths.database().display()),
+            format!(
+                "Your prompts, and what you told Claude about you: {}",
+                app.workspace.paths.prompts_dir().display()
+            ),
+            "Only your user can open it. It is not encrypted, so an encrypted disk helps".into(),
+            "`:forget` deletes one item. Its Claude session stays in Claude Code".into(),
+            "There is no server of Couplet and there are no statistics".into(),
+        ],
+    ));
+    let mut lines = Vec::new();
+    for (title, facts) in parts {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        lines.push(Line::styled(title, theme.section()));
+        for fact in facts {
+            lines.extend(wrap(
+                &fact,
+                width,
+                vec![Span::styled("· ", theme.accent())],
+                theme.text(),
+            ));
+        }
     }
     lines
 }

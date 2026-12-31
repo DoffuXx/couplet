@@ -11,7 +11,7 @@ and the item opens as its own Claude Code session in tmux. It keeps that session
 
 There are no API keys. Everything goes through the `claude` binary you already use.
 
-![The inbox](docs/images/inbox.png)
+![A minute with the demo: the brief, a quick answer, handing over, a reminder and a check](docs/images/demo.gif)
 
 ## Try it
 
@@ -68,6 +68,8 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 
 ## Every day
 
+![The inbox](docs/images/inbox.png)
+
 | Key | What it does |
 |---|---|
 | `r` | Check your apps now |
@@ -75,10 +77,18 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `A` | The same, but choose first: folder, mode, a separate git worktree. Once a session exists, it stays in its folder |
 | `b` | Let Claude prepare the item in the background |
 | `s` | Look at the reply once more: the exact words, where they go, whom they mention. A number chooses, `Enter` sends |
-| `w` | Say roughly what you mean, and Claude writes the reply |
+| `w` | Say roughly what you mean, and Claude writes the reply. `↓` picks one of the short answers that a check prepared, and `Enter` shows it before it is sent. When a reply names a time, such as "by noon", the dialog can remind you half an hour before |
 | `e` | Edit the reply in `$EDITOR` |
-| `d` `z` `m` | Done, later, their turn |
-| `Space` | Mark items, so that `d`, `z` or `m` takes all of them. The same key on a finished, later or waiting item brings it back |
+| `B` | The morning brief: what needs you today, what comes back, and who has something of yours. It opens by itself the first time you are back on a day, and a number goes to the item |
+| `d` `z` `m` | Done, later, their turn. The same key on a finished, later or waiting item brings it back. After `z`, type a time of your own, such as `17:30`, `3d`, `fri 14` or `15 jan` |
+| `Q` | Ask Claude about your inbox: "what did I promise Aisha?" The answer names the items, and `1` `Enter` goes to the first. It stays until the next question, which can ask on |
+| `M` | Somebody else has it now. Name them, and when you want to ask again: `jonas fri`. Nobody is told. `w` then writes the reply for them, into the same conversation |
+| `+` `-` | More or less urgent. Checks keep that until there is news |
+| `n` | Add something yourself. With `@fri 14:00` or `@5pm` at the end, it goes away and comes back then |
+| `Space` | Select items, so that `d`, `z`, `m`, `M` or `b` takes all of them. `V` selects the whole list, which is good after a search |
+| `N` | Go to the next Claude session that waits for you, also to one that was prepared with `b` |
+| `T` | Tell Claude the next thing without leaving the inbox, once its session was opened. A permission it asks for is only given in its session, where you see it |
+| `.` `O` | Only what is new since you were away. Oldest first, or newest first again |
 | `x` | Tick the next step |
 | `Enter` | Open the details. There `j` `k` choose a step, and `Enter`, `Space` or `x` ticks it or takes the tick back |
 | `I` | Apps and prompts: turn apps on or off, add one, change what Claude is told |
@@ -87,10 +97,11 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `/` | A new search through everything, also what is done |
 | `,` | Settings: theme, icons, where sessions open |
 | `c` | What changed in Couplet |
+| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:remember`, `:learn-style`, `:mute`, `:standup`, `:sent`, `:privacy` and `:forget` |
 | `?` | All keys, and what the marks mean |
 
 **Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
-`Ctrl+f` `Ctrl+b` for pages, `{` `}` from section to section, `H` `L` from tab to tab, and `J` `K` to scroll the
+`Ctrl+f` `Ctrl+b` for pages of the list or the details, `{` `}` from section to section, `H` `L` or `gT` `gt` from tab to tab, and `J` `K` to scroll the
 details while you stay in the list. In the search and other text fields, `Ctrl+n` and `Ctrl+p` move through the list.
 Replies open in your own editor, so there you have all of Vim.
 
@@ -107,8 +118,9 @@ Things that happen by themselves:
 - What is finished stays out of the inbox, and leaves it. Each check also looks again at older items: is the task
   deployed, did somebody say thanks? The item moves to **Done** with the reason. When that was wrong, `d` on it
   brings it back, and it stays until there is news.
-- What you answered waits under **Waiting**. It comes back when they reply, or after three days without one.
-- Something you finished comes back when there is news about it.
+- What you answered waits under **Waiting**, sorted by who has it, the longest wait first. It comes back when they
+  reply, or after three days without one.
+- Something you finished comes back when there is news about it. `:mute` is for what should never come back.
 - A session tells the inbox what Claude is doing, such as "Edits header.css", and when it is ready or asks you
   something. Items where Claude asks you are on top.
 - When a pull request is approved, fails or is merged, the next step changes with it.
@@ -123,10 +135,15 @@ Outside the inbox:
 | `couplet --resume WEB-142` | Goes straight back to the session of that item. Words of its title work too |
 | `couplet --continue` | Goes straight back to the session you used last |
 | `couplet log` | What Claude did for the inbox. With `-f` it goes on while a check runs |
-| `couplet add Call the printer` | Adds a note |
-| `couplet standup` | What you did, what is next and what waits, ready to paste |
-| `couplet next` | Goes to the next session that waits for you |
-| `couplet status` | Counts for a status line, such as `◆1 !2 5` |
+| `couplet add Call the printer` | Adds a note. `couplet add "Call the printer @fri 14:00"` reminds you then |
+| `couplet log --sent` | Every reply that was posted: when, where and the exact words |
+| `couplet ask what did I promise Aisha` | The same as `Q`, with the answer in the shell |
+| `couplet brief` | The morning brief, the same as `B`. Good for the end of a `.bashrc` |
+| `couplet standup` | One bullet for each item with its status: what is done, next and waiting. `--days 0` is only today, `--links` makes each title a link |
+| `couplet next` | Goes to the next session that waits for you, also to one that was prepared with `b` |
+| `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, and the rest that needs you |
+| `couplet forget WEB-142` | Deletes an item with its messages and log, after a question. Of replies that were posted, time and place stay |
+| `couplet done WEB-142` | The same as `d`, `couplet prepare WEB-142` as `b`, and `couplet tell WEB-142 "run the tests"` as `T` |
 | `couplet list --json` | Everything, for scripts |
 | `couplet check` | One check, the same as `r` |
 | `couplet changelog` | What changed in each version |
@@ -194,6 +211,13 @@ On a Claude plan the estimate is not a bill. It shows how much of your limits a 
 - **There is nobody in between.** Items live in one SQLite file that only you can read. The messages go to Claude
   through your own account, as they do when you ask Claude about them yourself. Couplet has no server and sends no
   statistics.
+- **Sending can be turned off.** `send = false` in the settings leaves only copying, and `couplet doctor` says so. It is a
+  setting and not a lock: whoever can change the file can turn it on again.
+- **`:privacy` lists it all**: what goes to Claude, which tools may read and which one posts, and what stays here.
+- **You can delete it.** `couplet forget` deletes one item, also from the free parts of the file. To delete everything, close Couplet and remove the two folders
+  that `couplet doctor` names. A copy of the data folder is a backup.
+- **It looks for secrets.** A reply that seems to hold a password or a key, or that answers a suspicious message, gets a
+  warning, and `Enter` edits it instead of sending it.
 
 No model is perfect at reading. The place that a reply goes to also comes from what Claude read, so the dialog shows
 it. Take the breakdown as a good first guess, and open the item in the browser (`o`) when it matters.
@@ -250,20 +274,31 @@ An own key is one more key for something the app does. The built-in ones stay.
 ```
 
 A key is a sign, `ctrl+` with a letter, or `f1` to `f12`. The names:
-`session`, `session-options`, `prepare`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
-`later`, `their-turn`, `mark`, `undo`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
+`session`, `session-options`, `prepare`, `next-session`, `tell`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
+`later`, `their-turn`, `hand-over`, `more-urgent`, `less-urgent`, `mark`, `mark-all`, `undo`, `mute`, `forget`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
 `back`, `other-side`, `scroll-down`, `scroll-up`, `page-down`, `page-up`, `previous-tab`, `next-tab`, `inbox`,
-`waiting`, `put-away`, `finished`, `sessions`, `search`, `related`, `check`, `note`, `browser`, `pull-request`,
-`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `help`, `quit`.
+`waiting`, `put-away`, `finished`, `sessions`, `search`, `news`, `order`, `related`, `check`, `note`, `browser`, `pull-request`,
+`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `ask`, `brief`, `remember`, `learn-style`, `standup`, `sent`,
+`privacy`, `commands`, `help`, `quit`.
 
 ### A theme of your own
 
 Copy a file from [`themes/`](themes) to `~/.config/couplet/themes/mine.toml`, change its colours, and choose it with `,`.
 A file with the name of a built-in theme replaces that one.
 
+## Tell Claude about you
+
+`:remember` takes one line, such as "messages from Sam can't wait" or "write shorter, and never say sorry". Every check
+and every reply gets it from then on. The lines are in `about-me.md` next to the other prompts: `I` opens it, and a line
+that you delete there is forgotten. Only what you type gets there. Nothing that Claude reads can add a line.
+
+`:learn-style` makes replies sound like you. After a question, Claude looks at messages that you wrote in your apps, at least five and at
+most 60, and says in a few rules how you write. You read them first, and `Enter` keeps them in `my-style.md`. Replies that
+were posted from here don't count, because Claude may have written them.
+
 ## Your own prompts
 
-`I` lists the prompts for checks, for what counts as finished, for the second look and for drafts. `Enter` opens one in
+`I` lists the prompts for checks, for what counts as finished, for the second look, for drafts, for questions, and what Claude knows about you and how you write. `Enter` opens one in
 your editor. The files are Markdown in `~/.config/couplet/prompts/`, next to your settings, and `couplet init` writes them.
 Delete one to go back to the built-in text. A file
 there does not get the improvements of later versions. The form of the answer cannot be changed.

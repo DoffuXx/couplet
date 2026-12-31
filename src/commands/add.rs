@@ -5,14 +5,15 @@
 
 use std::io::{self, IsTerminal};
 
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cli::AddArgs;
+use crate::clock::{self, Reminder};
 use crate::connector::split_https;
 use crate::error::{Error, Result};
-use crate::inbox::{Change, Item, Kind, Message, Step, Triage, Urgency};
+use crate::inbox::{Change, Item, Kind, Message, State, Step, Triage, Urgency};
 use crate::text;
 use crate::workspace::Workspace;
 
@@ -46,6 +47,7 @@ const MAX_TEXT_CHARS: usize = 4000;
 /// Adds what the flags or stdin say.
 pub fn add(workspace: &Workspace, args: AddArgs) -> Result<()> {
     let now = Timestamp::now();
+    let mut until = None;
     let items = if args.json {
         if io::stdin().is_terminal() {
             let text = "--json reads from stdin, such as: my-script | couplet add --json";
@@ -57,7 +59,24 @@ pub fn add(workspace: &Workspace, args: AddArgs) -> Result<()> {
         // Something written by hand is always new, also when it was done once before.
         let id = uuid::Uuid::new_v4().to_string();
         let url = args.url.unwrap_or_default();
-        vec![NewItem { id, title, url, ..NewItem::default() }.into_item(now)?]
+        let reminder =
+            clock::read_reminder(&title, &ZonedDateTime::now(), workspace.config.morning);
+        let title = match reminder {
+            Reminder::At(title, at) => {
+                until = Some(at);
+                title.to_owned()
+            }
+            Reminder::Unclear(why) => {
+                eprintln!("Added without a reminder. {why}");
+                title
+            }
+            Reminder::None => title,
+        };
+        let mut item = NewItem { id, title, url, ..NewItem::default() }.into_item(now)?;
+        if let Some(until) = until {
+            item.state = State::Snoozed { until };
+        }
+        vec![item]
     };
     let is_connector = |item: &Item| workspace.connector_of(item).is_some();
     if let Some(item) = items.iter().find(|item| is_connector(item)) {
@@ -89,7 +108,10 @@ pub fn add(workspace: &Workspace, args: AddArgs) -> Result<()> {
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}"))
         .collect();
-    println!("{}", if counts.is_empty() { "0 added".into() } else { counts.join(", ") });
+    let back =
+        until.map(|at| format!(". It comes back {}", clock::moment(at, &ZonedDateTime::now())));
+    let counts = if counts.is_empty() { "0 added".into() } else { counts.join(", ") };
+    println!("{counts}{}", back.unwrap_or_default());
     Ok(())
 }
 

@@ -43,7 +43,7 @@ pub fn edit(file: &Path, then: &str) -> Result<()> {
     let editor = ["VISUAL", "EDITOR"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|value| !value.trim().is_empty()))
-        .unwrap_or_else(|| "vi".into());
+        .unwrap_or_else(|| default_editor().into());
     // The variable can hold flags, such as `code --wait`, so a shell has to split it.
     let status =
         Command::new("sh").args(["-c", &format!("{editor} \"$1\""), "sh"]).arg(file).status()?;
@@ -55,6 +55,12 @@ pub fn edit(file: &Path, then: &str) -> Result<()> {
         }
         _ => Err(Error::other(format!("`{editor}` ended with an error. {then}"))),
     }
+}
+
+/// Whoever set no editor may not know how to leave vi, and nano says it on the screen.
+fn default_editor() -> &'static str {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if std::env::split_paths(&path).any(|dir| dir.join("nano").is_file()) { "nano" } else { "vi" }
 }
 
 /// The reply, and the conversation below it for a last look.

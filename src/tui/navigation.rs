@@ -9,6 +9,7 @@ use super::dialog_keys::step_while_typing;
 use super::keys::ItemAction;
 use super::rows::{self, Row};
 use crate::claude::ListedSession;
+use crate::clock;
 use crate::error::Result;
 use crate::inbox::{Item, State};
 
@@ -24,7 +25,7 @@ impl App {
             Some(words) if !words.text().trim().is_empty() => {
                 rows::search(&self.items, words.text())
             }
-            _ => rows::rows(&self.items, &self.others, self.tab, &self.now),
+            _ => rows::rows(&self.items, &self.others, self.tab, self.view, &self.now),
         };
         // A key for the marked items must not reach one that is out of sight.
         let shown: Vec<_> = (0..self.rows.len()).filter_map(|row| self.target(row)).collect();
@@ -35,10 +36,9 @@ impl App {
             let next =
                 (start..self.rows.len()).chain((0..start).rev()).find_map(|row| self.target(row));
             self.select(next);
-            if !self.sizes.is_split {
-                // The details of another item would look like the ones that were read.
-                self.side = Side::List;
-            }
+            // The details of another item would look like the ones that were read, and the next
+            // key would act on it.
+            self.side = Side::List;
         }
     }
 
@@ -109,9 +109,13 @@ impl App {
 
     pub(super) fn show(&mut self, tab: Tab) {
         self.tab = tab;
+        self.view.since = None;
         self.search = None;
         self.side = Side::List;
         self.selected = None;
+        if !self.marked.is_empty() {
+            self.say(format!("{} no longer selected", self.marked.len()));
+        }
         self.marked.clear();
         self.next_sessions = Instant::now();
         self.arrange();
@@ -142,9 +146,9 @@ impl App {
         true
     }
 
-    /// Pages through the details when they are on the screen, else through the list.
+    /// Pages through the half of the screen that the arrow keys move in.
     pub(super) fn page(&mut self, pages: isize) {
-        let is_list = self.side == Side::List && !self.sizes.is_split;
+        let is_list = self.side == Side::List;
         let lines = if is_list {
             self.sizes.list_page
         } else {
@@ -192,6 +196,8 @@ impl App {
         }
         if self.selected.is_some() {
             self.side = Side::Details;
+            // The step of last time can be done by now.
+            self.step_at = None;
         }
         Ok(())
     }
@@ -203,7 +209,32 @@ impl App {
             self.marked.clear();
         } else if self.search.is_some() {
             self.end_search();
+        } else if self.view.since.take().is_some() {
+            self.arrange();
         }
+    }
+
+    /// Lists only what came in since the person was away, or everything again.
+    pub(super) fn show_news(&mut self) {
+        let is_shown = self.view.since.is_some();
+        self.show(Tab::Inbox);
+        if is_shown {
+            return;
+        }
+        if self.count_news() == 0 {
+            let since = clock::moment(self.away_since, &self.now);
+            self.say(format!("Nothing new since {since}"));
+            return;
+        }
+        self.view.since = Some(self.away_since);
+        self.arrange();
+    }
+
+    /// How many items in the inbox came in since the person was away.
+    pub(super) fn count_news(&self) -> usize {
+        let is_new =
+            |item: &&Item| item.state == State::Open && item.arrived_at > Some(self.away_since);
+        self.items.iter().filter(is_new).count()
     }
 
     /// Selects an item, in the tab where it is.
@@ -218,7 +249,9 @@ impl App {
             State::Done { .. } => Tab::Done,
         };
         let side = self.side;
-        if self.tab != tab || self.search.is_some() {
+        let is_listed = (0..self.rows.len()).any(|row| self.target(row) == Some(Target::Item(id)));
+        // Whoever works through a search or the news wants to stay there.
+        if !is_listed && (self.tab != tab || self.search.is_some() || self.view.since.is_some()) {
             self.show(tab);
         }
         self.select(Some(Target::Item(id)));

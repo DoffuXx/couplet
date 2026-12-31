@@ -75,9 +75,27 @@ pub struct Item {
     /// Its app says too that it is finished. When its status changes there, it is open again.
     #[serde(default)]
     pub is_over_in_app: bool,
+    /// When it came into this inbox, or came back with news.
+    #[serde(default)]
+    pub arrived_at: Option<Timestamp>,
     /// The person took it back after it was finished, so only news can finish it again.
     #[serde(default)]
     pub stays_open: bool,
+    /// The person never wants to hear of it again, whatever is written there.
+    #[serde(default)]
+    pub is_muted: bool,
+    /// Who has it while it waits. Empty for whoever asked.
+    #[serde(default)]
+    pub waits_on: String,
+    /// When it comes back while it waits, instead of after the usual days.
+    #[serde(default)]
+    pub follow_up_at: Option<Timestamp>,
+    /// When its time to come back was over. It ranks like something new since then.
+    #[serde(default)]
+    pub came_back_at: Option<Timestamp>,
+    /// How urgent the person says it is. It wins over what Claude says, until there is news.
+    #[serde(default)]
+    pub own_urgency: Option<Urgency>,
 }
 
 /// Why something is in the inbox.
@@ -145,6 +163,9 @@ pub struct Triage {
     pub steps: Vec<Step>,
     /// What not to do.
     pub avoid: Vec<String>,
+    /// Short answers that are ready to send, besides the draft.
+    #[serde(default)]
+    pub replies: Vec<String>,
     /// The person wrote last and expects nothing back.
     #[serde(default)]
     pub settled: bool,
@@ -162,6 +183,7 @@ impl Default for Triage {
             next_step: String::new(),
             steps: Vec::new(),
             avoid: Vec::new(),
+            replies: Vec::new(),
             settled: false,
             coding: false,
             warning: String::new(),
@@ -181,6 +203,17 @@ pub enum Urgency {
     Later,
 }
 
+impl Urgency {
+    /// The name of its section in the inbox.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Now => "Now",
+            Self::Today => "Today",
+            Self::Later => "Can wait",
+        }
+    }
+}
+
 /// One line of the breakdown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
@@ -188,6 +221,15 @@ pub struct Step {
     pub text: String,
     /// Ticked by the person.
     pub done: bool,
+}
+
+impl Step {
+    /// Whether it is to answer somebody, and not done yet.
+    fn is_open_answer(&self) -> bool {
+        const WORDS: [&str; 3] = ["answer", "reply", "respond"];
+        let first = self.text.split_whitespace().next().unwrap_or_default().to_lowercase();
+        !self.done && WORDS.contains(&first.as_str())
+    }
 }
 
 /// A reply that has not been sent.
@@ -321,6 +363,9 @@ pub struct Session {
     /// The tool that Claude is using, such as `Edits header.css`. Empty between two turns.
     #[serde(default)]
     pub doing: String,
+    /// What is not committed in its folder after its last turn, such as `3 files, +40 -2`.
+    #[serde(default)]
+    pub changes: String,
 }
 
 /// What a session is doing.
@@ -353,6 +398,7 @@ impl Session {
             pid: None,
             used_at: now,
             doing: String::new(),
+            changes: String::new(),
         }
     }
 
@@ -453,7 +499,13 @@ impl Item {
             seen_at: None,
             tried_at: None,
             is_over_in_app: false,
+            arrived_at: None,
             stays_open: false,
+            is_muted: false,
+            waits_on: String::new(),
+            follow_up_at: None,
+            came_back_at: None,
+            own_urgency: None,
         }
     }
 
@@ -505,12 +557,13 @@ impl Item {
         self.note = "Could not confirm that your reply was posted".into();
     }
 
-    /// The most useful line under its title: what Claude asks, why it came back, why it
-    /// matters, or where it is from.
+    /// The most useful line under its title: what Claude asks or said last, why it came back,
+    /// why it matters, or where it is from.
     pub fn headline(&self) -> &str {
-        let question = self.session.as_ref().filter(|_| self.session_asks_you());
+        let words = self.session.as_ref().map_or("", |session| last_sentence(&session.last_words));
+        let is_ready = self.state == State::Open && self.session_is_your_turn();
         [
-            question.map_or("", |session| last_sentence(&session.last_words)),
+            if self.session_asks_you() || is_ready { words } else { "" },
             &self.note,
             &self.triage.why,
             &self.triage.next_step,
@@ -523,17 +576,106 @@ impl Item {
 
     /// Whether a reply leaves nothing to do but wait.
     ///
-    /// "I'm on it" does not finish work that was assigned, or code that is not written.
+    /// "I'm on it" does not finish work that was assigned, or code that is not written or not
+    /// merged.
     pub fn is_settled_by_reply(&self) -> bool {
         let is_conversation = matches!(self.kind, Kind::Mention | Kind::Reply | Kind::Direct);
         let has_code_to_write =
             self.triage.coding && self.triage.steps.iter().any(|step| !step.done);
-        is_conversation && !has_code_to_write
+        let is_unmerged = self.pull_requests.iter().any(|pull| {
+            !matches!(pull.state, PullState::Unknown | PullState::Merged | PullState::Closed)
+        });
+        is_conversation && !has_code_to_write && !is_unmerged
+    }
+
+    /// Whom a reply is for: the person in front of its last question, else the one that it
+    /// names first, else who asked. A task that is handed over waits for the one who has it now.
+    pub fn addressee(&self, reply: &str) -> &str {
+        let first_in = |text: &str| {
+            // Whoever has it may never have written in this conversation.
+            let people = self.people.iter().map(|person| person.name.as_str());
+            people
+                .chain([self.waits_on.as_str()])
+                .filter(|name| !name.is_empty())
+                .filter_map(|name| Some((text.find(name)?, name)))
+                .min()
+                .map(|(_, name)| name)
+        };
+        let mut sentences = reply.split_inclusive(['.', '!', '?', '\n']).rev();
+        let question = sentences.find(|sentence| sentence.ends_with('?'));
+        question.and_then(first_in).or_else(|| first_in(reply)).unwrap_or(&self.from)
+    }
+
+    /// Ticks the step that was to answer, once that is done.
+    pub fn tick_answer(&mut self) {
+        if let Some(step) = self.triage.steps.iter_mut().find(|step| step.is_open_answer()) {
+            step.done = true;
+        }
+    }
+
+    /// Whether there is something to do before the step that is to answer. Without such a step,
+    /// a reply is what the item is about.
+    pub fn has_steps_before_answer(&self) -> bool {
+        let steps = &self.triage.steps;
+        let answer = steps.iter().position(Step::is_open_answer).unwrap_or(0);
+        steps[..answer].iter().any(|step| !step.done)
     }
 
     /// The newest message somebody else wrote.
     pub fn last_from_others(&self) -> Option<&Message> {
         self.messages.iter().rev().find(|message| !message.mine)
+    }
+
+    /// When it last asked for attention: by news, or because its time had come.
+    pub fn asked_at(&self) -> Timestamp {
+        self.active_at.max(self.came_back_at.unwrap_or(self.active_at))
+    }
+
+    /// Whether it is back because the person wanted to see it again now.
+    pub fn is_back(&self) -> bool {
+        self.state == State::Open && self.came_back_at.is_some_and(|at| at > self.active_at)
+    }
+
+    /// Who has it while it waits. Empty when nobody is known.
+    pub fn holder(&self) -> &str {
+        if self.waits_on.is_empty() { &self.from } else { &self.waits_on }
+    }
+
+    /// The short answers that are ready. They are for whoever asked, and for nobody else.
+    pub fn quick_replies(&self) -> &[String] {
+        if self.handed_to().is_some() { &[] } else { &self.triage.replies }
+    }
+
+    /// Who has it while it waits, when that is not whoever asked.
+    pub fn handed_to(&self) -> Option<&str> {
+        let name = Some(self.waits_on.as_str()).filter(|name| !name.is_empty())?;
+        (matches!(self.state, State::Waiting { .. }) && name != self.from).then_some(name)
+    }
+
+    /// Puts it away until somebody else has done something. Without a name, that is whoever
+    /// asked.
+    pub fn wait_for(&mut self, name: &str, back: Option<Timestamp>, now: Timestamp) {
+        self.state = State::Waiting { since: now };
+        name.clone_into(&mut self.waits_on);
+        self.follow_up_at = back;
+        self.note = match self.holder() {
+            "" => String::new(),
+            name => format!("You wait for {name}"),
+        };
+    }
+
+    /// Makes it one step more or less urgent. What was only good to know needs the person once
+    /// they say that it is urgent.
+    pub fn shift_urgency(&mut self, is_more: bool) {
+        let is_promoted = is_more && !self.needs_me;
+        self.needs_me |= is_more;
+        self.triage.urgency = match (self.triage.urgency, is_more) {
+            _ if is_promoted => Urgency::Today,
+            (Urgency::Now | Urgency::Today, true) => Urgency::Now,
+            (Urgency::Later, true) | (Urgency::Now, false) => Urgency::Today,
+            (Urgency::Today | Urgency::Later, false) => Urgency::Later,
+        };
+        self.own_urgency = Some(self.triage.urgency);
     }
 
     /// Whether a status from the app is another one than the last.
@@ -587,6 +729,21 @@ impl Item {
     /// Whether Claude finished its turn in an open session, so there is something to read.
     pub fn session_is_your_turn(&self) -> bool {
         self.session.as_ref().is_some_and(|session| session.status == SessionStatus::YourTurn)
+    }
+
+    /// Whether its session waits for the person: with a question, or because a turn is over.
+    /// A finished item asks for nothing any more.
+    pub fn session_waits(&self) -> bool {
+        !self.is_done() && (self.session_asks_you() || self.session_is_your_turn())
+    }
+
+    /// What Claude still does for it, for whoever finishes it.
+    pub fn left_running(&self) -> Option<&'static str> {
+        match self.session.as_ref()?.status {
+            SessionStatus::NeedsYou => Some("Claude still asks you something"),
+            SessionStatus::Working => Some("Claude still works on it"),
+            _ => None,
+        }
     }
 
     /// The tool that Claude uses in its session right now. Empty when it uses none.
@@ -653,7 +810,18 @@ mod tests {
 
     #[test]
     fn an_item_of_the_first_version_can_be_read() {
-        let new = ["seen_at", "tried_at", "is_over_in_app", "stays_open"];
+        let new = [
+            "seen_at",
+            "tried_at",
+            "is_over_in_app",
+            "arrived_at",
+            "stays_open",
+            "waits_on",
+            "is_muted",
+            "follow_up_at",
+            "came_back_at",
+            "own_urgency",
+        ];
         let known = item(1, "WEB-1", "Header");
         let mut old = serde_json::to_value(&known).expect("json");
         for field in new {
@@ -669,6 +837,28 @@ mod tests {
         assert_eq!(last_sentence(words), "May I edit product.html?");
         assert_eq!(last_sentence("Done\n"), "Done");
         assert_eq!(last_sentence(""), "");
+    }
+
+    #[test]
+    fn a_reply_is_for_whom_it_names() {
+        let mut task = item(1, "", "Header");
+        task.from = "Aisha Bello".into();
+        let person = |name: &str| Person { name: name.into(), id: String::new() };
+        task.people = vec![person("Aisha Bello"), person("Tomasz Nowak")];
+        assert_eq!(task.addressee("The voucher wins"), "Aisha Bello");
+        assert_eq!(task.addressee("@Tomasz Nowak can you take this?"), "Tomasz Nowak");
+        assert_eq!(task.addressee("Aisha Bello, ask Tomasz Nowak"), "Aisha Bello");
+        let both = "@Aisha Bello, thanks. @Tomasz Nowak, can you take this?";
+        assert_eq!(task.addressee(both), "Tomasz Nowak");
+        let step = |text: &str| Step { text: text.into(), done: false };
+        task.triage.steps = vec![step("Find it"), step("Answer with an example")];
+        task.tick_answer();
+        assert!(!task.triage.steps[0].done && task.triage.steps[1].done);
+        assert!(task.is_settled_by_reply());
+        let url = String::new();
+        task.pull_requests =
+            vec![PullRequest { url, state: PullState::Approved, ..PullRequest::default() }];
+        assert!(!task.is_settled_by_reply(), "somebody has to merge it");
     }
 
     #[test]

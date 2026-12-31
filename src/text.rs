@@ -94,6 +94,111 @@ pub fn join_words(words: &[&str]) -> String {
     }
 }
 
+/// Starts of keys that well-known services hand out.
+const KEY_STARTS: [&str; 10] =
+    ["AKIA", "ASIA", "ghp_", "gho_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "sk-", "sk_live_"];
+/// Letters after such a start that make it a key and not a word.
+const MIN_KEY_CHARS: usize = 12;
+/// Names that a secret follows, as in `password: hunter2` or "the password is hunter2".
+const SECRET_NAMES: [&str; 13] = [
+    "password",
+    "passwd",
+    "passwort",
+    "mot de passe",
+    "contraseña",
+    "passcode",
+    "pwd",
+    "pw",
+    "pin",
+    "secret",
+    "token",
+    "api_key",
+    "api key",
+];
+/// Names that make a mixed word anywhere in the line a secret, as in "use hunter2 as the
+/// password".
+const PASSWORD_NAMES: [&str; 6] = ["password", "passwd", "passwort", "passcode", "pwd", "pw"];
+/// Letters and digits that such a word has at least. `v2` is none.
+const MIN_MIXED_CHARS: usize = 6;
+/// Words that say that a login follows, such as `login admin / Winter2026!`.
+const LOGIN_NAMES: [&str; 5] = ["login", "user", "username", "credentials", "pass"];
+
+/// Whether text looks like it holds a password or a key.
+///
+/// It is only a warning before a reply leaves, so it takes the forms that people paste and
+/// leaves "I forgot the password" alone.
+pub fn has_secret(text: &str) -> bool {
+    let is_key = |word: &str| {
+        KEY_STARTS.iter().any(|start| {
+            word.strip_prefix(start).is_some_and(|rest| {
+                rest.chars().take_while(|c| c.is_alphanumeric() || "-_".contains(*c)).count()
+                    >= MIN_KEY_CHARS
+            })
+        })
+    };
+    let is_edge = |c: char| c.is_whitespace() || "\"'`()<>=:,".contains(c);
+    text.contains("-----BEGIN")
+        || text.split(is_edge).any(is_key)
+        || text.split_whitespace().any(has_login)
+        || text.lines().any(names_secret)
+}
+
+/// Whether a link holds a password, as in `postgres://admin:s3cret@db`.
+fn has_login(word: &str) -> bool {
+    let login = word.split_once("://").and_then(|(_, rest)| rest.split_once('@'));
+    login.is_some_and(|(login, _)| login.contains(':') && !login.contains('/'))
+}
+
+/// Whether a line gives a secret after its name.
+fn names_secret(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let is_named = |before: &str| {
+        SECRET_NAMES.iter().any(|name| {
+            // `DB_PASSWORD` counts, and the end of `spin` does not.
+            let start = before.trim_end().strip_suffix(name);
+            start.is_some_and(|start| !start.ends_with(char::is_alphabetic))
+        })
+    };
+    let after_sign = lower.match_indices([':', '=']).any(|(at, _)| {
+        let value = lower[at + 1..].trim_start_matches(['"', '\'', '`', ' ']).trim();
+        // A value is one word with nothing after it. A sentence is no secret.
+        !value.is_empty() && !value.contains(' ') && is_named(&lower[..at])
+    });
+    // In a sentence, only a word with a number: "the password is wrong" is harmless.
+    let has_digit =
+        |word: &str| word.chars().count() >= 4 && word.chars().any(|c| c.is_ascii_digit());
+    let after_is = lower.match_indices(" is ").any(|(at, is)| {
+        is_named(&lower[..at]) && lower[at + is.len()..].split(' ').next().is_some_and(has_digit)
+    });
+    let is_login =
+        lower.split(|c: char| !c.is_alphanumeric()).any(|word| LOGIN_NAMES.contains(&word));
+    let is_mixed = |word: &str| {
+        word.chars().count() >= MIN_MIXED_CHARS
+            && word.chars().all(char::is_alphanumeric)
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(char::is_alphabetic)
+    };
+    let mut words = lower.split(|c: char| !c.is_alphanumeric());
+    let is_beside = words.any(|word| PASSWORD_NAMES.contains(&word))
+        && lower
+            .split_whitespace()
+            .any(|word| is_mixed(word.trim_matches(|c: char| !c.is_alphanumeric())));
+    after_sign
+        || after_is
+        || is_beside
+        || (is_login && line.split_whitespace().any(is_strong_password))
+}
+
+/// Eight or more characters of every kind, as the rules for passwords ask for.
+fn is_strong_password(word: &str) -> bool {
+    word.chars().count() >= 8
+        && !word.contains("://")
+        && word.chars().any(char::is_uppercase)
+        && word.chars().any(char::is_lowercase)
+        && word.chars().any(|c| c.is_ascii_digit())
+        && word.chars().any(|c| "!@#$%^&*?+".contains(c))
+}
+
 /// Shortens text to a number of characters, for storage and prompts.
 pub fn truncate(text: &str, max_chars: usize) -> String {
     match text.char_indices().nth(max_chars) {
@@ -154,6 +259,42 @@ mod tests {
         assert_eq!(clip("abc", 0), "");
         assert_eq!(clip_start("/home/me/code/shop", 10), "…code/shop");
         assert_eq!(join_words(&["a", "b", "c"]), "a, b and c");
+    }
+
+    #[test]
+    fn secrets_are_noticed_and_talk_about_them_is_not() {
+        for text in [
+            "staging password: hunter2",
+            "DB_PASSWORD=abc",
+            "use AKIAIOSFODNN7EXAMPLE for it",
+            "-----BEGIN PRIVATE KEY-----",
+            "token = 'x1y2'",
+            "the password is hunter2, thanks",
+            "pwd = Winter2026!",
+            "pw: hunter2",
+            "the password for staging is hunter2",
+            "Use hunter2 as the password.",
+            "Le mot de passe : Winter2026",
+            "The PIN is 4821",
+            "login admin / Winter2026!",
+            "postgres://admin:s3cretpw@db.example.com/shop",
+        ] {
+            assert!(has_secret(text), "{text}");
+        }
+        for text in [
+            "I forgot the password",
+            "The password page is WEB-1420, for v2",
+            "The build of abc1234 failed",
+            "About the password: please ask Tomasz",
+            "sk-123",
+            "The token: it expires at 15:00",
+            "We meet at 15:00",
+            "The password is wrong again",
+            "For shopping: later",
+            "The user sees an error on https://shop.example.com/a:b@2",
+        ] {
+            assert!(!has_secret(text), "{text}");
+        }
     }
 
     #[test]

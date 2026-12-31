@@ -1,8 +1,12 @@
 //! Taking back what a key did.
 
+use jiff::Timestamp;
+
 use super::app::App;
+use super::dialog::Purpose;
+use crate::claude::{Prompt, save_prompt, unremember};
 use crate::error::Result;
-use crate::inbox::{Draft, LogKind, State, Step};
+use crate::inbox::{Draft, LogKind, State, Step, Urgency};
 
 /// How many steps back are possible.
 const MAX_UNDO: usize = 50;
@@ -13,12 +17,37 @@ pub enum Undo {
     /// Puts items back the way they were.
     Items(Vec<Before>),
     /// Brings an older reply back, if nobody changed it since.
-    Draft { item_id: i64, before: Option<Draft>, after: Option<Draft> },
+    Draft {
+        item_id: i64,
+        before: Option<Draft>,
+        after: Option<Draft>,
+        /// The rough words that Claude made it from. They go back into the field.
+        wish: Option<String>,
+    },
     /// Removes a note that was just added.
     Note(i64),
+    /// Forgets a line that Claude was just told about the person.
+    Remembered(String),
+    /// Goes back to how the person wrote before.
+    Style(String),
+    /// An item was deleted for good. That cannot be taken back either.
+    Forgotten(String),
     /// A reply went to this item. That cannot be taken back, and saying so is better than
     /// undoing something older.
-    Sent(String),
+    Sent { item_id: i64, name: String },
+}
+
+impl Undo {
+    /// Whether it says anything about an item.
+    pub fn is_about(&self, id: i64) -> bool {
+        match self {
+            Self::Items(items) => items.iter().any(|before| before.item_id == id),
+            Self::Draft { item_id, .. } | Self::Note(item_id) | Self::Sent { item_id, .. } => {
+                *item_id == id
+            }
+            Self::Remembered(_) | Self::Style(_) | Self::Forgotten(_) => false,
+        }
+    }
 }
 
 /// What an item looked like before a key press.
@@ -28,8 +57,14 @@ pub struct Before {
     pub(super) state: State,
     pub(super) note: String,
     pub(super) steps: Vec<Step>,
+    pub(super) waits_on: String,
+    pub(super) follow_up_at: Option<Timestamp>,
+    pub(super) is_muted: bool,
+    pub(super) urgency: Urgency,
+    pub(super) needs_me: bool,
+    pub(super) own_urgency: Option<Urgency>,
     /// What the key press led to. When something else changed it since, that wins.
-    pub(super) after: (State, Vec<Step>),
+    pub(super) after: (State, Vec<Step>, Option<Urgency>),
     pub(super) logged: Option<LogKind>,
 }
 
@@ -42,6 +77,12 @@ impl App {
         }
     }
 
+    /// Keeps a step back for work that ended by itself. It goes below what the person did since
+    /// it started, because `u` means the last key press.
+    pub(super) fn remember_below(&mut self, undo: Undo, at: usize) {
+        self.undo.insert(at.min(self.undo.len()), undo);
+    }
+
     /// Goes one step back, and says what came of it.
     pub(super) fn take_back(&mut self) -> Result<()> {
         let steps_back = match self.undo.pop() {
@@ -49,11 +90,28 @@ impl App {
                 self.say("Nothing to undo");
                 return Ok(());
             }
-            Some(Undo::Sent(name)) => {
+            Some(Undo::Sent { name, .. }) => {
                 self.say(format!("The reply to {name} is sent. That can't be undone"));
                 return Ok(());
             }
-            Some(Undo::Draft { item_id, before, after }) => {
+            Some(Undo::Forgotten(name)) => {
+                self.say(format!("{name} is deleted. That can't be undone"));
+                return Ok(());
+            }
+            Some(Undo::Style(before)) => {
+                save_prompt(&self.workspace.paths, Prompt::MyStyle, &before)?;
+                self.say("Undone. Replies are written as before");
+                return Ok(());
+            }
+            Some(Undo::Remembered(line)) => {
+                let is_gone = unremember(&self.workspace.paths, &line)?;
+                self.say(if is_gone { "Undone. Claude forgot it" } else { "It was gone already" });
+                return Ok(());
+            }
+            Some(Undo::Draft { item_id, before, after, wish }) => {
+                if let Some(wish) = wish {
+                    self.kept_words.insert(Purpose::Wish(item_id), wish);
+                }
                 return self.take_back_draft(item_id, before, after.as_ref());
             }
             Some(Undo::Note(item_id)) => {
@@ -64,14 +122,31 @@ impl App {
             Some(Undo::Items(steps_back)) => steps_back,
         };
         let mut undone = Vec::new();
+        let mut stays = String::new();
         for before in steps_back {
             let mut is_same = false;
             let item = self.workspace.store.change(before.item_id, |item| {
-                is_same = (&item.state, &item.triage.steps) == (&before.after.0, &before.after.1);
+                let (state, steps, urgency) = &before.after;
+                // A check may have changed what the key did not touch, and that stays.
+                let is_tick = *steps != before.steps;
+                let is_shift = *urgency != before.own_urgency;
+                is_same = item.state == *state
+                    && (!is_tick || item.triage.steps == *steps)
+                    && (!is_shift || item.own_urgency == *urgency);
                 if is_same {
                     item.state = before.state;
                     item.note = before.note;
-                    item.triage.steps = before.steps;
+                    if is_tick {
+                        item.triage.steps = before.steps;
+                    }
+                    item.waits_on = before.waits_on;
+                    item.follow_up_at = before.follow_up_at;
+                    item.is_muted = before.is_muted;
+                    if is_shift {
+                        item.triage.urgency = before.urgency;
+                        item.own_urgency = before.own_urgency;
+                        item.needs_me = before.needs_me;
+                    }
                 }
             })?;
             if let Some(item) = item.filter(|_| is_same) {
@@ -79,14 +154,21 @@ impl App {
                     self.workspace.store.unlog(kind, item.id)?;
                 }
                 undone.push(item);
+            } else if let Some(item) = self.item_by_id(before.item_id) {
+                stays = item.short_name();
             }
         }
         self.reload()?;
         match undone.as_slice() {
-            [] => self.say("It changed in the meantime, so it stays"),
+            [] => self.say(format!("{stays} changed in the meantime, so it stays")),
             [item] => {
                 self.go_to(item.id);
-                self.say(format!("Undone: {}", item.title));
+                let stays = if stays.is_empty() {
+                    String::new()
+                } else {
+                    format!(". {stays} changed, so it stays")
+                };
+                self.say(format!("Undone: {}{stays}", item.title));
             }
             many => self.say(format!("Undone, {} items", many.len())),
         }

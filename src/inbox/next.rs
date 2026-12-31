@@ -3,7 +3,7 @@
 //! Claude names it when it reads the item. Facts that came later know better: a pull
 //! request that was approved, or a step that is ticked.
 
-use super::item::{Item, PullRequest, PullState};
+use super::item::{Item, PullRequest, PullState, State};
 
 impl Item {
     /// The next step, or nothing when there is none.
@@ -14,6 +14,10 @@ impl Item {
         if self.session_asks_you() {
             return "Answer Claude in its session".into();
         }
+        if matches!(self.state, State::Waiting { .. } | State::Done { .. }) {
+            // "Answer Aisha" would be wrong right after the person did that.
+            return String::new();
+        }
         let asked_at =
             self.messages.iter().filter(|it| it.asks_me && !it.mine).map(|it| it.at).max();
         let moved = self.pull_requests.iter().rev().filter(|pull| pull.moved_at >= asked_at);
@@ -21,8 +25,10 @@ impl Item {
             return step;
         }
         let steps = &self.triage.steps;
+        // Claude named its step before the person wrote, so it can be what they just did.
+        let is_answered = self.messages.last().is_some_and(|message| message.mine);
         match steps.iter().find(|step| !step.done) {
-            Some(step) if steps.iter().any(|step| step.done) => step.text.clone(),
+            Some(step) if is_answered || steps.iter().any(|step| step.done) => step.text.clone(),
             None if !steps.is_empty() => "Every step is done. Finish it, or tell them".into(),
             _ => self.triage.next_step.clone(),
         }
@@ -81,5 +87,9 @@ mod tests {
         assert_eq!(item.next_step(), "two", "the question is newer");
         item.pull_requests[0].moved_at = Timestamp::from_second(3).ok();
         assert_eq!(item.next_step(), "Tell Sam that #8 is merged");
+        item.state = State::Waiting { since: Timestamp::UNIX_EPOCH };
+        assert_eq!(item.next_step(), "", "it is their turn");
+        item.state = State::Done { at: Timestamp::UNIX_EPOCH };
+        assert_eq!(item.next_step(), "", "nothing is left");
     }
 }

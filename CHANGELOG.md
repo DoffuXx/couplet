@@ -1,5 +1,80 @@
 # Change log
 
+## 0.3.0
+
+Six test personas each lived a working day with the demo, in several rounds. This is what came of it.
+
+### New
+
+- `B` shows the morning brief: what needs you today, which sessions are ready, what comes back, and who has something of
+  yours. It opens by itself the first time you are back on a day. `brief = false` turns that off, and `couplet brief`
+  prints it.
+- `M` says who has an item now, and when you want to ask again: `jonas fri 14:00`. Nobody is told.
+- Waiting is sorted by who has the items, the longest wait first.
+- `w` offers short answers that are ready to send, when somebody asked something that can go more than one way.
+- `+` and `-` make an item more or less urgent. Checks keep that until there is news.
+- `n` reminds you: `Call the printer @fri 14:00` goes away and comes back then.
+- `:remember` tells Claude something about you, for every check and every reply. `u` takes it back.
+- `Q` asks Claude about your inbox, such as "what did I promise Aisha?", and leads to the items. `couplet ask` does the
+  same in the shell.
+- When a reply names a time, such as "by noon", the send dialog can remind you half an hour before.
+- `:learn-style` looks at how you write, so that replies sound like you. It asks first, and you read it before it is kept.
+- `:mute` puts an item away for good, whatever is written there.
+- `couplet add "Call the printer @fri 14:00"` reminds you too, and times such as `5pm` and `noon` are understood.
+- `:` or `Ctrl+p` finds a command by its words and runs it, such as `:theme`.
+- `N` goes to the next Claude session that waits for you.
+- `T` tells Claude the next thing without leaving the inbox.
+- `.` lists only what is new since you were away, and `O` puts the oldest first.
+- The details say what a session left uncommitted, such as "3 files, +40 -2".
+- `z` takes a time of your own. Type it right away: `17:30`, `3d`, `fri 14`, `next week`, `15 jan`.
+- `V` selects the whole list, and `b` prepares everything that is selected. It asks for a missing folder once.
+- `:standup` shows the daily update and copies it, `:sent` lists what you posted, `:privacy` says what leaves this machine.
+- `couplet log --sent` prints every reply that was posted, word for word.
+- `:forget` or `couplet forget` deletes an item and everything about it. Of a reply that was posted, time and place stay.
+- `couplet done`, `couplet prepare` and `couplet tell` do what `d`, `b` and `T` do, for scripts.
+- `send = false` in the settings turns off posting replies.
+- `couplet standup` says the status of each item, once. `--links` adds links, `--days 0` is only today.
+- A reply that seems to hold a password gets a warning, and so does an answer to a suspicious message.
+
+### Changed
+
+- When there is something to do before the answer, a sent reply keeps the item in your inbox and ticks no step.
+- `couplet standup` says who has what you wait for, and `couplet list`, `status` and `brief` know what is due by now.
+- `w` refuses words that look like a password, before Claude gets them.
+- Page keys go through the list while you are in it. `J` and `K` still scroll the details.
+- Sections say how many items they have. A search says what is done, later or their turn.
+- A session that is ready shows Claude's last words in the list.
+- The send dialog shows the last message, and `w` shows what you answer.
+- With items selected, keys for a single item say so and do nothing.
+- The send dialog says when a reply goes into a thread, and the message after it where the item is now.
+- A reply that hands the work to somebody else waits for that person. One about a pull request that is not merged keeps
+  the item in the inbox.
+- Finishing more than 20 items asks first, and the message names what was finished.
+- The list says when it shows only what is new.
+- A question of Claude stands above the breakdown, and in a short window the next step comes first.
+- Ctrl+C quits when you press it twice.
+- `couplet status` no longer counts an item twice.
+- Without `$EDITOR`, replies open in nano when it is there.
+- The help starts with five keys and what the marks mean.
+
+### Fixed
+
+- When a check moves the selection before `w`, `M` or `T`, a box takes the words that you type next.
+- An item with news that is not on the screen yet stays, whatever key you press.
+- A text field that you emptied stays empty.
+- `u` brings items back also when a check changed something else about them.
+- `u` after `:forget` says that it can't be undone, and no longer undoes something older.
+- `u` stays in the search that you work through.
+- When a check, a sent reply or a tab key moves the selection, the next `d`, `z`, `m` or `s` only says which item it is.
+- `gd` and other habits from Vim do nothing. `gt` and `gT` go from tab to tab.
+- `u` means your last key, also when Claude finished a reply since.
+- Words that you were typing are still there after a lost connection.
+- After a key that was refused, the words you type no longer act on the inbox.
+- `couplet next` reaches sessions that were prepared with `b`, and skips finished items.
+- `couplet --continue` and `--resume WEB-142` leave no second inbox in your shell.
+- After an item leaves the list, the next key no longer acts on the details of another one.
+- On a terminal that does not say whether it is light or dark, the app takes the terminal's own colours.
+
 ## 0.2.0
 
 ### Also new

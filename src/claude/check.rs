@@ -89,7 +89,10 @@ impl Claude {
         if request.sources.is_empty() {
             return Err(Error::other("No sources. Set check.sources in config.toml"));
         }
-        let system = prompts::system(&self.paths, &[Prompt::Check, Prompt::Finished])?;
+        let system = prompts::system(
+            &self.paths,
+            &[Prompt::Check, Prompt::Finished, Prompt::AboutMe, Prompt::MyStyle],
+        )?;
         let reading = Reading {
             connectors: request.sources.iter().map(|source| source.connector).collect(),
             system: &system,

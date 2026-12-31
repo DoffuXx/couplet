@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 
 use super::apps::AppsDialog;
 use super::line_editor::LineEditor;
 use super::settings::SettingsDialog;
+use crate::clock;
 use crate::config::{OpenIn, SessionMode};
 use crate::connector::OutgoingReply;
 use crate::inbox::Item;
@@ -38,6 +39,49 @@ pub enum Dialog {
     Folder(FolderDialog),
     /// One line of text.
     Text(TextDialog),
+    /// Every command, found by its words.
+    Commands(CommandsDialog),
+    /// Why a key did nothing. It takes the keys that were meant for a text field.
+    Notice {
+        /// The reason.
+        text: String,
+        /// Keys that close it and do what they always do, when one of them comes first.
+        /// Later ones belong to a sentence that somebody types without looking.
+        keys: &'static str,
+    },
+    /// Something that is asked about once more, because it is hard to take back.
+    Confirm(Confirm),
+}
+
+impl Dialog {
+    /// A [`Dialog::Notice`] that only Esc closes.
+    pub fn notice(text: impl Into<String>) -> Self {
+        Self::Notice { text: text.into(), keys: "" }
+    }
+}
+
+/// What [`Dialog::Confirm`] asks about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirm {
+    /// Finish this many items at once.
+    Finish(usize),
+    /// Mute this many items at once.
+    Mute(usize),
+    /// Let Claude read this many messages that the person wrote, from these apps.
+    LearnStyle(usize, String),
+    /// Bring this many finished items back at once.
+    OpenAgain(usize),
+    /// Delete an item, with its number and its name, and everything about it.
+    Forget(i64, String),
+}
+
+/// The commands to choose from.
+#[derive(Debug, Default)]
+pub struct CommandsDialog {
+    /// Filters the list.
+    pub filter: LineEditor,
+    /// The choice that is marked, counted in [`commands`](super::keys::commands).
+    pub choice: usize,
 }
 
 /// The pages that are only there to be read.
@@ -51,6 +95,16 @@ pub enum Page {
     ChangeLog,
     /// What Claude does, step by step.
     Activity,
+    /// What needs the person today.
+    Brief,
+    /// How the person writes, before it is kept.
+    Style,
+    /// What was done and what is next, to paste somewhere.
+    Standup,
+    /// Every reply that was posted.
+    Sent,
+    /// What leaves this machine, and what stays.
+    Privacy,
 }
 
 impl Page {
@@ -63,8 +117,11 @@ impl Page {
 pub struct SnoozeDialog {
     /// The items, as they were when the dialog opened.
     pub items: Vec<Item>,
-    /// The choice that is marked, counted in [`Snooze::ALL`](crate::clock::Snooze::ALL).
+    /// The choice that is marked, counted in [`Snooze::ALL`](crate::clock::Snooze::ALL). The
+    /// one after them is a moment that the person types.
     pub choice: usize,
+    /// The moment that is being typed.
+    pub typed: Option<LineEditor>,
 }
 
 /// The last look before a reply is sent.
@@ -74,6 +131,8 @@ pub struct SendDialog {
     pub item_id: i64,
     /// Where it goes, in words.
     pub target: String,
+    /// The title of the item, because a place alone can be that of another one.
+    pub title: String,
     /// The words.
     pub text: String,
     /// The time of the newest message that the person can know. See [`Item::newest`].
@@ -82,16 +141,28 @@ pub struct SendDialog {
     pub address: String,
     /// The exact call.
     pub reply: OutgoingReply,
+    /// What changed while the dialog was open. It stays until the next key.
+    pub alert: Option<&'static str>,
     /// What the person should know first.
     pub warnings: Vec<String>,
     /// What is true about the work, whatever the reply says.
     pub facts: Vec<String>,
-    /// The choice that is marked, counted in [`SendChoice::ALL`].
+    /// When to remind the person of what they wrote. Then there is one more choice.
+    pub remind_at: Option<Timestamp>,
+    /// The choice that is marked, counted in [`SendDialog::choices`].
     pub choice: usize,
     /// The width that the text was wrapped to. With another one, reading starts again.
     pub width: usize,
     /// First line of the text that is shown.
     pub scroll: u16,
+}
+
+impl SendDialog {
+    /// Every choice, in the order of the dialog.
+    pub fn choices(&self) -> Vec<SendChoice> {
+        let promise = self.remind_at.map(SendChoice::Remind);
+        SendChoice::ALL.into_iter().chain(promise).collect()
+    }
 }
 
 /// What happens in [`SendDialog`].
@@ -105,10 +176,12 @@ pub enum SendChoice {
     Finish,
     /// Do not send it yet.
     Edit,
+    /// Send it. The item comes back a little before the time that the reply names.
+    Remind(Timestamp),
 }
 
 impl SendChoice {
-    /// Every choice, in the order of the dialog.
+    /// Every choice that is always there, in the order of the dialog.
     pub const ALL: [Self; 4] = [Self::Wait, Self::Keep, Self::Finish, Self::Edit];
 
     /// The place of the only choice that sends nothing.
@@ -116,13 +189,19 @@ impl SendChoice {
 
     /// The place of the choice that fits most likely.
     ///
-    /// Work that is left keeps the item open. A question waits for its answer. Anything
-    /// else was an answer, and that settles it.
+    /// Work that is left keeps the item open. A question waits for its answer, and so does
+    /// work that is handed to somebody else. "I'll look at it" is no answer yet, so an item with
+    /// steps to do before the answer stays too. Anything else settles it.
     pub fn likely(item: &Item, reply: &str) -> usize {
-        let likely = if !item.is_settled_by_reply() {
-            Self::Keep
-        } else if reply.contains(['?', '？', '؟']) {
+        let likely = if item.handed_to().is_some() {
+            // Somebody else has it, and words to them don't change that.
             Self::Wait
+        } else if !item.is_settled_by_reply() {
+            Self::Keep
+        } else if reply.contains(['?', '？', '؟']) || item.addressee(reply) != item.from {
+            Self::Wait
+        } else if item.has_steps_before_answer() {
+            Self::Keep
         } else {
             Self::Finish
         };
@@ -130,12 +209,13 @@ impl SendChoice {
     }
 
     /// The choice in words.
-    pub fn label(self) -> &'static str {
+    pub fn label(self, now: &ZonedDateTime) -> String {
         match self {
-            Self::Wait => "Send, and it's their turn",
-            Self::Keep => "Send, and I still have work here",
-            Self::Finish => "Send, and I'm done with it",
-            Self::Edit => "Edit it first",
+            Self::Wait => "Send, and it's their turn".into(),
+            Self::Keep => "Send, and I still have work here".into(),
+            Self::Finish => "Send, and I'm done with it".into(),
+            Self::Edit => "Edit it first".into(),
+            Self::Remind(at) => format!("Send, and remind me {}", clock::moment(at, now)),
         }
     }
 }
@@ -186,7 +266,10 @@ impl SessionDialog {
         let options = &mut self.options;
         match self.field {
             SessionField::Folder => {}
-            SessionField::Worktree => options.worktree = !options.worktree,
+            // Only git can make one.
+            SessionField::Worktree => {
+                options.worktree = !options.worktree && options.folder.join(".git").exists();
+            }
             SessionField::Mode => options.mode = cycle(&SessionMode::ALL, options.mode, step),
             SessionField::OpenIn => options.open_in = cycle(&OpenIn::ALL, options.open_in, step),
             SessionField::RemoteControl => options.remote_control = !options.remote_control,
@@ -199,6 +282,8 @@ impl SessionDialog {
 pub struct FolderDialog {
     /// The item.
     pub item_id: i64,
+    /// More items that the same folder is for.
+    pub others: Vec<i64>,
     /// Everything else about the session.
     pub options: LaunchOptions,
     /// What happens once the folder is chosen.
@@ -255,6 +340,10 @@ pub struct TextDialog {
     pub purpose: Purpose,
     /// The text.
     pub editor: LineEditor,
+    /// First line of the answer that is shown. Only for [`Purpose::Ask`].
+    pub scroll: u16,
+    /// The items that it is for, as they were when it opened. Only for [`Purpose::HandOver`].
+    pub items: Vec<Item>,
 }
 
 /// What a [`TextDialog`] is for.
@@ -266,6 +355,30 @@ pub enum Purpose {
     Note,
     /// The name of a new app.
     NewApp,
+    /// The next line for the session of this item.
+    Tell(i64),
+    /// Who has the items now, and when to ask again. It names the item under the cursor.
+    HandOver(i64),
+    /// Something about the person that Claude should know.
+    Remember,
+    /// A question about the inbox.
+    Ask,
+}
+
+impl Purpose {
+    /// Name in the database of the words that were typed for it. An item's number comes last,
+    /// so [`Store::forget`](crate::inbox::Store::forget) finds it.
+    pub fn key(self) -> String {
+        match self {
+            Self::Wish(id) => format!("words:wish:{id}"),
+            Self::Tell(id) => format!("words:tell:{id}"),
+            Self::Note => "words:note".into(),
+            Self::NewApp => "words:app".into(),
+            Self::HandOver(id) => format!("words:hand-over:{id}"),
+            Self::Remember => "words:remember".into(),
+            Self::Ask => "words:ask".into(),
+        }
+    }
 }
 
 /// What a key means in a numbered list of choices.
