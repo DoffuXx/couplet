@@ -1,6 +1,7 @@
 //! Taking back what a key did.
 
 use super::app::App;
+use super::dialog::Purpose;
 use crate::error::Result;
 use crate::inbox::{Draft, LogKind, State, Step};
 
@@ -13,12 +14,30 @@ pub enum Undo {
     /// Puts items back the way they were.
     Items(Vec<Before>),
     /// Brings an older reply back, if nobody changed it since.
-    Draft { item_id: i64, before: Option<Draft>, after: Option<Draft> },
+    Draft {
+        item_id: i64,
+        before: Option<Draft>,
+        after: Option<Draft>,
+        /// The rough words that Claude made it from. They go back into the field.
+        wish: Option<String>,
+    },
     /// Removes a note that was just added.
     Note(i64),
     /// A reply went to this item. That cannot be taken back, and saying so is better than
     /// undoing something older.
-    Sent(String),
+    Sent { item_id: i64, name: String },
+}
+
+impl Undo {
+    /// Whether it says anything about an item.
+    pub fn is_about(&self, id: i64) -> bool {
+        match self {
+            Self::Items(items) => items.iter().any(|before| before.item_id == id),
+            Self::Draft { item_id, .. } | Self::Note(item_id) | Self::Sent { item_id, .. } => {
+                *item_id == id
+            }
+        }
+    }
 }
 
 /// What an item looked like before a key press.
@@ -42,6 +61,12 @@ impl App {
         }
     }
 
+    /// Keeps a step back for work that ended by itself. It goes below what the person did since
+    /// it started, because `u` means the last key press.
+    pub(super) fn remember_below(&mut self, undo: Undo, at: usize) {
+        self.undo.insert(at.min(self.undo.len()), undo);
+    }
+
     /// Goes one step back, and says what came of it.
     pub(super) fn take_back(&mut self) -> Result<()> {
         let steps_back = match self.undo.pop() {
@@ -49,11 +74,14 @@ impl App {
                 self.say("Nothing to undo");
                 return Ok(());
             }
-            Some(Undo::Sent(name)) => {
+            Some(Undo::Sent { name, .. }) => {
                 self.say(format!("The reply to {name} is sent. That can't be undone"));
                 return Ok(());
             }
-            Some(Undo::Draft { item_id, before, after }) => {
+            Some(Undo::Draft { item_id, before, after, wish }) => {
+                if let Some(wish) = wish {
+                    self.kept_words.insert(Purpose::Wish(item_id), wish);
+                }
                 return self.take_back_draft(item_id, before, after.as_ref());
             }
             Some(Undo::Note(item_id)) => {

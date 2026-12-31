@@ -85,7 +85,17 @@ fn keys(app: &App, width: usize) -> Line<'static> {
     } else if !app.marked.is_empty() {
         spans.push(Span::styled(format!("{} marked   ", app.marked.len()), theme.strong()));
         let prepare = if is_narrow { "Claude" } else { "Claude prepares" };
-        keys.extend([("d", "done"), ("z", "later"), ("m", "their turn"), ("b", prepare)]);
+        let is_all = |fits: fn(&Item) -> bool| {
+            app.marked.iter().filter_map(|id| app.item_by_id(*id)).all(fits)
+        };
+        // The keys that put items away bring them back when all of them are away already.
+        let done = if is_all(Item::is_done) { "open again" } else { "done" };
+        let wait = if is_all(|it| matches!(it.state, State::Waiting { .. })) {
+            "back to inbox"
+        } else {
+            "their turn"
+        };
+        keys.extend([("d", done), ("z", "later"), ("m", wait), ("b", prepare)]);
         keys.push(("Esc", "unmark"));
     } else {
         if !app.sizes.is_split && app.selected.is_some() {
@@ -137,6 +147,7 @@ fn item_keys(app: &App, item: &Item, is_narrow: bool) -> Vec<Hint> {
         && item.triage.warning.is_empty();
     if can_reply {
         keys.push(match (item.draft.is_some(), is_narrow) {
+            (true, _) if !app.workspace.config.send => ("y", "copy reply"),
             (true, true) => ("s", "send"),
             (true, false) => ("s", "send reply"),
             (false, true) => ("w", "reply"),

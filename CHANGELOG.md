@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-Six people with different days used the app in three rounds. This is what they asked for.
+Six test personas each lived a working day with the demo, in three rounds. This is what came of it.
 
 ### New
 
@@ -35,15 +35,18 @@ Six people with different days used the app in three rounds. This is what they a
 - The list says when it shows only what is new.
 - A question of Claude stands above the breakdown, and in a short window the next step comes first.
 - Ctrl+C quits when you press it twice.
-- In `couplet status`, each item counts once.
+- `couplet status` no longer counts an item twice.
 - Without `$EDITOR`, replies open in nano when it is there.
 - The help starts with five keys and what the marks mean.
 
 ### Fixed
 
 - `u` stays in the search that you work through.
+- When a check, a sent reply or a tab key moves the selection, the next `d`, `z`, `m` or `s` only says which item it is.
+- `gd` and other habits from Vim do nothing. `gt` and `gT` go from tab to tab.
+- `u` means your last key, also when Claude finished a reply since.
 - Words that you were typing are still there after a lost connection.
-- After "no place for a reply", the words you type no longer act on the inbox.
+- After a key that was refused, the words you type no longer act on the inbox.
 - `couplet next` reaches sessions that were prepared with `b`, and skips finished items.
 - `couplet --continue` and `--resume WEB-142` leave no second inbox in your shell.
 - After an item leaves the list, the next key no longer acts on the details of another one.

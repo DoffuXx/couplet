@@ -40,6 +40,12 @@ const LAST_HERE: &str = "last_here";
 const TOAST_FOR: Duration = Duration::from_secs(5);
 /// Errors stay longer, because they ask for something.
 const PROBLEM_FOR: Duration = Duration::from_secs(15);
+/// How long the second key of a pair can take.
+const SECOND_KEY_WITHIN: Duration = Duration::from_secs(1);
+/// How long a key after a number can still belong to it.
+const COUNT_WITHIN: Duration = Duration::from_millis(400);
+/// How long nobody may have seen that the selection moved.
+const UNSEEN_FOR: Duration = Duration::from_hours(1);
 /// Lines that the details scroll from the list.
 const SCROLL: isize = 3;
 /// Lines of the log that the screen knows.
@@ -109,6 +115,8 @@ pub enum Request {
     Session(i64, PaneOptions),
     /// Edit the reply of an item.
     Edit(i64),
+    /// Edit the reply of an item, and go back to the question whether to send it.
+    EditToSend(i64),
     /// Edit the settings file.
     EditSettings,
     /// Edit the file of a connector.
@@ -259,6 +267,13 @@ pub struct App {
     /// Since when the selected item is on the screen.
     pub(super) shown_since: Instant,
     last_key: Instant,
+    /// Until when a key for the selected item only says which one that is. The selection moved
+    /// without the person, or a moment ago.
+    pub(super) guard_until: Option<Instant>,
+    /// When `g` was pressed, the first half of `gg`, `gt` and `gT`.
+    pressed_g: Option<Instant>,
+    /// How many undo steps there were when Claude started to write a reply.
+    pub(super) undo_at: BTreeMap<i64, usize>,
     /// When Ctrl+C was pressed. Only a second time quits.
     asked_to_quit: Option<Instant>,
     /// What is in the text field, as the database has it.
@@ -331,6 +346,9 @@ impl App {
             version: 0,
             shown_since: Instant::now(),
             last_key: Instant::now(),
+            guard_until: None,
+            pressed_g: None,
+            undo_at: BTreeMap::new(),
             asked_to_quit: None,
             typed_words: String::new(),
             next_sessions: Instant::now(),
@@ -412,8 +430,23 @@ impl App {
         Ok(())
     }
 
+    /// Remembers that the selection moved, when it is not on `before` any more. Nobody can see
+    /// that as fast as a key follows, so the next key for an item only says which one it is.
+    fn guard_selection(&mut self, before: Option<&Target>) {
+        if before.is_some() && self.selected.as_ref() != before {
+            self.guard_until = Some(Instant::now() + UNSEEN_FOR);
+        }
+    }
+
     /// Does what is due without a key press. Says whether the screen changed.
     pub fn tick(&mut self) -> Result<bool> {
+        let before = self.selected.clone();
+        let result = self.do_what_is_due();
+        self.guard_selection(before.as_ref());
+        result
+    }
+
+    fn do_what_is_due(&mut self) -> Result<bool> {
         self.now = ZonedDateTime::now();
         let mut changed = false;
         if self.toast.as_ref().is_some_and(|toast| toast.until <= Instant::now()) {
@@ -505,12 +538,38 @@ impl App {
             // Only Enter ticks. `l` opens too, and is pressed twice by accident.
             self.toggle_step()
         } else {
-            self.keys.action(key).map_or(Ok(()), |action| self.act(action))
+            self.action_of(key).map_or(Ok(()), |action| self.act(action))
         };
         self.report_problem(result);
         if is_back && self.toast.is_none() {
             self.welcome_back();
         }
+    }
+
+    /// What a key does. `g` waits for a second key, as in Vim, so that `gd` and other habits
+    /// don't act on the first item.
+    fn action_of(&mut self, key: KeyEvent) -> Option<Action> {
+        let action = self.keys.action(key);
+        if self.pressed_g.take().is_some_and(|at| at.elapsed() < SECOND_KEY_WITHIN) {
+            return match key.code {
+                KeyCode::Char('t') => Some(Action::NextTab),
+                KeyCode::Char('T') => Some(Action::PreviousTab),
+                KeyCode::Char('g') => Some(Action::First),
+                KeyCode::Char(_) => None,
+                _ => action,
+            };
+        }
+        if key.code == KeyCode::Char('g') && action == Some(Action::First) {
+            self.pressed_g = Some(Instant::now());
+            return None;
+        }
+        if matches!((key.code, action), (KeyCode::Char('1'..='9'), Some(Action::Show(_)))) {
+            // Whoever types `3d` means three items and not the first one in Later.
+            self.guard_until = Some(Instant::now() + COUNT_WITHIN);
+        } else if !matches!(action, Some(Action::Item(_))) {
+            self.guard_until = None;
+        }
+        action
     }
 
     /// The text field that has the cursor.
@@ -638,6 +697,7 @@ impl App {
 
     /// Handles news from the engine.
     pub fn handle_event(&mut self, event: News) {
+        let before = self.selected.clone();
         let result = match event {
             News::CheckProgress(doing) => {
                 self.show_progress(&doing);
@@ -653,11 +713,13 @@ impl App {
             }
             News::Problem(error) => Err(error),
         };
+        self.guard_selection(before.as_ref());
         self.report_problem(result);
     }
 
     /// Handles the report of a job.
     pub fn handle_report(&mut self, report: JobReport) {
+        let before = self.selected.clone();
         let result = match report {
             JobReport::CheckProgress(doing) => {
                 self.show_progress(&doing);
@@ -692,6 +754,7 @@ impl App {
                 Ok(())
             }
         };
+        self.guard_selection(before.as_ref());
         let has_failed = result.is_err();
         self.report_problem(result);
         let is_ready = !self.is_doing(Work::Sending) && !self.is_doing(Work::Drafting);

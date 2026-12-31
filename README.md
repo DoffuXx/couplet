@@ -94,7 +94,7 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `?` | All keys, and what the marks mean |
 
 **Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
-`Ctrl+f` `Ctrl+b` for pages of the list or the details, `{` `}` from section to section, `H` `L` from tab to tab, and `J` `K` to scroll the
+`Ctrl+f` `Ctrl+b` for pages of the list or the details, `{` `}` from section to section, `H` `L` or `gT` `gt` from tab to tab, and `J` `K` to scroll the
 details while you stay in the list. In the search and other text fields, `Ctrl+n` and `Ctrl+p` move through the list.
 Replies open in your own editor, so there you have all of Vim.
 
@@ -131,7 +131,7 @@ Outside the inbox:
 | `couplet log --sent` | Every reply that was posted: when, where and the exact words |
 | `couplet standup` | One bullet for each item with its status: what is done, next and waiting. `--days 0` is only today, `--links` makes each title a link |
 | `couplet next` | Goes to the next session that waits for you, also to one that was prepared with `b` |
-| `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, the rest. Each item counts once |
+| `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, and the rest that needs you |
 | `couplet forget WEB-142` | Deletes an item with its messages and log, after a question. Of replies that were posted, time and place stay |
 | `couplet done WEB-142` | The same as `d`, `couplet prepare WEB-142` as `b`, and `couplet tell WEB-142 "run the tests"` as `T` |
 | `couplet list --json` | Everything, for scripts |

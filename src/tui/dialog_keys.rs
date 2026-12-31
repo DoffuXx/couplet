@@ -56,6 +56,9 @@ impl App {
             match dialog {
                 Dialog::Text(dialog) => self.keep_words(&dialog),
                 Dialog::Settings(_) => return self.restore_look(),
+                Dialog::Folder(dialog) if !dialog.others.is_empty() => {
+                    self.say(format!("{} were not prepared", dialog.others.len() + 1));
+                }
                 _ => {}
             }
             return Ok(());
@@ -94,11 +97,12 @@ impl App {
             Dialog::Folder(dialog) => self.handle_folder(dialog, key),
             Dialog::Text(dialog) => self.handle_text(dialog, key),
             Dialog::Commands(dialog) => self.handle_commands(dialog, key),
-            Dialog::Notice(text) => {
-                // Whoever types a sentence has not seen it yet.
-                if key.code != KeyCode::Enter {
-                    self.dialog = Some(Dialog::Notice(text));
+            Dialog::Notice { text, keys } => {
+                if matches!(key.code, KeyCode::Char(sign) if keys.contains(sign)) {
+                    return self.keys.action(key).map_or(Ok(()), |action| self.act(action));
                 }
+                // Whoever types a sentence has not seen it yet, and ends it with Enter.
+                self.dialog = Some(Dialog::notice(text));
                 Ok(())
             }
             Dialog::Confirm(what) => match key.code {
@@ -209,13 +213,14 @@ impl App {
     }
 
     fn handle_send(&mut self, mut dialog: Box<SendDialog>, key: KeyEvent) -> Result<()> {
+        dialog.alert = None;
         match Menu::read(key, dialog.choice, SendChoice::ALL.len()) {
             // Only Enter sends. A number is too easy to press by accident.
             Some(Menu::Take(choice)) if key.code != KeyCode::Enter => dialog.choice = choice,
             Some(Menu::Mark(choice)) => dialog.choice = choice,
             Some(Menu::Take(choice)) => match SendChoice::ALL[choice] {
                 SendChoice::Edit => {
-                    self.request = Some(Request::Edit(dialog.item_id));
+                    self.request = Some(Request::EditToSend(dialog.item_id));
                     return Ok(());
                 }
                 // Nobody approves words that were not on the screen.
@@ -285,10 +290,13 @@ impl App {
 
     fn do_confirmed(&mut self, what: &Confirm) -> Result<()> {
         match what {
-            Confirm::Finish(_) => self.finish_chosen(),
+            Confirm::Finish(_) | Confirm::OpenAgain(_) => self.finish_chosen(),
             Confirm::Forget(id, name) => {
                 if let Some(item) = self.workspace.store.item(*id)? {
                     self.workspace.store.forget(&item)?;
+                    self.undo.retain(|step| !step.is_about(item.id));
+                    self.kept_words.remove(&Purpose::Wish(item.id));
+                    self.kept_words.remove(&Purpose::Tell(item.id));
                     self.say(format!("Deleted {name}"));
                 }
                 self.reload()
@@ -306,7 +314,7 @@ impl App {
                 Purpose::Note => "n",
                 Purpose::Wish(_) => "w",
                 Purpose::NewApp => "I, then New app,",
-                Purpose::Tell(_) => "T",
+                Purpose::Tell(_) => "T, then Up",
             };
             self.say(format!("{key} brings your words back"));
         }
@@ -314,7 +322,14 @@ impl App {
 
     fn handle_text(&mut self, mut dialog: TextDialog, key: KeyEvent) -> Result<()> {
         if key.code != KeyCode::Enter {
-            dialog.editor.handle(key);
+            let is_empty = dialog.editor.text().is_empty();
+            if key.code == KeyCode::Up && is_empty {
+                if let Some(words) = self.kept_words.remove(&dialog.purpose) {
+                    dialog.editor = LineEditor::new(&words);
+                }
+            } else {
+                dialog.editor.handle(key);
+            }
             self.dialog = Some(Dialog::Text(dialog));
             return Ok(());
         }

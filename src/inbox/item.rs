@@ -544,14 +544,19 @@ impl Item {
         is_conversation && !has_code_to_write && !is_unmerged
     }
 
-    /// Whom a reply is for: the person that it names first, else who asked. A task that is
-    /// handed over waits for the one who has it now.
+    /// Whom a reply is for: the person in front of its last question, else the one that it
+    /// names first, else who asked. A task that is handed over waits for the one who has it now.
     pub fn addressee(&self, reply: &str) -> &str {
-        let named = self.people.iter().filter(|person| !person.name.is_empty());
-        named
-            .filter_map(|person| Some((reply.find(&person.name)?, person.name.as_str())))
-            .min()
-            .map_or(self.from.as_str(), |(_, name)| name)
+        let first_in = |text: &str| {
+            let named = self.people.iter().filter(|person| !person.name.is_empty());
+            named
+                .filter_map(|person| Some((text.find(&person.name)?, person.name.as_str())))
+                .min()
+                .map(|(_, name)| name)
+        };
+        let mut sentences = reply.split_inclusive(['.', '!', '?', '\n']).rev();
+        let question = sentences.find(|sentence| sentence.ends_with('?'));
+        question.and_then(first_in).or_else(|| first_in(reply)).unwrap_or(&self.from)
     }
 
     /// Ticks the step that was to answer, once that is done.
@@ -636,6 +641,15 @@ impl Item {
     /// A finished item asks for nothing any more.
     pub fn session_waits(&self) -> bool {
         !self.is_done() && (self.session_asks_you() || self.session_is_your_turn())
+    }
+
+    /// What Claude still does for it, for whoever finishes it.
+    pub fn left_running(&self) -> Option<&'static str> {
+        match self.session.as_ref()?.status {
+            SessionStatus::NeedsYou => Some("Claude still asks you something"),
+            SessionStatus::Working => Some("Claude still works on it"),
+            _ => None,
+        }
     }
 
     /// The tool that Claude uses in its session right now. Empty when it uses none.
@@ -729,6 +743,8 @@ mod tests {
         assert_eq!(task.addressee("The voucher wins"), "Aisha Bello");
         assert_eq!(task.addressee("@Tomasz Nowak can you take this?"), "Tomasz Nowak");
         assert_eq!(task.addressee("Aisha Bello, ask Tomasz Nowak"), "Aisha Bello");
+        let both = "@Aisha Bello, thanks. @Tomasz Nowak, can you take this?";
+        assert_eq!(task.addressee(both), "Tomasz Nowak");
         let step = |text: &str| Step { text: text.into(), done: false };
         task.triage.steps = vec![step("Find it"), step("Answer with an example")];
         task.tick_answer();

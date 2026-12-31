@@ -32,17 +32,15 @@ pub fn next(workspace: &Workspace) -> Result<()> {
 
 /// Finishes an item, the same as `d`.
 pub fn done(workspace: &Workspace, name: &str) -> Result<()> {
-    let items = workspace.store.items()?;
+    let mut items = workspace.store.items()?;
+    items.retain(|item| !item.is_done());
     let item = find(&items, name)?;
-    if item.is_done() {
-        println!("{} was done already", item.short_name());
-        return Ok(());
-    }
+    let left = item.left_running().map(|left| format!(", though {left}")).unwrap_or_default();
     workspace.store.change_and_log(item.id, &[LogKind::Done], |item| {
         item.state = State::Done { at: Timestamp::now() };
         item.note.clear();
     })?;
-    println!("✓ Done: {}", item.short_name());
+    println!("✓ Done: {}{left}", item.short_name());
     Ok(())
 }
 
@@ -204,8 +202,7 @@ fn git(folder: &Path, args: &[&str]) -> Result<String> {
 
 fn confirm(question: &str) -> Result<bool> {
     if !io::stdin().is_terminal() {
-        println!("Run it in a terminal to answer that");
-        return Ok(false);
+        return Err(Error::other("Nothing was changed. Run it in a terminal to answer that"));
     }
     print!("{question} [y/N] ");
     io::stdout().flush()?;

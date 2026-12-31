@@ -124,13 +124,21 @@ pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
                 .into(),
         ],
     )];
+    parts[0].1.push(
+        "To your phone, only for a session where you turn on \"Also on phone\" under A".into(),
+    );
     parts.push((
         "To your apps",
-        vec![if app.workspace.config.send {
+        vec![
+            if app.workspace.config.send {
             "Only a reply, after you pressed Enter under its exact words. `:sent` lists them".into()
         } else {
-            "Nothing. Sending is off in the settings".into()
-        }],
+            "Nothing from the inbox. Sending is off in the settings".into()
+        },
+            "A session that you open can use your connectors too, like any session of Claude Code. \
+             It asks you first, unless your own Claude settings allow it"
+                .into(),
+        ],
     ));
     parts.push(("What each app allows", app.workspace.connectors.iter().map(tools).collect()));
     parts.push((

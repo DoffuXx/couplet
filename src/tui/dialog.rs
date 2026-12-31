@@ -41,9 +41,22 @@ pub enum Dialog {
     /// Every command, found by its words.
     Commands(CommandsDialog),
     /// Why a key did nothing. It takes the keys that were meant for a text field.
-    Notice(String),
+    Notice {
+        /// The reason.
+        text: String,
+        /// Keys that close it and do what they always do, when one of them comes first.
+        /// Later ones belong to a sentence that somebody types without looking.
+        keys: &'static str,
+    },
     /// Something that is asked about once more, because it is hard to take back.
     Confirm(Confirm),
+}
+
+impl Dialog {
+    /// A [`Dialog::Notice`] that only Esc closes.
+    pub fn notice(text: impl Into<String>) -> Self {
+        Self::Notice { text: text.into(), keys: "" }
+    }
 }
 
 /// What [`Dialog::Confirm`] asks about.
@@ -51,6 +64,8 @@ pub enum Dialog {
 pub enum Confirm {
     /// Finish this many items at once.
     Finish(usize),
+    /// Bring this many finished items back at once.
+    OpenAgain(usize),
     /// Delete an item, with its number and its name, and everything about it.
     Forget(i64, String),
 }
@@ -117,6 +132,8 @@ pub struct SendDialog {
     pub address: String,
     /// The exact call.
     pub reply: OutgoingReply,
+    /// What changed while the dialog was open. It stays until the next key.
+    pub alert: Option<&'static str>,
     /// What the person should know first.
     pub warnings: Vec<String>,
     /// What is true about the work, whatever the reply says.

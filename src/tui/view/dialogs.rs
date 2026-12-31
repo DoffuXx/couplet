@@ -70,10 +70,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Dialog::Snooze(dialog) => snooze(app, dialog, room),
         Dialog::Send(dialog) => send(theme, dialog, room, usize::from(area.height)),
         Dialog::Session(dialog) => session(theme, dialog, room),
-        Dialog::Folder(dialog) => folder(theme, dialog, room, usize::from(area.height)),
+        Dialog::Folder(dialog) => {
+            let name = app.item_by_id(dialog.item_id).map(Item::short_name).unwrap_or_default();
+            folder(theme, dialog, &name, room, usize::from(area.height))
+        }
         Dialog::Text(dialog) => text(app, dialog, room, usize::from(area.height)),
         Dialog::Commands(dialog) => commands(theme, dialog, room, usize::from(area.height)),
-        Dialog::Notice(text) => notice(theme, text, room),
+        Dialog::Notice { text, .. } => notice(theme, text, room),
         Dialog::Confirm(what) => confirm(theme, what, room),
     };
 
@@ -276,7 +279,7 @@ fn choice(theme: Theme, is_marked: bool, name: &str, value: &str) -> Line<'stati
 /// Why a key did nothing.
 fn notice(theme: Theme, text: &str, width: usize) -> Sheet {
     Sheet {
-        title: "That did not work".into(),
+        title: "Nothing was done".into(),
         text: wrap(text, width, Vec::new(), theme.text()),
         pinned: Vec::new(),
         hints: vec![("Esc", "close")],
@@ -291,6 +294,11 @@ fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
             format!("Finish all {count}?"),
             "They move to Done. u brings them back while this window is open.",
             "finish them",
+        ),
+        Confirm::OpenAgain(count) => (
+            format!("Open all {count} again?"),
+            "They go back to the inbox. u takes that back while this window is open.",
+            "open them again",
         ),
         Confirm::Forget(_, name) => (
             format!("Delete {name} for good?"),
@@ -395,6 +403,9 @@ fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet
 
     // What matters most comes first, because a small window cuts off the end.
     let mut pinned = Vec::new();
+    if let Some(alert) = dialog.alert {
+        pinned.extend(wrap(alert, width, vec![Span::styled("! ", theme.bad())], theme.bad()));
+    }
     for warning in &dialog.warnings {
         let mark = Span::styled("! ", theme.warn());
         pinned.extend(wrap(warning, width, vec![mark], theme.warn()));
@@ -420,7 +431,7 @@ fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet
     // Facts are good to know, but the reply has to be readable. Next to them it needs the
     // address, the choices, five lines around it all, and two lines for itself.
     let room = height.saturating_sub(pinned.len() + SendChoice::ALL.len() + 9);
-    for fact in dialog.facts.iter().take(room.max(1)) {
+    for fact in dialog.facts.iter().take(room.max(usize::from(pinned.len() < 3))) {
         pinned.push(Line::styled(clip(fact, width), theme.muted()));
     }
     if room > 0 {
@@ -469,6 +480,9 @@ fn session(theme: Theme, dialog: &SessionDialog, width: usize) -> Sheet {
                 SessionField::Folder => {
                     ("Folder", shown_path(&options.folder, width.saturating_sub(17)))
                 }
+                SessionField::Worktree if !options.folder.join(".git").exists() => {
+                    ("Separate copy", "no, the folder has no git".into())
+                }
                 SessionField::Worktree => ("Separate copy", on_off(options.worktree)),
                 SessionField::Mode => ("Claude", options.mode.label().to_owned()),
                 SessionField::OpenIn => ("Opens in", options.open_in.label().to_owned()),
@@ -508,7 +522,7 @@ fn session(theme: Theme, dialog: &SessionDialog, width: usize) -> Sheet {
     }
 }
 
-fn folder(theme: Theme, dialog: &FolderDialog, width: usize, height: usize) -> Sheet {
+fn folder(theme: Theme, dialog: &FolderDialog, name: &str, width: usize, height: usize) -> Sheet {
     let mut lines = field(theme, &dialog.filter, width, "type to filter, or a path");
     lines.push(Line::default());
     let matches = dialog.matches();
@@ -527,8 +541,8 @@ fn folder(theme: Theme, dialog: &FolderDialog, width: usize, height: usize) -> S
     }
     Sheet {
         title: match dialog.others.len() {
-            0 => "Which folder is this work in?".into(),
-            count => format!("Which folder is this work in? One for all {}", count + 1),
+            0 => format!("Which folder is {name} in?"),
+            count => format!("Which folder are {name} and {count} more in?"),
         },
         text: Vec::new(),
         pinned: lines,
@@ -552,7 +566,11 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
             let name = app.item_by_id(id).map(Item::short_name).unwrap_or_default();
             (
                 format!("What should Claude do next for {name}?"),
-                "goes to its session",
+                if app.kept_words.contains_key(&dialog.purpose) {
+                    "goes to its session. Up brings back what you typed before"
+                } else {
+                    "goes to its session"
+                },
                 "tell Claude",
             )
         }

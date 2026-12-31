@@ -112,6 +112,9 @@ impl Sessions<'_> {
     /// Only when Claude finished its turn. A question for a permission has choices, and there
     /// Enter alone would say yes. Claude Code's own list of agents does not allow it either.
     pub fn tell(self, item: &Item, line: &str) -> Result<()> {
+        if item.session.is_none() {
+            return Err(Error::other("It has no session yet"));
+        }
         if !item.session_is_your_turn() {
             return Err(Error::other("Claude does not wait for words now. Press a to look"));
         }

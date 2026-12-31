@@ -178,6 +178,7 @@ fn a_reply_is_sent_once_and_only_after_the_question() {
     terminal.press(&["Escape", "Escape", "2"]);
     terminal.sees("Sticky header");
     // What is typed after a refused key may not act on the inbox.
+    thread::sleep(Duration::from_millis(500));
     terminal.press(&["s", "d", "d"]);
     terminal.sees("You answered already");
 }
@@ -188,8 +189,35 @@ fn words_after_a_refused_key_never_act_on_the_inbox() {
     terminal.press(&["/", "h", "o", "s", "t", "i", "n", "g", "Enter"]);
     terminal.press(&["w", "r", "e", "m", "i", "n", "d", "Space", "d"]);
     terminal.sees("no place for a reply");
-    terminal.press(&["Enter", "Escape"]);
+    // Enter ends a sentence that is typed without looking, so it closes nothing.
+    terminal.press(&["Enter", "d", "Escape"]);
     terminal.sees("Inbox 7");
+}
+
+#[test]
+fn a_key_right_after_the_list_moved_by_itself_only_says_so() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["j", "j", "j"]);
+    terminal.sees("Tomasz gets the numbers");
+    terminal.press(&["r"]);
+    terminal.sees("Inbox 6");
+    terminal.press(&["d"]);
+    terminal.sees("Press it again if you mean it");
+    terminal.sees("Inbox 6");
+    terminal.press(&["g", "d", "3", "d", "1", "j", "d"]);
+    terminal.sees("Inbox 5");
+    terminal.sees("Later 1");
+}
+
+#[test]
+fn undo_means_the_last_key_and_not_what_claude_finished() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter"]);
+    terminal.press(&["w", "s", "o", "o", "n", "Enter", "d"]);
+    terminal.sees("which is in Done now");
+    terminal.press(&["u"]);
+    terminal.sees("Undone: ");
+    terminal.sees("│ Soon.");
 }
 
 #[test]
@@ -257,7 +285,7 @@ fn an_item_is_deleted_after_a_question() {
 fn selected_items_are_prepared_with_one_question() {
     let Some(terminal) = Terminal::open(150, 40) else { return };
     terminal.press(&["/", "t", "o", "m", "a", "s", "z", "Enter", "V", "b"]);
-    terminal.sees("Which folder is this work in?");
+    terminal.sees("Which folder is");
     terminal.press(&["Enter"]);
     terminal.sees("Sessions 4");
 }

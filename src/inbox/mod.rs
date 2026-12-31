@@ -8,7 +8,7 @@ mod next;
 mod store;
 
 pub use activity::{Activity, ActivityKind};
-pub use find::find;
+pub use find::{find, find_session};
 pub use item::{
     Draft, DraftOrigin, Item, Kind, Message, Person, PullRequest, PullState, Session,
     SessionStatus, State, Step, Triage, Urgency,

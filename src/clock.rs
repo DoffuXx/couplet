@@ -31,6 +31,8 @@ pub fn moment(at: Timestamp, now: &ZonedDateTime) -> String {
         0 => "today %H:%M",
         1 => "tomorrow %H:%M",
         -6..7 => "%a %H:%M",
+        // A slip such as `20 dec` on the 31st would hide an item for a year unnoticed.
+        days if days.abs() > 180 => "%b %-d %Y",
         _ => "%b %-d %H:%M",
     };
     local.strftime(format).to_string()
@@ -311,7 +313,7 @@ mod tests {
             ("next week", "Mon 09:00"),
             ("15 mar", "Mar 15 09:00"),
             ("april 2 14", "Apr 2 14:00"),
-            ("3 mar", "Mar 3 09:00"),
+            ("3 mar", "Mar 3 2027"),
         ] {
             assert_eq!(read(text).as_deref(), Some(expected), "{text}");
         }

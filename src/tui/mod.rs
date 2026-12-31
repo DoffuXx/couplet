@@ -131,6 +131,15 @@ fn fulfil(screen: &mut Screen, app: &mut App, request: Request) -> Result<()> {
                 app.reload()
             })
         }
+        Request::EditToSend(id) => {
+            fulfil(screen, app, Request::Edit(id))?;
+            // After an editor that failed, its reason has to be read first.
+            let is_fine = app.toast.as_ref().is_none_or(|toast| !toast.is_problem);
+            match app.item_by_id(id).cloned() {
+                Some(item) if is_fine && item.draft.is_some() => app.confirm_send(&item),
+                _ => return Ok(()),
+            }
+        }
         Request::Edit(id) => match workspace.store.item(id) {
             Ok(Some(item)) => {
                 let old = item.draft.as_ref().map_or("", |draft| &draft.text).to_owned();

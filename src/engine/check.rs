@@ -81,14 +81,14 @@ impl CheckReport {
         }
         match self.finished.as_slice() {
             [] => {}
-            [item] => parts.push(format!("{} was finished elsewhere", item.short_name())),
+            [item] => parts.push(format!("Finished elsewhere: {}", item.short_name())),
             [first, second] => parts.push(format!(
-                "{} and {} were finished elsewhere",
+                "Finished elsewhere: {} and {}",
                 first.short_name(),
                 second.short_name()
             )),
             many => parts.push(format!(
-                "{} and {} more were finished elsewhere, see Done",
+                "Finished elsewhere: {} and {} more, see Done",
                 many[0].short_name(),
                 many.len() - 1
             )),

@@ -124,6 +124,9 @@ pub(super) fn type_into(tag: &Tag, line: &str) -> Result<bool> {
     let Some(pane) = panes()?.into_iter().find(|pane| pane.tag.as_ref() == Some(tag)) else {
         return Ok(false);
     };
+    // Something half typed there must not become the start of this line. In Claude Code,
+    // Ctrl+U removes it and Ctrl+Y brings it back.
+    run(["send-keys", "-t", &pane.id, "C-u"])?;
     run(["send-keys", "-t", &pane.id, "-l", "--", line])?;
     run(["send-keys", "-t", &pane.id, "Enter"])?;
     Ok(true)

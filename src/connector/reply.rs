@@ -86,7 +86,12 @@ impl ReplyRules {
             self.link_mentions(text, &item.people);
         let broadcasts: Vec<_> =
             self.broadcasts.iter().filter(|word| text.contains(word.as_str())).cloned().collect();
-        plain_mentions.retain(|name| !broadcasts.contains(&format!("@{name}")));
+        // `@channel Hi` is read as a name of two words.
+        let is_broadcast = |name: &str| {
+            let first = name.split_whitespace().next().unwrap_or_default();
+            broadcasts.iter().any(|word| word.strip_prefix('@') == Some(first))
+        };
+        plain_mentions.retain(|name| !is_broadcast(name));
 
         let mut arguments = Map::new();
         let (mut is_outside_thread, mut has_thread) = (false, false);

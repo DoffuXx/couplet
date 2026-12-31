@@ -100,8 +100,20 @@ const KEY_STARTS: [&str; 10] =
 /// Letters after such a start that make it a key and not a word.
 const MIN_KEY_CHARS: usize = 12;
 /// Names that a secret follows, as in `password: hunter2` or "the password is hunter2".
-const SECRET_NAMES: [&str; 9] =
-    ["password", "passwd", "passwort", "passcode", "pwd", "secret", "token", "api_key", "api key"];
+const SECRET_NAMES: [&str; 12] = [
+    "password",
+    "passwd",
+    "passwort",
+    "mot de passe",
+    "contraseña",
+    "passcode",
+    "pwd",
+    "pin",
+    "secret",
+    "token",
+    "api_key",
+    "api key",
+];
 /// Words that say that a login follows, such as `login admin / Winter2026!`.
 const LOGIN_NAMES: [&str; 5] = ["login", "user", "username", "credentials", "pass"];
 
@@ -134,16 +146,21 @@ fn has_login(word: &str) -> bool {
 /// Whether a line gives a secret after its name.
 fn names_secret(line: &str) -> bool {
     let lower = line.to_lowercase();
-    let is_named = |before: &str| SECRET_NAMES.iter().any(|name| before.trim_end().ends_with(name));
+    let is_named = |before: &str| {
+        SECRET_NAMES.iter().any(|name| {
+            // `DB_PASSWORD` counts, and the end of `spin` does not.
+            let start = before.trim_end().strip_suffix(name);
+            start.is_some_and(|start| !start.ends_with(char::is_alphabetic))
+        })
+    };
     let after_sign = lower.match_indices([':', '=']).any(|(at, _)| {
         let value = lower[at + 1..].trim_start_matches(['"', '\'', '`', ' ']).trim();
         // A value is one word with nothing after it. A sentence is no secret.
         !value.is_empty() && !value.contains(' ') && is_named(&lower[..at])
     });
-    // In a sentence, only a word that no language has: "the password is wrong" is harmless.
-    let has_digit = |word: &str| {
-        word.chars().any(|c| c.is_ascii_digit()) && word.chars().any(char::is_alphabetic)
-    };
+    // In a sentence, only a word with a number: "the password is wrong" is harmless.
+    let has_digit =
+        |word: &str| word.chars().count() >= 4 && word.chars().any(|c| c.is_ascii_digit());
     let after_is = lower.match_indices(" is ").any(|(at, is)| {
         is_named(&lower[..at]) && lower[at + is.len()..].split(' ').next().is_some_and(has_digit)
     });
@@ -234,6 +251,8 @@ mod tests {
             "token = 'x1y2'",
             "the password is hunter2, thanks",
             "pwd = Winter2026!",
+            "Le mot de passe : Winter2026",
+            "The PIN is 4821",
             "login admin / Winter2026!",
             "postgres://admin:s3cretpw@db.example.com/shop",
         ] {
@@ -246,6 +265,7 @@ mod tests {
             "The token: it expires at 15:00",
             "We meet at 15:00",
             "The password is wrong again",
+            "For shopping: later",
             "The user sees an error on https://shop.example.com/a:b@2",
         ] {
             assert!(!has_secret(text), "{text}");

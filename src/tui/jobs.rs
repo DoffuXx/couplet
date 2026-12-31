@@ -9,6 +9,7 @@ use jiff::Timestamp;
 
 use super::dialog::SendChoice;
 use crate::claude::{Cancel, Doing, ListedSession};
+use crate::config::Config;
 use crate::connector::OutgoingReply;
 use crate::engine::{self, CheckReport, Recorder, Trigger};
 use crate::error::{Error, Result};
@@ -116,11 +117,11 @@ impl Jobs {
                 .connector_of(&item)
                 .ok_or_else(|| Error::other(format!("No connector for {}", item.source)))
                 .and_then(|connector| {
-                    // The dialog says so too, but nothing may depend on that.
-                    if workspace.config.send {
+                    // Read again, because somebody may have turned it off while this inbox is open.
+                    if Config::load(&workspace.paths.config_file())?.send {
                         Ok(connector)
                     } else {
-                        Err(Error::other("Sending is off"))
+                        Err(Error::other("Sending is off in config.toml. Nothing was posted"))
                     }
                 })
                 .and_then(|connector| workspace.claude.send(connector, &reply));

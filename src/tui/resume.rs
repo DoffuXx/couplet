@@ -4,7 +4,7 @@ use super::app::{App, Tab, Target};
 use super::dialog::Then;
 use crate::cli::Start;
 use crate::error::Result;
-use crate::inbox::{Item, Session, find};
+use crate::inbox::{Item, Session, find_session};
 use crate::session;
 
 impl App {
@@ -16,7 +16,7 @@ impl App {
                 self.show(Tab::Sessions);
                 last_used(&self.items)
             }
-            Start::Session(name) => Some(find(&self.items, name)?),
+            Start::Session(name) => Some(find_session(&self.items, name)?),
         };
         let Some(item) = item.cloned() else {
             self.say("There is no session yet. Press a on an item to start one");

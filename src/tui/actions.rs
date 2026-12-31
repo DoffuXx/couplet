@@ -1,5 +1,7 @@
 //! What the keys do to items: put them away, take that back, open their sessions.
 
+use std::time::{Duration, Instant};
+
 use jiff::Timestamp;
 
 use super::app::Side;
@@ -40,6 +42,11 @@ impl App {
         let Some(item) = self.item().cloned() else {
             return Ok(());
         };
+        let is_moved = self.guard_until.take().is_some_and(|until| Instant::now() < until);
+        if is_moved && self.marked.is_empty() {
+            self.say(format!("This is {} now. Press it again if you mean it", item.short_name()));
+            return Ok(());
+        }
         if !self.marked.is_empty() && !is_for_many(action) {
             // The cursor moves on with each mark, so this would reach an item that nobody meant.
             let count = self.marked.len();
@@ -47,7 +54,10 @@ impl App {
             return Ok(());
         }
         if !self.marked.is_empty() && action == ItemAction::Finish && self.marked.len() > MANY {
-            self.dialog = Some(Dialog::Confirm(Confirm::Finish(self.marked.len())));
+            let count = self.marked.len();
+            let is_back = self.chosen().iter().all(Item::is_done);
+            let what = if is_back { Confirm::OpenAgain(count) } else { Confirm::Finish(count) };
+            self.dialog = Some(Dialog::Confirm(what));
             return Ok(());
         }
         match action {
@@ -140,10 +150,13 @@ impl App {
     /// Prepares every marked item. For the ones whose folder nobody knows it asks once, for
     /// all of them.
     fn prepare_marked(&mut self) -> Result<()> {
-        let (mut started, mut skipped, mut unknown) = (0, 0, Vec::new());
+        let (mut started, mut skipped, mut scams, mut unknown) = (0, 0, 0, Vec::new());
         for item in self.take_chosen() {
             if item.session.is_some() {
                 skipped += 1;
+            } else if !item.triage.warning.is_empty() {
+                // Nobody should hand orders for an AI to one by accident.
+                scams += 1;
             } else if self.workspace.known_folder(&item)?.is_some() {
                 self.start(&item, Then::Prepare)?;
                 started += 1;
@@ -153,7 +166,11 @@ impl App {
         }
         let had =
             if skipped > 0 { format!(". {skipped} had a session already") } else { String::new() };
-        self.say(format!("Claude prepares {started}{had}"));
+        let scams = match scams {
+            0 => "",
+            _ => ". What looks suspicious was left out",
+        };
+        self.say(format!("Claude prepares {started}{had}{scams}"));
         self.reload()?;
         if let Some((first, rest)) = unknown.split_first() {
             self.start(first, Then::Prepare)?;
@@ -183,20 +200,20 @@ impl App {
     /// Asks for the next line for Claude, when its session waits for one.
     fn ask_tell(&mut self, item: &Item) {
         let reason = if item.session.is_none() {
-            "It has no session yet. Press a to start one"
+            "It has no session yet. Esc, then a starts one"
         } else if item.session_asks_you() {
-            "Claude asks for a permission. Press a, so you see what you allow"
+            "Claude asks for a permission. Esc, then a, so you see what you allow"
         } else if item.session_is_your_turn() {
             // Nobody should type a sentence to hear that it has nowhere to go.
             if self.workspace.sessions().has_window(item) {
                 self.ask(Purpose::Tell(item.id), "");
                 return;
             }
-            "It runs in the background. Press N or a to open it once, and T works from then on"
+            "It runs in the background. Esc, then a opens it once, and T works from then on"
         } else {
-            "Claude does not wait for you there now. Press a to look"
+            "Claude does not wait for you there now. Esc, then a to look"
         };
-        self.dialog = Some(Dialog::Notice(reason.into()));
+        self.dialog = Some(Dialog::notice(reason));
     }
 
     pub(super) fn tell_claude(&mut self, item_id: i64, line: &str) -> Result<()> {
@@ -208,6 +225,7 @@ impl App {
             self.kept_words.insert(Purpose::Tell(item_id), line.to_owned());
             return Err(error);
         }
+        self.kept_words.remove(&Purpose::Tell(item_id));
         self.say(format!("Told Claude in {}", item.short_name()));
         Ok(())
     }
@@ -339,6 +357,7 @@ impl App {
         log: Option<LogKind>,
         edit: impl Fn(&mut Item),
     ) -> Result<()> {
+        let place = self.place();
         let mut steps_back = Vec::new();
         let name = items.first().map(Item::short_name).unwrap_or_default();
         for item in items {
@@ -361,14 +380,35 @@ impl App {
             (Some(say), count) => self.say(format!("{say}, {count} items. Press u to undo")),
         }
         self.remember(Undo::Items(steps_back));
-        self.reload()
+        self.reload()?;
+        self.go_on_in_search(place);
+        Ok(())
+    }
+
+    /// A search still lists what was put away, further down. The cursor stays where it was, for
+    /// the next item that is open.
+    fn go_on_in_search(&mut self, place: Option<usize>) {
+        let is_open = |app: &Self, row: usize| match app.target(row) {
+            Some(Target::Item(id)) => app.item_by_id(id).is_some_and(|it| it.state == State::Open),
+            _ => false,
+        };
+        let is_put_away = self.item().is_some_and(|item| item.state != State::Open);
+        let Some(place) = place.filter(|_| self.search.is_some() && is_put_away) else {
+            return;
+        };
+        let rows = (place..self.rows.len()).chain((0..place).rev());
+        match rows.into_iter().find(|row| is_open(self, *row)) {
+            Some(row) => self.select(self.target(row)),
+            // Pressed twice, the same key would bring it back.
+            None => self.guard_until = Some(Instant::now() + Duration::from_secs(1)),
+        }
     }
 
     /// Asks before an item is deleted. An open session would only write it again.
     fn ask_forget(&mut self, item: &Item) {
         let is_open = |session: &Session| session.status != SessionStatus::Closed;
         self.dialog = Some(if item.session.as_ref().is_some_and(is_open) {
-            Dialog::Notice("Its session is still open. Close it first".into())
+            Dialog::notice("Its session is still open. Close it first")
         } else {
             Dialog::Confirm(Confirm::Forget(item.id, item.short_name()))
         });
@@ -379,9 +419,9 @@ impl App {
             return self.open_again();
         }
         let chosen = self.take_chosen();
-        let is_asking = chosen.iter().any(Item::session_asks_you);
-        let say = if is_asking { "Done, though Claude still asks you something" } else { "Done" };
-        self.change(chosen, Some(say), Some(LogKind::Done), |item| {
+        let left = chosen.iter().find_map(Item::left_running);
+        let say = left.map_or_else(|| "Done".into(), |left| format!("Done, though {left}"));
+        self.change(chosen, Some(&say), Some(LogKind::Done), |item| {
             item.state = State::Done { at: Timestamp::now() };
             item.note.clear();
         })
@@ -509,7 +549,11 @@ impl App {
 
     pub(super) fn ask(&mut self, purpose: Purpose, text: &str) {
         let kept = self.kept_words.remove(&purpose).or_else(|| self.saved_words(purpose));
-        let text = if text.is_empty() { kept.unwrap_or_default() } else { text.into() };
+        let mut text = if text.is_empty() { kept.unwrap_or_default() } else { text.into() };
+        if matches!(purpose, Purpose::Tell(_)) && !text.is_empty() {
+            // An order that was cancelled may not stand in front of the next one.
+            self.kept_words.insert(purpose, std::mem::take(&mut text));
+        }
         self.dialog = Some(Dialog::Text(TextDialog { purpose, editor: LineEditor::new(&text) }));
     }
 

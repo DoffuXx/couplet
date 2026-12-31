@@ -113,6 +113,9 @@ impl App {
         self.search = None;
         self.side = Side::List;
         self.selected = None;
+        if !self.marked.is_empty() {
+            self.say(format!("{} no longer selected", self.marked.len()));
+        }
         self.marked.clear();
         self.next_sessions = Instant::now();
         self.arrange();
