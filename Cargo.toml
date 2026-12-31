@@ -12,6 +12,7 @@ publish = false # It is on GitHub and in Homebrew, and not on crates.io.
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
 # The default event source never returns once the terminal is closed. "use-dev-tty" does.
 crossterm = { version = "0.29", features = ["osc52", "use-dev-tty"] }
 directories = "6.0"

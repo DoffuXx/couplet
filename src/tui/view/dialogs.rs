@@ -671,7 +671,7 @@ fn asks(app: &App, dialog: &TextDialog) -> (String, &'static str, &'static str) 
             let does = if dialog.editor.text().is_empty() { "no topic" } else { "put it there" };
             (format!("What {what} about?"), "a word or two, such as Checkout", does)
         }
-        Purpose::NewApp => ("What is the app called?".into(), "such as linear", "write its file"),
+        Purpose::NewApp => ("What is the app called?".into(), "such as asana", "write its file"),
     }
 }
 

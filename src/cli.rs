@@ -3,6 +3,9 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
+
+use crate::paths::Paths;
 
 /// A terminal inbox for work that needs you.
 ///
@@ -21,11 +24,17 @@ pub struct Cli {
     #[arg(short = 'c', long = "continue")]
     pub go_on: bool,
     /// Use the settings and the inbox of this profile
-    #[arg(short, long, value_name = "NAME", global = true)]
+    #[arg(short, long, value_name = "NAME", global = true, add = ArgValueCandidates::new(profiles))]
     pub profile: Option<String>,
     /// What to do instead of opening the inbox.
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+/// The names of the profiles, for the shell to complete.
+fn profiles() -> Vec<CompletionCandidate> {
+    let names = Paths::base().map(|paths| paths.profiles()).unwrap_or_default();
+    names.into_iter().filter_map(|paths| paths.profile).map(CompletionCandidate::new).collect()
 }
 
 impl Cli {
@@ -73,7 +82,7 @@ pub enum Command {
     Init,
     /// Look for everything the app needs, and say what is missing
     Doctor,
-    /// Let Claude write the file for an app that Couplet does not know yet, such as Linear
+    /// Let Claude write the file for an app that Couplet does not know yet, such as Asana
     App {
         /// The app, as `claude mcp list` names it.
         #[arg(required = true)]

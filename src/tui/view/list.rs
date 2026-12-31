@@ -310,7 +310,7 @@ fn welcome(app: &App) -> String {
     let apps: Vec<_> = app.workspace.connectors.iter().map(|it| it.label.as_str()).collect();
     if apps.is_empty() {
         return "No app is on yet. Press I to choose from those that Couplet knows. `couplet init` \
-                looks for what you have, and `couplet app linear` adds any other one. Or run \
+                looks for what you have, and `couplet app asana` adds any other one. Or run \
                 `couplet demo` to look around first."
             .into();
     }

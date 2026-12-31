@@ -56,8 +56,8 @@ timeout = "5m"
 
 [check]
 # The apps to read. `couplet init` puts those here that Claude Code is connected to. "clickup", "slack",
-# "circleback" and "gmail" are built in. Any other one is a file in connectors/, without ".toml", and
-# `couplet app linear` lets Claude write it.
+# "circleback", "gmail", "github", "linear" and "jira" are built in. Any other one is a file in connectors/, without ".toml", and
+# `couplet app asana` lets Claude write it.
 sources = []
 
 # Automatic checks use your Claude limits without a key press, so they are off.

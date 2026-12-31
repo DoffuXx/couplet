@@ -96,6 +96,17 @@ While Claude works, `f` opens the log and keeps up with it. `r` stops the check.
 `couplet next` and the status line. [`contrib/couplet.service`](https://github.com/DoffuXx/couplet/blob/main/contrib/couplet.service) runs `couplet watch` with
 systemd.
 
+### Complete with `Tab`
+
+Homebrew sets this up. Otherwise add the line of your shell to its settings file. It completes commands, flags and the
+names of your profiles:
+
+```bash
+source <(COMPLETE=bash couplet)     # ~/.bashrc
+source <(COMPLETE=zsh couplet)      # ~/.zshrc, after compinit
+COMPLETE=fish couplet | source      # ~/.config/fish/config.fish
+```
+
 ## Checks without a key press
 
 They are off until you turn them on, because every check uses your Claude limits. In the settings file, remove the

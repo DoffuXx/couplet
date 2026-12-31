@@ -11,6 +11,7 @@ class Couplet < Formula
 
   def install
     system "cargo", "install", *std_cargo_args
+    generate_completions_from_executable(bin/"couplet", shell_parameter_format: :clap)
   end
 
   test do

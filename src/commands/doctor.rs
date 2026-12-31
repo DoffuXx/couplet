@@ -28,6 +28,7 @@ enum Diagnosis {
 
 /// Prints one line for everything that matters, and fails when something is broken.
 pub fn doctor(paths: Paths) -> Result<ExitCode> {
+    println!("Couplet   {} on {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
     println!("Settings  {}", paths.config_file().display());
     println!("Data      {}\n", paths.data_dir.display());
     let workspace = Workspace::open(paths)?;

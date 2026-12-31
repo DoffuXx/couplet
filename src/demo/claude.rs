@@ -23,7 +23,7 @@ const PAUSE: Duration = Duration::from_millis(600);
 
 /// The servers that a real run would list.
 const SERVERS: [&str; 4] =
-    ["claude.ai ClickUp", "claude.ai Slack", "claude.ai Circleback", "claude.ai Linear"];
+    ["claude.ai ClickUp", "claude.ai Slack", "claude.ai Circleback", "claude.ai Asana"];
 
 /// Answers the way `claude` would.
 pub fn play(args: &[String]) -> Result<ExitCode> {
@@ -197,7 +197,7 @@ fn answer(prompt: &str) -> Result<()> {
 /// Writes the file for one more app.
 fn write_app(settings: &str) -> Result<()> {
     read_apps(&[], settings, PAUSE)?;
-    finish(&json!({ "file": include_str!("../../demo/linear.toml") }))
+    finish(&json!({ "file": include_str!("../../demo/asana.toml") }))
 }
 
 /// Says how the person in the demo writes.

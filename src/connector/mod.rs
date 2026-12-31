@@ -18,11 +18,14 @@ use crate::error::{AtPath, Error, Result, toml_mistake};
 pub use reply::{MENTION, OutgoingReply, ReplyRules};
 
 /// Connector files that ship with the app.
-const BUILT_IN: [(&str, &str); 4] = [
+const BUILT_IN: [(&str, &str); 7] = [
     ("clickup", include_str!("../../connectors/clickup.toml")),
     ("slack", include_str!("../../connectors/slack.toml")),
     ("circleback", include_str!("../../connectors/circleback.toml")),
     ("gmail", include_str!("../../connectors/gmail.toml")),
+    ("github", include_str!("../../connectors/github.toml")),
+    ("linear", include_str!("../../connectors/linear.toml")),
+    ("jira", include_str!("../../connectors/jira.toml")),
 ];
 
 /// The file that a new app starts from.
@@ -362,11 +365,13 @@ fn server_id(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
-/// The name of an app without where it was added, in small letters and digits.
+/// The name of an app without where it was added, in small letters and digits. Words that only
+/// say what kind of thing it is don't count: `Atlassian Rovo MCP` is `atlassian`.
 fn bare_name(server: &str) -> String {
     let name = server.strip_prefix("claude.ai ").unwrap_or(server);
-    let name = name.rsplit(':').next().unwrap_or(name);
-    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    let name = name.rsplit(':').next().unwrap_or(name).to_lowercase();
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    words.filter(|word| !["mcp", "server", "rovo"].contains(word)).collect()
 }
 
 /// Splits an `https` address into its host and the rest. Addresses with a user name, a
@@ -531,7 +536,7 @@ mod tests {
         }
         assert_eq!(
             Connector::available(dir.path()),
-            ["clickup", "slack", "circleback", "gmail", "mine"]
+            ["clickup", "slack", "circleback", "gmail", "github", "linear", "jira", "mine"]
         );
     }
 

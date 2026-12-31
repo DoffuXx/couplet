@@ -33,6 +33,10 @@ pub struct ReplyRules {
     /// Words that can notify a whole channel, so the person is warned about them.
     #[serde(default)]
     pub broadcasts: Vec<String>,
+    /// Every `@` word reaches somebody in this app, so one that nobody in the conversation has
+    /// is refused. Names have no spaces there.
+    #[serde(default)]
+    pub only_known_mentions: bool,
     /// Arguments that the app wants as a number, such as the number of an issue.
     #[serde(default)]
     pub numbers: Vec<String>,
@@ -124,6 +128,14 @@ impl ReplyRules {
             broadcasts.iter().any(|word| word.strip_prefix('@') == Some(first))
         };
         plain_mentions.retain(|name| !is_broadcast(name));
+        if self.only_known_mentions
+            && let Some(name) = plain_mentions.first()
+        {
+            return Err(format!(
+                "@{name} can reach somebody who is not in this conversation. Press e and take the @ \
+                 away"
+            ));
+        }
 
         let mut arguments = Map::new();
         let (mut is_outside_thread, mut has_thread) = (false, false);
@@ -210,10 +222,10 @@ impl ReplyRules {
             let starts_word = !rest[..at].ends_with(|c: char| c.is_alphanumeric());
             linked.add(&rest[..at]);
             let after = &rest[at + 1..];
-            let person = by_length
-                .iter()
-                .find(|person| names(after, &person.name))
-                .filter(|person| can_be_linked(person, people) && !goes_on(after, &person.name));
+            let person =
+                by_length.iter().find(|person| names(after, &person.name)).filter(|person| {
+                    can_be_linked(person, people) && !self.goes_on(after, &person.name)
+                });
             if let Some(person) = person.filter(|_| starts_word) {
                 let link = mention.replace("{name}", &person.name).replace("{id}", &person.id);
                 linked.body.push_str(&link);
@@ -235,6 +247,17 @@ impl ReplyRules {
         }
         linked.add(rest);
         linked
+    }
+}
+
+impl ReplyRules {
+    /// Whether a text goes on after a name, so that somebody else could be meant.
+    fn goes_on(&self, text: &str, name: &str) -> bool {
+        if self.only_known_mentions {
+            // A name without spaces ends at the first one.
+            return text[name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-');
+        }
+        goes_on(text, name)
     }
 }
 
@@ -338,6 +361,24 @@ mod tests {
             people: vec![person("Sam", "1"), person("Sam Lee", "2"), person("Zoé", "3")],
             ..Item::new("clickup", "abc", "Header", Kind::Mention, Timestamp::UNIX_EPOCH)
         }
+    }
+
+    #[test]
+    fn github_mentions_only_whoever_is_there() {
+        let person = |name: &str| Person { name: name.into(), id: name.into() };
+        let item =
+            Item { people: vec![person("mina-p")], external_id: "octo/shop/12".into(), ..item() };
+        let rules = rules("github");
+        let reply = rules.prepare(&item, "@mina-p can you look?").expect("reply");
+        assert_eq!(
+            Value::Object(reply.arguments),
+            json!({ "owner": "octo", "repo": "shop", "issue_number": 12, "body": "@mina-p can you look?" })
+        );
+        assert_eq!(reply.notifies, [person("mina-p")]);
+        for text in ["@sam look", "@mina-p-2, look", "@mina"] {
+            assert!(rules.prepare(&item, text).is_err(), "{text}");
+        }
+        assert!(rules.prepare(&item, "write to sam@example.com").is_ok());
     }
 
     #[test]

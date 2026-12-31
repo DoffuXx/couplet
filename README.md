@@ -5,8 +5,8 @@
 
 An inbox in your terminal for work that needs you.
 
-Couplet reads the work apps that your own Claude account is connected to. Slack, ClickUp, Circleback and Gmail are
-built in, and Claude [adds any other one](docs/CONNECTORS.md). Each thread, task or action item becomes one item: why it needs you,
+Couplet reads the work apps that your own Claude account is connected to. Slack, ClickUp, GitHub,
+Jira, Linear, Gmail and Circleback are built in, and Claude [adds any other one](docs/CONNECTORS.md). Each thread, task or action item becomes one item: why it needs you,
 what to do, what to avoid, and a reply you can send. Press `a`, and the item opens as its own Claude Code session in tmux.
 It keeps that session for good.
 
@@ -58,7 +58,7 @@ It is also a website: **<https://doffuxx.github.io/couplet/>**
 | [Every day](docs/DAILY.md) | All keys and commands, and checks without a key press |
 | [Settings](docs/SETTINGS.md) | Themes, keys of your own, statuses, another Claude account |
 | [Profiles](docs/PROFILES.md) | A setup for each kind of work, and how to share one |
-| [Add an app](docs/CONNECTORS.md) | GitHub, Linear, or whatever Claude is connected to |
+| [Add an app](docs/CONNECTORS.md) | The built-in apps, and whatever else Claude is connected to |
 | [Tell Claude about you](docs/ABOUT.md) | How you work and write, and prompts of your own |
 | [What Claude gets](docs/PROMPTS.md) | Every prompt, word for word, with diagrams |
 | [Safety](docs/SAFETY.md) | What Couplet can and can't do |

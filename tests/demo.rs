@@ -670,7 +670,7 @@ fn the_command_line_goes_back_to_a_session() {
 
 #[test]
 fn apps_are_turned_off_and_added_from_the_inbox() {
-    let edit = "sed -i 's/My app/Mine/' \"$1\"";
+    let edit = "sed -i.old 's/My app/Mine/' \"$1\"";
     let Some(terminal) = Terminal::open_with_editor(120, 40, edit) else { return };
     terminal.press(&["I"]);
     terminal.sees("[x] clickup");
@@ -678,7 +678,7 @@ fn apps_are_turned_off_and_added_from_the_inbox() {
     terminal.sees("[ ] clickup");
     terminal.press(&["Enter"]);
     terminal.sees("[x] clickup");
-    terminal.press(&["j", "j", "j", "j", "Enter", "m", "i", "n", "e", "Enter"]);
+    terminal.press(&["j", "j", "j", "j", "j", "j", "j", "Enter", "m", "i", "n", "e", "Enter"]);
     terminal.sees("The new settings are in use");
     terminal.press(&["I"]);
     terminal.sees("[x] mine");
@@ -934,6 +934,12 @@ fn every_profile_has_an_inbox_of_its_own() {
     let list = run(home, &["-p", "desk", "profile"]);
     assert!(list.contains("* desk") && list.contains("  (no profile)"), "{list}");
     assert!(run(home, &["profile", "new", "desk"]).contains("already"));
+
+    // The shell can complete its name.
+    let mut shell = Command::new(env!("CARGO_BIN_EXE_couplet"));
+    shell.env("COUPLET_HOME", home).env("COMPLETE", "bash").env("_CLAP_COMPLETE_INDEX", "2");
+    let output = shell.args(["--", "couplet", "-p", "de"]).output().expect("couplet runs");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "desk");
 }
 
 #[test]

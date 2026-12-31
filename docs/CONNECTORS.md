@@ -3,14 +3,20 @@
 An app is one TOML file. It names a connector (an MCP server) that Claude Code can already use, the tools that may
 read with it, and what counts as work. No Rust is needed.
 
-Slack, ClickUp, Circleback and Gmail have a file already: `couplet init` or `I` in the inbox turns them on and off. Gmail
-only reads, so a mail is answered in the browser (`o`).
+These apps have a file already, and `couplet init` or `I` in the inbox turns them on and off:
+
+| App | Connect it with | Replies |
+|---|---|---|
+| Slack, ClickUp | [claude.ai](https://claude.ai/customize/connectors) | from Couplet |
+| Jira | [claude.ai](https://claude.ai/customize/connectors), as Atlassian | from Couplet. In a service project, a customer can see them |
+| GitHub | `claude mcp add`, see [its server](https://github.com/github/github-mcp-server) | from Couplet |
+| Linear, Circleback, Gmail | [claude.ai](https://claude.ai/customize/connectors) | in the browser (`o`) |
 
 For any other app, Claude can write the file:
 
 ```bash
 claude mcp list          # what Claude is connected to
-couplet app linear       # Claude looks at the tools of Linear, calls none, and writes connectors/linear.toml
+couplet app asana        # Claude looks at the tools of Asana, calls none, and writes connectors/asana.toml
 ```
 
 You see which tools may read and which one may post before anything is turned on. The first check shows whether it finds
@@ -25,23 +31,23 @@ Add it at [claude.ai/customize/connectors](https://claude.ai/customize/connector
 
 ```console
 $ claude mcp list
-claude.ai Linear: https://… - ✓ Connected
+claude.ai Asana: https://… - ✓ Connected
 ```
 
 The part before the colon is what `server` needs. When somebody else has the same app under another name, such as
-`linear` or `plugin:work:linear`, Couplet finds it.
+`asana` or `plugin:work:asana`, Couplet finds it.
 
 ## 2. Write the file
 
-Save it as `connectors/linear.toml` next to your settings file. On Linux that is
-`~/.config/couplet/connectors/linear.toml`. A file with the name of a built-in connector replaces that one.
+Save it as `connectors/asana.toml` next to your settings file. On Linux that is
+`~/.config/couplet/connectors/asana.toml`. A file with the name of a built-in connector replaces that one.
 
 ```toml
 label = "Linear"
 tag = "LI"                       # two letters for the list
 icon = "\U000f0516"              # or one sign of a Nerd Font, from nerdfonts.com/cheat-sheet
 color = "yellow"                 # red, green, yellow, blue, purple, aqua, orange, gray
-server = "claude.ai Linear"
+server = "claude.ai Asana"
 hosts = ["linear.app"]           # links to other places are dropped
 
 # A check can call these tools and no others.
@@ -84,9 +90,11 @@ arguments = { issueId = "{id}", body = "{text}" }
 | `direct` | The start of an ID that belongs to a direct conversation. Anywhere else the dialog warns when a reply isn't in a thread |
 | `id_parts` | Splits an `id` like `C1/17.5` at the slashes and names the parts, so that `arguments` can use them |
 | `numbers` | Arguments that have to be a number and not text, such as `["issue_number"]` |
+| `only_known_mentions` | `true` when every `@name` reaches somebody, as on GitHub. A name that nobody in the conversation has is then refused |
 | `broadcasts` | Words that notify many people. The send dialog warns about them |
 
-An issue on GitHub needs three parts and a number. With an `id` like `owner/repo/12`:
+An issue on GitHub needs three parts and a number. The built-in file does it like this, with an `id` like
+`owner/repo/12`:
 
 ```toml
 [reply]

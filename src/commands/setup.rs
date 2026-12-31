@@ -182,17 +182,17 @@ mod tests {
 
     #[test]
     fn what_is_connected_comes_first() {
-        let servers = ["claude.ai Slack", "gmail", "claude.ai Linear"];
+        let servers = ["claude.ai Slack", "gmail", "claude.ai Asana"];
         let servers = servers.map(|name| (name.to_owned(), "Connected".to_owned()));
         let list = choices(&["slack".into()], Path::new("/nowhere"), &servers).expect("apps");
         let lines: Vec<_> = list.iter().map(line).collect();
         assert!(lines[0].starts_with("[x] Slack") && lines[0].contains("posts with"), "{lines:?}");
         assert!(lines[1].starts_with("[ ] Gmail") && lines[1].contains("never posts"), "{lines:?}");
-        assert!(lines[2].starts_with("[ ] Linear") && lines[2].contains("new:"), "{lines:?}");
+        assert!(lines[2].starts_with("[ ] Asana") && lines[2].contains("new:"), "{lines:?}");
         assert!(lines[3..].iter().all(|line| line.contains("not connected")), "{lines:?}");
         assert!(
             pick(&list, "0").is_none() && pick(&list, "x").is_none() && pick(&list, "9").is_none()
         );
-        assert!(matches!(pick(&list, "3"), Some(Choice::New("claude.ai Linear"))));
+        assert!(matches!(pick(&list, "3"), Some(Choice::New("claude.ai Asana"))));
     }
 }

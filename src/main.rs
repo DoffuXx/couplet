@@ -33,7 +33,7 @@ use std::io::Write as _;
 use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{CommandFactory as _, Parser};
 
 use cli::{Cli, Command};
 use error::{Error, Result};
@@ -44,6 +44,8 @@ use workspace::Workspace;
 const CHANGE_LOG: &str = include_str!("../CHANGELOG.md");
 
 fn main() -> ExitCode {
+    // The shell asks for the ends of words this way. It answers and ends the program.
+    clap_complete::CompleteEnv::with_factory(Cli::command).complete();
     match run(Cli::parse()) {
         Ok(code) => code,
         // As in `couplet list | head`: whoever reads this has seen enough.

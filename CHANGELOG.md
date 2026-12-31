@@ -9,10 +9,12 @@ Couplet for other people's work, not only for whoever uses ClickUp, Slack and Ci
 - Profiles: `couplet profile new support` makes a setup with an inbox of its own, and `couplet -p support` opens it.
 - `couplet profile share` writes your apps, prompts and statuses into a folder for others, without anything about you.
   `couplet profile new NAME --from FOLDER` shows what it may do and asks first.
-- `couplet app linear` lets Claude write the file for any app that it is connected to. You see the tools before it is on.
+- `couplet app asana` lets Claude write the file for any app that it is connected to. You see the tools before it is on.
+- GitHub, Jira and Linear are built in. Linear only reads for now.
 - `couplet init` asks which apps to read, shows the tools that each one may use, and lets you change or keep each
   prompt. The first start of `couplet` asks the same. `Enter` keeps what is suggested.
 - `brew install`, and ready programs for Linux and macOS on the release page, so nobody needs Rust.
+- The shell completes commands, flags and profile names with `Tab`. docs/DAILY.md says how to turn it on.
 - Couplet has a licence: MIT. Everybody may use and change it.
 - The documentation has a page for each subject, and is a website: https://doffuxx.github.io/couplet/
 - Items about the same thing stand together. `#` sorts the whole inbox by topic, and `:topic` changes the topic of an item.
