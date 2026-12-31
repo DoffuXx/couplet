@@ -12,6 +12,8 @@ Couplet for other people's work, not only for whoever uses ClickUp, Slack and Ci
 - `couplet app linear` lets Claude write the file for any app that it is connected to. You see the tools before it is on.
 - `couplet init` asks which apps to read, shows the tools that each one may use, and lets you change or keep each
   prompt. The first start of `couplet` asks the same. `Enter` keeps what is suggested.
+- `brew install`, and ready programs for Linux and macOS on the release page, so nobody needs Rust.
+- Couplet has a licence: MIT. Everybody may use and change it.
 - The documentation has a page for each subject, and is a website: https://doffuxx.github.io/couplet/
 - Items about the same thing stand together. `#` sorts the whole inbox by topic, and `:topic` changes the topic of an item.
 - `T` works before there is a session: your words start it.

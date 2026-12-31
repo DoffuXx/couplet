@@ -7,7 +7,8 @@ description = "A terminal inbox for work that needs you. Every item opens as its
 readme = "README.md"
 keywords = ["tui", "inbox", "tmux", "claude"]
 categories = ["command-line-utilities"]
-publish = false # Remove together with the choice of a licence, see README.
+license = "MIT"
+publish = false # It is on GitHub and in Homebrew, and not on crates.io.
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
@@ -44,3 +45,5 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
+# `assert!(list.is_empty())` says it better than a comparison with a typed empty list.
+assert_is_empty = "allow"

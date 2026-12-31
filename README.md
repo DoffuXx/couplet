@@ -14,21 +14,35 @@ There are no API keys. Everything goes through the `claude` binary you already u
 
 ![Less than a minute with the demo: the brief, a quick answer, topics, skills, what Claude gets, and a check](docs/images/demo.gif)
 
+## Get it
+
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```bash
+brew tap doffuxx/couplet https://github.com/DoffuXx/couplet
+brew install couplet
+```
+
+Or without it. The [first page](docs/START.md) also says how to build it with Rust.
+
+```bash
+curl -fL "https://github.com/DoffuXx/couplet/releases/latest/download/couplet-$(uname -s)-$(uname -m).tar.gz" | tar xz
+sudo mv couplet /usr/local/bin/
+```
+
 ## Try it
 
 ```bash
-cargo build --release
-./target/release/couplet demo
+couplet demo
 ```
 
 The demo is the real app with a made-up team. It reads nothing, sends nothing and uses none of your Claude limits.
 
 ## Set it up
 
-You need Rust 1.91, Claude Code 2.1.295 or newer, and a work app connected to Claude.
+You need Claude Code 2.1.295 or newer, and a work app connected to Claude.
 
 ```bash
-cargo install --path .
 couplet           # asks which apps to read and what to tell Claude, then opens the inbox
 ```
 
@@ -55,4 +69,4 @@ It is also a website: **<https://doffuxx.github.io/couplet/>**
 
 ## Licence
 
-None chosen yet, so all rights are reserved for now. Every dependency allows open source use.
+[MIT](LICENSE)

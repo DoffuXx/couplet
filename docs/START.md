@@ -3,8 +3,7 @@
 ## Try it without an account
 
 ```bash
-cargo build --release
-./target/release/couplet demo
+couplet demo      # or, in a copy of the repository: cargo run --release -- demo
 ```
 
 The demo is the real app with a made-up team. It reads nothing, sends nothing and uses none of your Claude limits.
@@ -14,7 +13,7 @@ Press `r` in it to see new messages arrive, `s` and `Enter` to send a reply, and
 
 You need:
 
-- Rust 1.91 or newer, to build it
+- Linux or macOS
 - Claude Code 2.1.295 or newer, signed in with your Claude account
 - At least one work app connected to Claude, at [claude.ai/customize/connectors](https://claude.ai/customize/connectors)
   or with `claude mcp add`
@@ -22,8 +21,23 @@ You need:
 - A [Nerd Font](https://www.nerdfonts.com) in your terminal for the icons. Without one, choose plain signs with `,`
 - Optional: `gh` for the state of pull requests, `notify-send` for notifications
 
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
 ```bash
-cargo install --path .
+brew tap doffuxx/couplet https://github.com/DoffuXx/couplet
+brew install couplet
+```
+
+Or [download it](https://github.com/DoffuXx/couplet/releases/latest) for your computer:
+
+```bash
+curl -fL "https://github.com/DoffuXx/couplet/releases/latest/download/couplet-$(uname -s)-$(uname -m).tar.gz" | tar xz
+sudo mv couplet /usr/local/bin/
+```
+
+Or build it with Rust 1.91 or newer, in a copy of the repository: `cargo install --path .`
+
+```bash
 couplet           # asks two questions on the first start, then opens the inbox. Press r for the first check
 couplet doctor    # says what is missing
 ```

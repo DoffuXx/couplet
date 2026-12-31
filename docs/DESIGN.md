@@ -332,7 +332,7 @@ Left out:
 
 ## Licences
 
-All libraries allow open source use, and closed use too. Nearly all are MIT or Apache 2.0. One small one
+Couplet is MIT, see `LICENSE`. All libraries allow open source use, and closed use too. Nearly all are MIT or Apache 2.0. One small one
 (`option-ext`) is MPL 2.0, which only asks to share changes to that library itself. SQLite is in the public domain.
 
 ## Sources

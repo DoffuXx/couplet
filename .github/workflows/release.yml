@@ -1,0 +1,95 @@
+# A tag such as v0.4.0 becomes a release, with programs for Linux and macOS and the words of the change
+# log. CONTRIBUTING.md says how to make one. A pull request that changes these files only builds.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [.github/workflows/release.yml, Formula/**]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/test.yml
+
+  build:
+    needs: test
+    # Pull requests have their own run of the tests, so that job is skipped there.
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      matrix:
+        include:
+          # An older Linux, so that the program starts on others too. The names are what
+          # `uname -s` and `uname -m` say.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: Linux-x86_64 }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, name: Linux-aarch64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: Darwin-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: Darwin-x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - name: The tag has to be the version in Cargo.toml and in the formula
+        if: github.event_name == 'push'
+        run: |
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          grep -q "tag: \"$GITHUB_REF_NAME\"" Formula/couplet.rb
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: tar -czf couplet-${{ matrix.name }}.tar.gz LICENSE -C target/${{ matrix.target }}/release couplet
+      - uses: actions/upload-artifact@v7
+        with:
+          name: couplet-${{ matrix.name }}
+          path: couplet-${{ matrix.name }}.tar.gz
+          if-no-files-found: error
+
+  homebrew:
+    needs: test
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Put the formula into a tap of its own
+        run: |
+          brew tap-new --no-git local/couplet
+          cp Formula/couplet.rb "$(brew --repository local/couplet)/Formula/"
+      - name: Install the release
+        if: github.event_name == 'push'
+        run: brew install local/couplet/couplet && brew test local/couplet/couplet
+      - name: Install the branch, because the release does not exist yet
+        if: github.event_name == 'pull_request'
+        run: |
+          sed -i '' "s|branch: \"main\"|branch: \"$GITHUB_HEAD_REF\"|" "$(brew --repository local/couplet)/Formula/couplet.rb"
+          brew install --HEAD local/couplet/couplet && couplet changelog | head -3
+
+  release:
+    needs: [build, homebrew]
+    if: github.event_name == 'push' && needs.build.result == 'success' && needs.homebrew.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { path: files, merge-multiple: true }
+      - name: Take the notes from the change log
+        run: |
+          awk -v title="## ${GITHUB_REF_NAME#v}" '/^## /{on = $0 == title; next} on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum -- *.tar.gz > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Couplet ${GITHUB_REF_NAME#v}" --notes-file notes.md
