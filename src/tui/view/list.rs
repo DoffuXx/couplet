@@ -2,18 +2,23 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::{activity, between, draw_more, wrap};
 use crate::claude::ListedSession;
 use crate::clock;
-use crate::inbox::{Item, SessionStatus, State};
+use crate::inbox::{Item, SessionStatus, State, Urgency};
 use crate::text::{clip, join_words};
 use crate::tui::app::{App, Side, Tab};
 use crate::tui::icons;
-use crate::tui::rows::Row;
+use crate::tui::rows::{NO_TOPIC, NOBODY, Row, section};
 use crate::tui::theme::Theme;
+
+/// What stands at the side of the two lines of an item that belongs to a topic.
+#[derive(Clone, Copy)]
+struct Edge(&'static str, &'static str);
 
 /// The logo for the terminal: two lines that belong together, and the cursor.
 const LOGO: [(&str, &str); 2] = [("━━━━━━━━━━", ""), ("━━━━━━━ ", "█")];
@@ -47,6 +52,8 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect, is_tall: bool) {
 
     let selected = app.place();
     let mut marked = (0, 0);
+    // How many of the next items belong to the topic above them.
+    let mut in_topic = 0;
     for (place, row) in app.rows.iter().enumerate() {
         let is_selected = selected == Some(place);
         let start = lines.len();
@@ -56,14 +63,37 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect, is_tall: bool) {
                     lines.push(Line::default());
                 }
                 let after = &app.rows[place + 1..];
-                let count = after.iter().take_while(|it| !matches!(it, Row::Section(_))).count();
+                let count = after
+                    .iter()
+                    .take_while(|it| !matches!(it, Row::Section(_)))
+                    .filter(|it| !matches!(it, Row::Topic(..)))
+                    .count();
+                // People and topics have a colour of their own, and the other sections share one.
+                let is_name = (app.tab == Tab::Waiting && title != NOBODY)
+                    || (app.tab == Tab::Inbox && app.view.is_by_topic && title != NO_TOPIC);
+                let style = if is_name { app.name_style(title) } else { app.theme.section() };
                 lines.push(Line::from(vec![
-                    Span::styled(format!(" {title}"), app.theme.section()),
+                    Span::styled(format!(" {title}"), style.add_modifier(Modifier::BOLD)),
+                    Span::styled(format!("  {count}"), app.theme.faint()),
+                ]));
+            }
+            Row::Topic(topic, count) => {
+                in_topic = *count;
+                lines.push(Line::from(vec![
+                    Span::styled("╭ ", app.theme.rule()),
+                    Span::styled(clip(topic, width.saturating_sub(6)), app.name_style(topic)),
                     Span::styled(format!("  {count}"), app.theme.faint()),
                 ]));
             }
             Row::Item(index) => {
-                let entry = item_lines(app, &app.items[*index], is_selected, width);
+                let edge = match (in_topic, is_tall) {
+                    (0, _) => None,
+                    (1, true) => Some(Edge("│", "╰")),
+                    (1, false) => Some(Edge("╰", "")),
+                    _ => Some(Edge("│", "│")),
+                };
+                in_topic = in_topic.saturating_sub(1);
+                let entry = item_lines(app, &app.items[*index], is_selected, edge, width);
                 lines.extend(entry.into_iter().take(if is_tall { 2 } else { 1 }));
             }
             Row::Other(index) => {
@@ -104,8 +134,19 @@ fn keep_visible(offset: usize, (start, end): (usize, usize), height: usize, tota
         .min(total.saturating_sub(height))
 }
 
-fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<'static>; 2] {
+/// The two lines of an item. `edge` is the line at the side of a topic, down to its last item.
+fn item_lines(
+    app: &App,
+    item: &Item,
+    is_selected: bool,
+    edge: Option<Edge>,
+    width: usize,
+) -> [Line<'static>; 2] {
     let theme = app.theme;
+    let side = |sign: Option<&'static str>| match sign.filter(|_| !is_selected) {
+        Some(sign) => Span::styled(sign, theme.rule()),
+        None => bar(theme, is_selected, app.side),
+    };
     let (tag, tag_style) = app.tag(item);
     let age = match item.state {
         State::Snoozed { until } => clock::moment(until, &app.now),
@@ -123,7 +164,7 @@ fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<
         (false, false) => "  ".into(),
     };
     let mut left = vec![
-        bar(theme, is_selected, app.side),
+        side(edge.map(|edge| edge.0)),
         Span::styled(mark, theme.accent()),
         Span::styled(format!("{tag} "), tag_style),
     ];
@@ -133,8 +174,16 @@ fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<
         let (mark, style) = theme.session(session.status);
         right.push(Span::styled(format!("{mark} "), style));
     }
-    right.push(Span::styled(format!("{age} "), theme.faint()));
     let mut room = width.saturating_sub(9 + age.len() + 1);
+    // The heading says what it is about, so this has to say how soon it matters.
+    if app.view.is_by_topic && app.tab == Tab::Inbox && app.search.is_none() {
+        let (_, soon) = section(item, app.tab, &app.now);
+        let is_now = item.needs_me && item.triage.urgency == Urgency::Now;
+        let style = if is_now { theme.warn() } else { theme.muted() };
+        right.push(Span::styled(format!("{soon} "), style));
+        room = room.saturating_sub(soon.len() + 1);
+    }
+    right.push(Span::styled(format!("{age} "), theme.faint()));
     if !item.reference.is_empty() {
         let reference = format!("{} ", clip(&item.reference, 14));
         room = room.saturating_sub(reference.len());
@@ -179,14 +228,41 @@ fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<
         }
         None => (item.note.clone(), theme.text()),
     };
+    let headline = clip(&headline, width.saturating_sub(8 + taken));
+    let (before, name, rest) = split_name(item, &headline);
     let left = vec![
-        bar(theme, is_selected, app.side),
+        side(edge.map(|edge| edge.1)),
         "     ".into(),
-        Span::styled(clip(&headline, width.saturating_sub(8 + taken)), style),
+        Span::styled(before.to_owned(), style),
+        Span::styled(name.0.to_owned(), app.name_style(name.1)),
+        Span::styled(rest.to_owned(), style),
     ];
     [first, between(left, right, width)]
 }
 
+/// Finds the first person in a line. Gives what stands before the name, the name as it stands
+/// there and in full, and the rest: `Sam` of `Sam shows the shop` is `Sam Rivera`.
+fn split_name<'a>(item: &'a Item, line: &'a str) -> (&'a str, (&'a str, &'a str), &'a str) {
+    let find = |name: &str| {
+        line.match_indices(name).map(|(at, _)| at).find(|at| {
+            !line[..*at].ends_with(char::is_alphanumeric)
+                && !line[at + name.len()..].starts_with(char::is_alphanumeric)
+        })
+    };
+    let places = item.others().filter_map(|name| {
+        let first = name.split_whitespace().next()?;
+        let (short, at) = [name, first].into_iter().find_map(|it| Some((it, find(it)?)))?;
+        Some((at, short.len(), name))
+    });
+    // The first one in the line, and the longer one of two that start there.
+    match places.min_by_key(|(at, length, _)| (*at, std::cmp::Reverse(*length))) {
+        Some((at, length, name)) => {
+            let end = at + length;
+            (&line[..at], (&line[at..end], name), &line[end..])
+        }
+        None => (line, ("", ""), ""),
+    }
+}
 fn other_lines(
     theme: Theme,
     other: &ListedSession,
@@ -232,6 +308,12 @@ fn fill(line: &mut Line<'static>, width: usize) {
 /// What the first check will do. Nobody should have to guess before they press the key.
 fn welcome(app: &App) -> String {
     let apps: Vec<_> = app.workspace.connectors.iter().map(|it| it.label.as_str()).collect();
+    if apps.is_empty() {
+        return "No app is on yet. Press I to choose from those that Couplet knows. `couplet init` \
+                looks for what you have, and `couplet app asana` adds any other one. Or run \
+                `couplet demo` to look around first."
+            .into();
+    }
     format!(
         "Press r and Claude reads the last {} days of {} for you. It only reads. It uses your \
          Claude limits, about ${:.2} at most. Press ? for all keys, or run `couplet demo` to look \
@@ -305,6 +387,19 @@ fn empty(app: &App, width: usize) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_is_found_anywhere_in_a_line() {
+        let at = jiff::Timestamp::UNIX_EPOCH;
+        let mut item = Item::new("a", "1", "Title", crate::inbox::Kind::Mention, at);
+        item.from = "Tomasz Nowak".into();
+        item.waits_on = "Al".into();
+        let line = "Also said that Tomasz gets it";
+        let found = split_name(&item, line);
+        assert_eq!(found, ("Also said that ", ("Tomasz", "Tomasz Nowak"), " gets it"));
+        assert_eq!(split_name(&item, "Tomasz Nowak: é").1, ("Tomasz Nowak", "Tomasz Nowak"));
+        assert_eq!(split_name(&item, "Nobody").0, "Nobody");
+    }
 
     #[test]
     fn the_window_follows_the_selection() {

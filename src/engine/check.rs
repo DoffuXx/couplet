@@ -155,8 +155,18 @@ fn look(
     cancel: &Cancel,
     on_progress: Progress<'_>,
 ) -> Result<(CheckReport, f64)> {
-    let outcome = read(workspace, trigger, now, cancel, on_progress)?;
     let budget = workspace.config.claude.max_usd_per_check;
+    let mut outcome = read(workspace, trigger, now, budget, &[], cancel, on_progress)?;
+    let renamed = learn_names(workspace, &outcome.health)?;
+    let workspace = &workspace.for_thread()?;
+    if !renamed.is_empty() && budget - outcome.cost_usd >= LEAST_USD {
+        let left = budget - outcome.cost_usd;
+        on_progress(Doing::Phase("Reading an app that has another name here".into()));
+        // What was found before stays when this fails, and the next check reads the rest.
+        if let Ok(rest) = read(workspace, trigger, now, left, &renamed, cancel, on_progress) {
+            outcome.add(rest);
+        }
+    }
     let mut cost_usd = outcome.cost_usd;
     let mut report = save(workspace, outcome, trigger, now.timestamp(), on_progress)?;
     if matches!(trigger, Trigger::Item(_)) {
@@ -252,10 +262,14 @@ fn to_recheck(
 }
 
 /// Asks Claude.
+///
+/// With names in `only`, it reads just these.
 fn read(
     workspace: &Workspace,
     trigger: Trigger,
     now: &ZonedDateTime,
+    max_usd: f64,
+    only: &[String],
     cancel: &Cancel,
     on_progress: Progress<'_>,
 ) -> Result<CheckOutcome> {
@@ -270,6 +284,7 @@ fn read(
         .connectors
         .iter()
         .filter(|connector| focus.as_ref().is_none_or(|item| item.source == connector.name))
+        .filter(|connector| only.is_empty() || only.contains(&connector.name))
         .map(|connector| {
             let read_until = records
                 .iter()
@@ -291,8 +306,22 @@ fn read(
         known: if focus.is_some() { &[] } else { &known },
         finished: &workspace.config.check.finished,
         focus: focus.as_ref(),
+        max_usd,
     };
     workspace.claude.check(&request, cancel, on_progress)
+}
+
+/// Remembers the servers that have another name on this machine, and says whose they are.
+fn learn_names(workspace: &Workspace, health: &[SourceHealth]) -> Result<Vec<String>> {
+    let mut renamed = Vec::new();
+    for source in health {
+        let connector = workspace.connectors.iter().find(|it| it.name == source.source);
+        if let (Some(connector), Some(name)) = (connector, &source.goes_by) {
+            workspace.remember_server(connector, name)?;
+            renamed.push(source.source.clone());
+        }
+    }
+    Ok(renamed)
 }
 
 /// Puts what was found into the inbox.
@@ -449,7 +478,9 @@ mod tests {
     /// An inbox in a folder that goes away, with these items.
     fn workspace(ids: &[&str]) -> (tempfile::TempDir, Workspace) {
         let dir = tempfile::tempdir().expect("a folder");
-        let workspace = Workspace::open(Paths::inside(dir.path())).expect("a workspace");
+        let paths = Paths::inside(dir.path());
+        std::fs::write(paths.config_file(), "[check]\nsources = ['clickup']").expect("settings");
+        let workspace = Workspace::open(paths).expect("a workspace");
         for id in ids {
             workspace.store.merge(task(id)).expect("merge");
         }

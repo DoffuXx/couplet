@@ -58,3 +58,15 @@ Each folder starts with a comment that says what it is for. Dependencies point d
 - A sign on the screen comes from `tui/icons.rs`, where it has a plain twin. A colour comes from `tui/theme.rs`.
 - What people notice goes into `CHANGELOG.md`, in their words. The app shows it.
 - Everything in `demo/`, tests and pictures is made up.
+
+## Tests and releases on GitHub
+
+`.github/workflows/test.yml` runs the format, the lints and all tests on Linux and macOS, for every pull request.
+
+`.github/workflows/release.yml` makes a release out of a tag. The tag has to be the version in `Cargo.toml` and in
+`Formula/couplet.rb`, and its section in `CHANGELOG.md` becomes the text of the release:
+
+```bash
+git switch main && git pull
+git tag v0.4.0 && git push origin v0.4.0
+```

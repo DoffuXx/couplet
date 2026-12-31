@@ -14,6 +14,7 @@ use super::dialog::{
 };
 use super::keys::commands;
 use super::line_editor::LineEditor;
+use super::picks::skill_line;
 use super::screen;
 use super::settings::SettingsDialog;
 use super::undo::Undo;
@@ -350,6 +351,7 @@ impl App {
                     options.mode = dialog.options.mode;
                     options.open_in = dialog.options.open_in;
                     options.remote_control = dialog.options.remote_control;
+                    options.words = dialog.options.words;
                     self.go_on(&item, options, dialog.then)?;
                     return self.prepare_in(&dialog.others, &item, dialog.then);
                 }
@@ -403,6 +405,7 @@ impl App {
                 Purpose::NewApp => "I, then New app,",
                 Purpose::Tell(_) => "T, then Up",
                 Purpose::HandOver(_) => "M",
+                Purpose::Topic(_) => ":topic",
                 Purpose::Remember => ":remember",
                 Purpose::Ask => "Q",
             };
@@ -428,15 +431,24 @@ impl App {
     fn handle_text(&mut self, mut dialog: TextDialog, key: KeyEvent) -> Result<()> {
         if key.code != KeyCode::Enter {
             let is_empty = dialog.editor.text().is_empty();
-            if let Some(reply) = self.quick_reply(&dialog, key) {
+            if self.handle_picks(&mut dialog, key) {
+            } else if let Some(reply) = self.quick_reply(&dialog, key) {
                 dialog.editor = LineEditor::new(&reply);
             } else if key.code == KeyCode::Up && is_empty {
                 if let Some(words) = self.kept_words.remove(&dialog.purpose) {
                     dialog.editor = LineEditor::new(&words);
                 }
-            } else {
-                dialog.editor.handle(key);
+            } else if dialog.editor.handle(key) {
+                dialog.choice = None;
+                if let (Purpose::Tell(id), "/") = (dialog.purpose, dialog.editor.text()) {
+                    self.find_skills(id);
+                }
             }
+            self.dialog = Some(Dialog::Text(dialog));
+            return Ok(());
+        }
+        let picked = self.picked(&dialog);
+        if picked.is_none() && dialog.editor.text() == "/" {
             self.dialog = Some(Dialog::Text(dialog));
             return Ok(());
         }
@@ -451,7 +463,15 @@ impl App {
             return self.hand_over(dialog.items, &given);
         }
         self.save_words(dialog.purpose, "");
+        if let Some(name) = picked {
+            let Purpose::Tell(id) = dialog.purpose else {
+                return self.set_topic(dialog.items, &name);
+            };
+            let line = self.item_by_id(id).map(|item| skill_line(&name, item));
+            return line.map_or(Ok(()), |line| self.tell_claude(id, &line));
+        }
         match (dialog.editor.text().trim(), dialog.purpose) {
+            (topic, Purpose::Topic(_)) => self.set_topic(dialog.items, topic),
             ("", _) | (_, Purpose::HandOver(_) | Purpose::Ask) => Ok(()),
             (words, Purpose::Remember) => self.remember_about_me(words),
             (title, Purpose::Note) => self.add_note(title),

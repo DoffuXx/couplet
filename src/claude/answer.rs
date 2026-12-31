@@ -15,6 +15,8 @@ use crate::inbox::{
 };
 use crate::text;
 
+/// Longest topic. It is a heading, and has to fit in a narrow list.
+pub const MAX_TOPIC_CHARS: usize = 32;
 /// Longest message that is stored.
 const MAX_MESSAGE_CHARS: usize = 2000;
 
@@ -68,6 +70,7 @@ pub(super) struct AnswerItem {
     status: String,
     due: String,
     needs_me: bool,
+    topic: String,
     urgency: String,
     why: String,
     next_step: String,
@@ -101,9 +104,7 @@ pub(super) fn health(
     servers: &[(String, String)],
     told: &[AnswerSource],
 ) -> SourceHealth {
-    let server = servers
-        .iter()
-        .find(|(name, _)| *name == connector.server || *name == connector.server_id());
+    let server = connector.find_server(servers);
     let told = told.iter().find(|source| source.name == connector.name);
     let label = &connector.label;
     let problem = match (server, told) {
@@ -111,10 +112,14 @@ pub(super) fn health(
             "No server \"{}\". Add it at claude.ai/customize/connectors",
             connector.server
         )),
-        (Some((_, status)), _) if status == "needs-auth" => {
+        // The tools were asked for under a name that is not there, so nothing was read.
+        (Some((name, _)), _) if !connector.is_known_as(name) => {
+            Some(format!("{label} is called \"{name}\" in your Claude Code. Press r to read it"))
+        }
+        (Some((_, "needs-auth")), _) => {
             Some(format!("{label} needs a new sign-in at claude.ai/customize/connectors"))
         }
-        (Some((_, status)), _) if status == "failed" => {
+        (Some((_, "failed")), _) => {
             Some(format!("{label} could not be reached. It is read again with the next check"))
         }
         (_, Some(source)) if source.ok => None,
@@ -123,7 +128,8 @@ pub(super) fn health(
         }
         (Some((_, status)), _) => Some(format!("{label} was not read, its server is {status}")),
     };
-    SourceHealth { source: connector.name.clone(), problem }
+    let goes_by = server.map(|(name, _)| name).filter(|name| !connector.is_known_as(name));
+    SourceHealth { source: connector.name.clone(), problem, goes_by: goes_by.map(str::to_owned) }
 }
 
 /// The moment of a message, or `None` when it makes no sense.
@@ -163,6 +169,7 @@ pub(super) fn convert(answer: AnswerItem, request: &CheckRequest<'_>) -> Option<
         due: line(&answer.due),
         needs_me: answer.needs_me,
         triage: Triage {
+            topic: text::truncate(&line(&answer.topic), MAX_TOPIC_CHARS),
             urgency: match answer.urgency.as_str() {
                 "now" => Urgency::Now,
                 "later" => Urgency::Later,
@@ -234,7 +241,8 @@ fn people(found: Vec<Person>) -> Vec<Person> {
     found
         .into_iter()
         .map(|person| Person { name: line(&person.name), id: text::single_line(&person.id) })
-        .filter(|person| person.id.chars().all(|c| c.is_ascii_alphanumeric()))
+        // Jira and Linear have `-`, `_`, `:` and `.` in theirs. None of these can end a mention.
+        .filter(|person| person.id.chars().all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c)))
         .take(MAX_LINKED)
         .collect()
 }
@@ -374,5 +382,15 @@ mod tests {
         assert!(problem(&connectors[1], "failed").is_some());
         assert_eq!(problem(&connectors[1], "connected"), None);
         assert!(problem(&connectors[0], "connected").is_some(), "there is no ClickUp server");
+    }
+
+    #[test]
+    fn an_app_with_another_name_is_not_missing() {
+        let connectors = connectors();
+        let told = [AnswerSource { name: "slack".into(), ok: false, problem: "none".into() }];
+        let servers = [("slack".to_owned(), "connected".to_owned())];
+        let found = health(&connectors[1], &servers, &told);
+        assert_eq!(found.goes_by.as_deref(), Some("slack"));
+        assert!(found.problem.is_some_and(|why| why.contains("is called \"slack\"")));
     }
 }

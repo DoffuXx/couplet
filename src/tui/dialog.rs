@@ -105,6 +105,8 @@ pub enum Page {
     Sent,
     /// What leaves this machine, and what stays.
     Privacy,
+    /// What Claude gets about the selected item.
+    Prompt,
 }
 
 impl Page {
@@ -342,8 +344,11 @@ pub struct TextDialog {
     pub editor: LineEditor,
     /// First line of the answer that is shown. Only for [`Purpose::Ask`].
     pub scroll: u16,
-    /// The items that it is for, as they were when it opened. Only for [`Purpose::HandOver`].
+    /// The items that it is for, as they were when it opened. Only for [`Purpose::HandOver`]
+    /// and [`Purpose::Topic`].
     pub items: Vec<Item>,
+    /// The marked one of the lines below the field.
+    pub choice: Option<usize>,
 }
 
 /// What a [`TextDialog`] is for.
@@ -355,8 +360,10 @@ pub enum Purpose {
     Note,
     /// The name of a new app.
     NewApp,
-    /// The next line for the session of this item.
+    /// The next line for the session of this item, or the first one.
     Tell(i64),
+    /// What the items are about. It names the item under the cursor.
+    Topic(i64),
     /// Who has the items now, and when to ask again. It names the item under the cursor.
     HandOver(i64),
     /// Something about the person that Claude should know.
@@ -372,6 +379,7 @@ impl Purpose {
         match self {
             Self::Wish(id) => format!("words:wish:{id}"),
             Self::Tell(id) => format!("words:tell:{id}"),
+            Self::Topic(id) => format!("words:topic:{id}"),
             Self::Note => "words:note".into(),
             Self::NewApp => "words:app".into(),
             Self::HandOver(id) => format!("words:hand-over:{id}"),

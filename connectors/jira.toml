@@ -1,0 +1,43 @@
+# Jira, through the Atlassian connector you add at claude.ai/customize/connectors.
+# In a service project, a comment can reach the customer.
+
+label = "Jira"
+tag = "JI"
+icon = "\U000f0303" # nf-md-jira
+color = "blue"
+server = "claude.ai Atlassian"
+hosts = ["*.atlassian.net"]
+
+# A check can call these tools and no others.
+read = [
+    "atlassianUserInfo",
+    "getAccessibleAtlassianResources",
+    "searchJiraIssuesUsingJql",
+    "getJiraIssue",
+    "listJiraIssueComments",
+]
+
+instructions = """
+Call getAccessibleAtlassianResources once for the cloudId of the site. Then call searchJiraIssuesUsingJql with \
+"(assignee = currentUser() OR watcher = currentUser()) AND updated >= 'YYYY-MM-DD' ORDER BY updated DESC", with the \
+date of the start time. Read an issue with getJiraIssue, and its newest comments, when it is new or changed. An issue \
+that the user only watches is an item when a comment asks them for something.
+
+One item is one issue.
+- id: cloudId/KEY, such as 11111111-2222-3333-4444-555555555555/SHOP-12.
+- reference: the key such as SHOP-12.
+- place: the name of the project.
+- url: https://<site>.atlassian.net/browse/<key>.
+- people: everyone in the comments, with their account ID.
+- pull_requests: addresses from the description and the comments.
+"""
+
+recheck = """
+Call searchJiraIssuesUsingJql once with "key in (<key>, <key>)" and the keys of all items. An issue whose status is in the \
+category Done is finished.
+"""
+
+[reply]
+tool = "addOrEditJiraIssueComment"
+id_parts = ["cloud", "issue"]
+arguments = { cloudId = "{cloud}", issueIdOrKey = "{issue}", commentBody = "{text}" }

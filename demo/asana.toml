@@ -1,0 +1,20 @@
+label = "Asana"
+tag = "AS"
+color = "yellow"
+server = "claude.ai Asana"
+hosts = ["app.asana.com"]
+
+# A check can call these tools and no others.
+read = ["get_my_tasks", "get_task", "get_task_comments"]
+
+instructions = """
+Call get_my_tasks for what changed since the start time. Read the comments of every task that is new or changed.
+
+One item is one task.
+- id: the task ID.
+- place: the project name.
+"""
+
+[reply]
+tool = "add_comment"
+arguments = { task_id = "{id}", text = "{text}" }

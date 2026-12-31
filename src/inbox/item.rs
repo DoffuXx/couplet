@@ -153,6 +153,9 @@ pub struct Message {
 /// Claude's reading of an item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Triage {
+    /// What it is about, in a few words that other items can share, such as `Checkout`.
+    #[serde(default)]
+    pub topic: String,
     /// How soon it matters.
     pub urgency: Urgency,
     /// Why it needs the person.
@@ -178,6 +181,7 @@ pub struct Triage {
 impl Default for Triage {
     fn default() -> Self {
         Self {
+            topic: String::new(),
             urgency: Urgency::Today,
             why: String::new(),
             next_step: String::new(),
@@ -366,6 +370,12 @@ pub struct Session {
     /// What is not committed in its folder after its last turn, such as `3 files, +40 -2`.
     #[serde(default)]
     pub changes: String,
+    /// What the person wrote for Claude while it was closed. The next start hands it over.
+    #[serde(default)]
+    pub next_words: String,
+    /// The first message, when Couplet and not the person wrote it.
+    #[serde(default)]
+    pub opening: String,
 }
 
 /// What a session is doing.
@@ -399,6 +409,8 @@ impl Session {
             used_at: now,
             doing: String::new(),
             changes: String::new(),
+            next_words: String::new(),
+            opening: String::new(),
         }
     }
 
@@ -639,6 +651,14 @@ impl Item {
     /// Who has it while it waits. Empty when nobody is known.
     pub fn holder(&self) -> &str {
         if self.waits_on.is_empty() { &self.from } else { &self.waits_on }
+    }
+
+    /// Everybody else in it, as far as they have a name. Some are in here twice.
+    pub fn others(&self) -> impl Iterator<Item = &str> {
+        let people = self.people.iter().map(|person| person.name.as_str());
+        let writers = self.messages.iter().filter(|it| !it.mine).map(|it| it.from.as_str());
+        let names = [self.from.as_str(), self.holder()].into_iter().chain(people).chain(writers);
+        names.filter(|name| !name.trim().is_empty())
     }
 
     /// The short answers that are ready. They are for whoever asked, and for nobody else.

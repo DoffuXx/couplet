@@ -69,6 +69,8 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         people: join_people(&known.people, found.people),
         pull_requests: join_pulls(&known.pull_requests, found.pull_requests),
         triage: Triage {
+            // An item that changes its group with every check cannot be found again.
+            topic: or_known(known.triage.topic.clone(), &found.triage.topic),
             steps: join_steps(&known.triage.steps, &found.triage.steps),
             // The person knew the messages when they decided, but not the new ones.
             urgency: known.own_urgency.filter(|_| !has_news).unwrap_or(found.triage.urgency),

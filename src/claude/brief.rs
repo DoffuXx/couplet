@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use jiff::{Timestamp, ZonedDateTime};
 
 use crate::clock;
-use crate::inbox::{Item, Message, State};
+use crate::inbox::{Item, Kind, Message, State};
 use crate::text;
 
 /// Claude Code cuts what a hook says after 10,000 characters.
@@ -20,6 +20,9 @@ const REPLY_FENCE: &str = "```reply";
 /// with that warning, and their messages are quotes on top of it.
 pub fn render(item: &Item) -> String {
     let mut out = format!("{WARNING}\n\n# {}\n\n", heading(item));
+    if item.kind != Kind::Note {
+        let _ = writeln!(out, "- App: {}, where its ID is {}", item.source, item.external_id);
+    }
     for (name, value) in [
         ("Link", &item.url),
         ("Place", &item.place),
@@ -36,7 +39,8 @@ pub fn render(item: &Item) -> String {
     }
 
     let triage = &item.triage;
-    let next = item.next_step();
+    // Not what the inbox shows: that can be "Answer Claude in its session".
+    let next = &triage.next_step;
     if !triage.why.is_empty() || !next.is_empty() {
         let _ = writeln!(out, "\n## What is asked\n\n{}", triage.why);
     }
@@ -89,6 +93,7 @@ pub fn digest(item: &Item, now: &ZonedDateTime) -> String {
     for (name, value) in [
         ("Urgency", if item.needs_action() { urgency } else { "" }),
         ("App", &item.source),
+        ("Topic", &item.triage.topic),
         ("Place", &item.place),
         ("Status", &item.status),
         ("Due", &item.due),
@@ -187,7 +192,6 @@ fn quote(message: &Message) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inbox::Kind;
 
     fn message(second: i64, text: &str) -> Message {
         Message {

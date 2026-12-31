@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -670,7 +670,7 @@ fn the_command_line_goes_back_to_a_session() {
 
 #[test]
 fn apps_are_turned_off_and_added_from_the_inbox() {
-    let edit = "sed -i 's/My app/Mine/' \"$1\"";
+    let edit = "sed -i.old 's/My app/Mine/' \"$1\"";
     let Some(terminal) = Terminal::open_with_editor(120, 40, edit) else { return };
     terminal.press(&["I"]);
     terminal.sees("[x] clickup");
@@ -678,7 +678,7 @@ fn apps_are_turned_off_and_added_from_the_inbox() {
     terminal.sees("[ ] clickup");
     terminal.press(&["Enter"]);
     terminal.sees("[x] clickup");
-    terminal.press(&["j", "j", "j", "j", "Enter", "m", "i", "n", "e", "Enter"]);
+    terminal.press(&["j", "j", "j", "j", "j", "j", "j", "Enter", "m", "i", "n", "e", "Enter"]);
     terminal.sees("The new settings are in use");
     terminal.press(&["I"]);
     terminal.sees("[x] mine");
@@ -850,4 +850,129 @@ fn a_style_is_kept_only_after_a_look() {
     terminal.press(&["u"]);
     terminal.sees("Replies are written as before");
     assert!(!fs::read_to_string(&file).expect("the style").contains("- No greeting"));
+}
+
+#[test]
+fn a_skill_starts_the_session_of_an_item() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "s", "t", "i", "c", "k", "y", "Enter", "S"]);
+    terminal.sees("explain-to-client");
+    terminal.press(&["t", "e", "s", "t"]);
+    terminal.sees("❯ test-plan");
+    terminal.press(&["Enter"]);
+    terminal.wait("the session", |_| {
+        let output = terminal.tmux(&["capture-pane", "-p", "-J", "-t", "demo:1"]);
+        let link = "> /test-plan WEB-142 https://app.clickup.com/t/demo142";
+        String::from_utf8_lossy(&output.stdout).contains(link)
+    });
+}
+
+#[test]
+fn the_inbox_can_be_sorted_by_topic() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["#"]);
+    terminal.sees("Product photos  2");
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter"]);
+    terminal.press(&[":", "t", "o", "p", "i", "c", "Enter"]);
+    terminal.sees("about?");
+    terminal.press(&["p", "h", "o", "t", "Down", "Enter", "Escape"]);
+    terminal.sees("Product photos  3");
+    terminal.press(&["u"]);
+    terminal.sees("Product photos  2");
+    terminal.press(&["#"]);
+    terminal.sees("Can wait  1");
+    // The same item stays selected, or the next key would act on another one.
+    terminal.press(&["j", "j", "j", "#"]);
+    terminal.sees("it-support-desk messaged you");
+    terminal.press(&["#"]);
+    terminal.sees("it-support-desk messaged you");
+}
+
+#[test]
+fn undo_of_a_topic_keeps_the_news() {
+    let Some(terminal) = Terminal::open(150, 40) else { return };
+    terminal.press(&["j", ":"]);
+    terminal.press(&["topic"]);
+    terminal.press(&["Enter"]);
+    terminal.press(&["Acme"]);
+    terminal.press(&["Enter"]);
+    terminal.sees("Acme: WEB-142");
+    terminal.press(&["r"]);
+    terminal.sees("They moved the demo to 15:00");
+    terminal.press(&["u"]);
+    terminal.sees("Undone");
+    terminal.sees("They moved the demo to 15:00");
+}
+
+#[test]
+fn what_claude_gets_is_shown_word_for_word() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["P"]);
+    terminal.sees("Then tell me the next step and wait for me.");
+    terminal.sees("# WEB-138 · Product photos load too late");
+}
+
+/// Runs a command of the app outside of the demo, with the settings in `home`.
+fn run(home: &Path, args: &[&str]) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_couplet"));
+    // Without a `PATH`, no real `claude` can answer.
+    command.env("COUPLET_HOME", home).env("PATH", "").env_remove("COUPLET_PROFILE").args(args);
+    let output = command.stdin(Stdio::null()).output().expect("couplet runs");
+    [output.stdout, output.stderr].map(|it| String::from_utf8_lossy(&it).into_owned()).concat()
+}
+
+#[test]
+fn every_profile_has_an_inbox_of_its_own() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let home = dir.path();
+    let says = run(home, &["-p", "desk", "list"]);
+    assert!(says.contains("There is no profile `desk`"), "{says}");
+    run(home, &["profile", "new", "desk"]);
+    run(home, &["-p", "desk", "add", "Only here"]);
+    assert!(run(home, &["list", "--profile", "desk"]).contains("Only here"));
+    assert!(!run(home, &["list"]).contains("Only here"));
+    let list = run(home, &["-p", "desk", "profile"]);
+    assert!(list.contains("* desk") && list.contains("  (no profile)"), "{list}");
+    assert!(run(home, &["profile", "new", "desk"]).contains("already"));
+
+    // The shell can complete its name.
+    let mut shell = Command::new(env!("CARGO_BIN_EXE_couplet"));
+    shell.env("COUPLET_HOME", home).env("COMPLETE", "bash").env("_CLAP_COMPLETE_INDEX", "2");
+    let output = shell.args(["--", "couplet", "-p", "de"]).output().expect("couplet runs");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "desk");
+}
+
+#[test]
+fn the_first_start_asks_for_apps_and_prompts() {
+    let Some(terminal) = Terminal::open(120, 50) else { return };
+    let app = env!("CARGO_BIN_EXE_couplet");
+    let home = terminal.dir.path().join("own");
+    let programs = terminal.dir.path().join("programs");
+    fs::create_dir(&programs).expect("a folder");
+    let claude = programs.join("claude");
+    fs::write(&claude, format!("#!/bin/sh\nexec '{app}' demo-claude -- \"$@\"\n")).expect("claude");
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).expect("executable");
+    // A shell can set its own `PATH` when it starts, so this one comes last.
+    let path = format!("PATH='{}':\"$PATH\"", programs.display());
+    let start = format!("exec env {path} COUPLET_HOME='{}' '{app}'", home.display());
+    let start = ["respawn-window", "-k", "-t", "demo:0", &start];
+    terminal.tmux(&start);
+
+    terminal.sees("1 of 2. Which apps should Couplet read?");
+    terminal.sees("[x] Slack");
+    terminal.press(&["?", "2", "Enter"]);
+    terminal.sees("posts with slack_send_message, each time after you agree");
+    terminal.press(&["3", "Enter"]);
+    terminal.sees("[ ] Circleback");
+    terminal.press(&["Enter"]);
+    terminal.sees("2 of 2. What should Claude be told?");
+    // The editor of this test writes other words.
+    terminal.press(&["8", "Enter"]);
+    terminal.sees("session    yours");
+    terminal.press(&["Enter"]);
+    terminal.sees("Press r and Claude reads");
+    let settings = fs::read_to_string(home.join("config.toml")).expect("settings");
+    assert!(settings.contains(r#"sources = ["clickup", "slack"]"#), "{settings}");
+    let prompts = fs::read_dir(home.join("prompts")).expect("a folder").count();
+    assert_eq!(prompts, 1, "a prompt that stays built in has no file");
 }

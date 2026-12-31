@@ -1,0 +1,38 @@
+# Linear, through the connector you add at claude.ai/customize/connectors.
+# It only reads for now. Linear renamed its tools in December 2026, so both names stand here.
+
+label = "Linear"
+tag = "LI"
+icon = "\U000f0516" # nf-md-vector_line
+color = "blue"
+server = "claude.ai Linear"
+hosts = ["linear.app"]
+
+# A check can call these tools and no others.
+read = [
+    "ListIssues",
+    "RetrieveEntities",
+    "GetCurrentUser",
+    "DescribeEntityTypes",
+    "list_issues",
+    "get_issue",
+    "list_comments",
+]
+
+instructions = """
+Find the issues that are assigned to the user, or where somebody mentions them, and that changed since the start time. \
+Use ListIssues with view "User" and a filter on updatedAt, or list_issues with assignee "me", whichever of the two \
+you have. Then read the comments of what is new or changed, with RetrieveEntities or list_comments.
+
+One item is one issue.
+- id: the identifier such as ENG-42.
+- reference: the same identifier.
+- place: the project, or the team when there is none.
+- people: everyone in the comments, with their user ID.
+- pull_requests: addresses from the attachments, the description and the comments.
+"""
+
+recheck = """
+Read all items with one call of RetrieveEntities (type "Issue", at most 10), or each one with get_issue. An issue that is \
+archived or canceled is finished too.
+"""

@@ -55,8 +55,10 @@ timeout = "5m"
 # CLAUDE_CONFIG_DIR = "~/.claude-work"
 
 [check]
-# Files in connectors/, without ".toml". Add your own there. "gmail" is built in too.
-sources = ["clickup", "slack", "circleback"]
+# The apps to read. `couplet init` puts those here that Claude Code is connected to. "clickup", "slack",
+# "circleback", "gmail", "github", "linear" and "jira" are built in. Any other one is a file in connectors/, without ".toml", and
+# `couplet app asana` lets Claude write it.
+sources = []
 
 # Automatic checks use your Claude limits without a key press, so they are off.
 # Remove the "#" to turn them on.
@@ -80,12 +82,18 @@ finished = [
 # Where a session opens: "auto", "right", "below" or "window".
 open = "auto"
 
-# Keys of your own, next to the built-in ones. The README lists the names.
+# Keys of your own, next to the built-in ones. docs/SETTINGS.md lists the names.
 # [keys]
 # "ctrl+n" = "down"
 # "c" = "check"
 
-# Lets ClickUp or Circleback ring a doorbell that starts a check. See the README.
+# Every person and every topic gets a colour the first time it shows up, and keeps it. Choose another
+# one here: red, green, yellow, blue, purple, aqua, orange or gray. "Sam" is enough for "Sam Rivera".
+# [colors]
+# "Sam Rivera" = "purple"
+# "Checkout" = "yellow"
+
+# Lets ClickUp or Circleback ring a doorbell that starts a check. See docs/DAILY.md.
 # [webhook]
 # listen = "127.0.0.1:8787"
 # secret = "make one with: openssl rand -hex 24"

@@ -3,12 +3,15 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
+
+use crate::paths::Paths;
 
 /// A terminal inbox for work that needs you.
 ///
 /// Without a command, the inbox opens.
 #[derive(Debug, Parser)]
-#[command(version, about, disable_help_subcommand = true, args_conflicts_with_subcommands = true)]
+#[command(version, about, disable_help_subcommand = true)]
 pub struct Cli {
     /// Close the inbox as soon as a session was opened. Made for a tmux popup.
     #[arg(long)]
@@ -20,12 +23,32 @@ pub struct Cli {
     /// Go straight back to the session that you used last
     #[arg(short = 'c', long = "continue")]
     pub go_on: bool,
+    /// Use the settings and the inbox of this profile
+    #[arg(short, long, value_name = "NAME", global = true, add = ArgValueCandidates::new(profiles))]
+    pub profile: Option<String>,
     /// What to do instead of opening the inbox.
     #[command(subcommand)]
     pub command: Option<Command>,
 }
 
+/// The names of the profiles, for the shell to complete.
+fn profiles() -> Vec<CompletionCandidate> {
+    let names = Paths::base().map(|paths| paths.profiles()).unwrap_or_default();
+    names.into_iter().filter_map(|paths| paths.profile).map(CompletionCandidate::new).collect()
+}
+
 impl Cli {
+    /// The flag of the inbox that was given together with a command, where it means nothing.
+    pub fn stray_flag(&self) -> Option<&'static str> {
+        let flags = [
+            ("--popup", self.popup),
+            ("--resume", self.resume.is_some()),
+            ("--continue", self.go_on),
+        ];
+        let stray = flags.into_iter().find(|(_, is_given)| *is_given);
+        stray.filter(|_| self.command.is_some()).map(|(flag, _)| flag)
+    }
+
     /// Where the inbox opens.
     pub fn start(&self) -> Start {
         match (&self.resume, self.go_on) {
@@ -59,6 +82,18 @@ pub enum Command {
     Init,
     /// Look for everything the app needs, and say what is missing
     Doctor,
+    /// Let Claude write the file for an app that Couplet does not know yet, such as Asana
+    App {
+        /// The app, as `claude mcp list` names it.
+        #[arg(required = true)]
+        name: Vec<String>,
+    },
+    /// List the profiles, or make and share one. Each has settings and an inbox of its own
+    Profile {
+        /// What to do instead of listing them.
+        #[command(subcommand)]
+        action: Option<ProfileAction>,
+    },
     /// Read your apps once and say what is new
     Check,
     /// Keep the inbox up to date while it is closed
@@ -93,6 +128,8 @@ pub enum Command {
     Done(ItemArgs),
     /// Let Claude prepare an item in the background, the same as `b`
     Prepare(ItemArgs),
+    /// Print what Claude gets about an item, word for word, the same as `P`
+    Prompt(ItemArgs),
     /// Tell the open session of an item the next thing, the same as `T`
     Tell(TellArgs),
     /// Runs the session of one item inside its pane
@@ -107,6 +144,24 @@ pub enum Command {
         /// The flags that `claude` would get.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+}
+
+/// What `couplet profile` can do.
+#[derive(Debug, Subcommand)]
+pub enum ProfileAction {
+    /// Make a profile, empty or from a folder that somebody shared
+    New {
+        /// Its name.
+        name: String,
+        /// A folder that `couplet profile share` wrote.
+        #[arg(long, value_name = "FOLDER")]
+        from: Option<PathBuf>,
+    },
+    /// Write apps, prompts and statuses into a folder, for others. Nothing about you goes in
+    Share {
+        /// A new folder.
+        folder: PathBuf,
     },
 }
 
@@ -127,7 +182,7 @@ pub struct AddArgs {
     /// A link that belongs to it.
     #[arg(long, value_name = "LINK")]
     pub url: Option<String>,
-    /// Read items as JSON from stdin. The README lists the fields.
+    /// Read items as JSON from stdin. docs/CONNECTORS.md lists the fields.
     #[arg(long, conflicts_with_all = ["title", "url"])]
     pub json: bool,
 }
@@ -201,6 +256,9 @@ pub enum Hook {
         /// Where the inbox is.
         #[arg(long)]
         data_dir: PathBuf,
+        /// Where its settings are. Missing in a session from before there were profiles.
+        #[arg(long)]
+        config_dir: Option<PathBuf>,
     },
 }
 

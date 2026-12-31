@@ -33,9 +33,20 @@ pub struct ReplyRules {
     /// Words that can notify a whole channel, so the person is warned about them.
     #[serde(default)]
     pub broadcasts: Vec<String>,
+    /// Every `@` word reaches somebody in this app, so one that nobody in the conversation has
+    /// is refused. Names have no spaces there.
+    #[serde(default)]
+    pub only_known_mentions: bool,
+    /// Arguments that the app wants as a number, such as the number of an issue.
+    #[serde(default)]
+    pub numbers: Vec<String>,
     /// Arguments of the tool. `{text}` is the reply, `{id}` the item's ID in the app, and
     /// `{name}` one of its parts. With `{name?}`, a missing part leaves the argument out.
     pub arguments: BTreeMap<String, Value>,
+    /// What the file itself adds to every reply, in words. Whoever sends one has to see it,
+    /// because it can be another address.
+    #[serde(skip)]
+    pub added: Vec<String>,
 }
 
 /// Marks the start and the end of a name in [`OutgoingReply::preview`]. Both take no
@@ -61,16 +72,41 @@ pub struct OutgoingReply {
     pub is_for_everyone: bool,
     /// It lands in a thread of a channel.
     pub is_in_thread: bool,
+    /// What the app file adds, see [`ReplyRules::added`].
+    pub added: Vec<String>,
 }
 
 impl ReplyRules {
-    /// Checks that the reply's text goes somewhere.
+    /// Checks that the reply's text goes somewhere, and that this is the place of the item.
     pub(super) fn validate(&self) -> Result<(), String> {
-        let has_text = self
-            .arguments
-            .values()
-            .any(|value| value.as_str().is_some_and(|value| value.contains("{text}")));
-        if has_text { Ok(()) } else { Err("reply.arguments needs one value with {text}".into()) }
+        let has = |name: &str| {
+            let mut texts = self.arguments.values().filter_map(Value::as_str);
+            texts.any(|value| {
+                [format!("{{{name}}}"), format!("{{{name}?}}")].iter().any(|it| value.contains(it))
+            })
+        };
+        if !has("text") {
+            return Err("reply.arguments needs one value with {text}".into());
+        }
+        // The dialog shows the ID, so the reply has to go there and nowhere else.
+        let missing = self.id_parts.iter().find(|part| !has(part));
+        if !has("id") && (self.id_parts.is_empty() || missing.is_some()) {
+            let part = missing.map_or("id", String::as_str);
+            return Err(format!(
+                "reply.arguments needs one value with {{{part}}}, the place of the item"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The arguments that are more than what the item and the person say.
+    pub(super) fn find_added(&self) -> Vec<String> {
+        let is_filled_in = |value: &Value| {
+            let name = value.as_str().and_then(|it| it.strip_prefix('{')?.strip_suffix('}'));
+            name.is_some_and(|name| !name.contains(['{', '}']))
+        };
+        let added = self.arguments.iter().filter(|(_, value)| !is_filled_in(value));
+        added.map(|(name, value)| crate::text::single_line(&format!("{name} = {value}"))).collect()
     }
 
     /// Builds the call for a text. Says why when the reply would land in the wrong place
@@ -92,6 +128,14 @@ impl ReplyRules {
             broadcasts.iter().any(|word| word.strip_prefix('@') == Some(first))
         };
         plain_mentions.retain(|name| !is_broadcast(name));
+        if self.only_known_mentions
+            && let Some(name) = plain_mentions.first()
+        {
+            return Err(format!(
+                "@{name} can reach somebody who is not in this conversation. Press e and take the @ \
+                 away"
+            ));
+        }
 
         let mut arguments = Map::new();
         let (mut is_outside_thread, mut has_thread) = (false, false);
@@ -104,7 +148,12 @@ impl ReplyRules {
                     };
                     // Only the place of a thread can be missing.
                     has_thread |= template.contains("?}");
-                    Value::String(value)
+                    if self.numbers.contains(name) {
+                        let number = value.parse::<u64>();
+                        number.map_err(|_| format!("`{name}` has to be a number"))?.into()
+                    } else {
+                        Value::String(value)
+                    }
                 }
                 fixed => fixed.clone(),
             };
@@ -121,6 +170,7 @@ impl ReplyRules {
             broadcasts,
             is_for_everyone: is_outside_thread && !is_direct,
             is_in_thread: has_thread && !is_direct,
+            added: self.added.clone(),
         })
     }
 
@@ -172,10 +222,10 @@ impl ReplyRules {
             let starts_word = !rest[..at].ends_with(|c: char| c.is_alphanumeric());
             linked.add(&rest[..at]);
             let after = &rest[at + 1..];
-            let person = by_length
-                .iter()
-                .find(|person| names(after, &person.name))
-                .filter(|person| can_be_linked(person, people) && !goes_on(after, &person.name));
+            let person =
+                by_length.iter().find(|person| names(after, &person.name)).filter(|person| {
+                    can_be_linked(person, people) && !self.goes_on(after, &person.name)
+                });
             if let Some(person) = person.filter(|_| starts_word) {
                 let link = mention.replace("{name}", &person.name).replace("{id}", &person.id);
                 linked.body.push_str(&link);
@@ -197,6 +247,17 @@ impl ReplyRules {
         }
         linked.add(rest);
         linked
+    }
+}
+
+impl ReplyRules {
+    /// Whether a text goes on after a name, so that somebody else could be meant.
+    fn goes_on(&self, text: &str, name: &str) -> bool {
+        if self.only_known_mentions {
+            // A name without spaces ends at the first one.
+            return text[name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-');
+        }
+        goes_on(text, name)
     }
 }
 
@@ -300,6 +361,24 @@ mod tests {
             people: vec![person("Sam", "1"), person("Sam Lee", "2"), person("Zoé", "3")],
             ..Item::new("clickup", "abc", "Header", Kind::Mention, Timestamp::UNIX_EPOCH)
         }
+    }
+
+    #[test]
+    fn github_mentions_only_whoever_is_there() {
+        let person = |name: &str| Person { name: name.into(), id: name.into() };
+        let item =
+            Item { people: vec![person("mina-p")], external_id: "octo/shop/12".into(), ..item() };
+        let rules = rules("github");
+        let reply = rules.prepare(&item, "@mina-p can you look?").expect("reply");
+        assert_eq!(
+            Value::Object(reply.arguments),
+            json!({ "owner": "octo", "repo": "shop", "issue_number": 12, "body": "@mina-p can you look?" })
+        );
+        assert_eq!(reply.notifies, [person("mina-p")]);
+        for text in ["@sam look", "@mina-p-2, look", "@mina"] {
+            assert!(rules.prepare(&item, text).is_err(), "{text}");
+        }
+        assert!(rules.prepare(&item, "write to sam@example.com").is_ok());
     }
 
     #[test]

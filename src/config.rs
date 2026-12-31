@@ -9,6 +9,7 @@ use jiff::civil::Time;
 use serde::{Deserialize, Deserializer, de};
 
 use crate::clock::{Hours, parse_duration};
+use crate::connector::Accent;
 use crate::error::{AtPath, Error, Result, toml_mistake};
 use crate::inbox::Item;
 use crate::paths::{create_private_dir, create_private_file};
@@ -60,6 +61,8 @@ pub struct Config {
     pub notify: bool,
     /// Keys of the person's own, and the names of what they do.
     pub keys: BTreeMap<String, String>,
+    /// Colours that the person chose for people and topics. The others get one by their name.
+    pub colors: BTreeMap<String, Accent>,
     /// Lets other apps ring the doorbell. Off when missing.
     pub webhook: Option<WebhookConfig>,
     /// Folders that work can happen in.
@@ -280,6 +283,7 @@ impl Default for Config {
             send: true,
             notify: true,
             keys: BTreeMap::new(),
+            colors: BTreeMap::new(),
             webhook: None,
             projects: Vec::new(),
         }
@@ -310,7 +314,7 @@ impl Default for ClaudeConfig {
 impl Default for CheckConfig {
     fn default() -> Self {
         Self {
-            sources: ["clickup", "slack", "circleback"].map(String::from).to_vec(),
+            sources: Vec::new(),
             every: None,
             during: None,
             max_per_day: 20,
@@ -321,6 +325,17 @@ impl Default for CheckConfig {
 }
 
 impl Config {
+    /// The colour that the person chose for a name. `Sam` is enough for `Sam Rivera`.
+    pub fn own_color(&self, name: &str) -> Option<Accent> {
+        let is_named = |wanted: &str| {
+            self.colors
+                .iter()
+                .find(|(own, _)| own.trim().to_lowercase() == wanted.to_lowercase())
+                .map(|(_, color)| *color)
+        };
+        is_named(name.trim()).or_else(|| is_named(name.split_whitespace().next()?))
+    }
+
     /// Reads the file. A missing file means defaults.
     pub fn load(file: &Path) -> Result<Self> {
         let text = match fs::read_to_string(file) {

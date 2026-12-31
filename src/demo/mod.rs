@@ -33,6 +33,13 @@ pub use claude::play as play_claude;
 const GH_ANSWER: &str = r#"{"title": "Open the menu above the header", "state": "OPEN",
     "reviewDecision": "APPROVED", "isDraft": false, "statusCheckRollup": []}"#;
 
+/// Skills that the made-up person has.
+const SKILLS: [(&str, &str); 3] = [
+    ("code-review", "Reviews a change for bugs, speed and safety"),
+    ("test-plan", "Writes the steps to test a change by hand"),
+    ("explain-to-client", "Says what a change means in words for a client"),
+];
+
 /// Opens the inbox with made-up data in a folder of its own, and removes it afterwards.
 pub fn run() -> Result<ExitCode> {
     let home = std::env::temp_dir().join(format!("couplet-demo-{}", uuid::Uuid::new_v4().simple()));
@@ -80,10 +87,19 @@ fn furnish(home: &Path) -> Result<()> {
     let claude = bin.join("claude");
     script(&claude, &format!("exec '{}' demo-claude -- \"$@\"", quoted(&program)))?;
     script(&bin.join("gh"), &format!("cat <<'END'\n{GH_ANSWER}\nEND"))?;
+    // The person's own conversations and skills have no place in made-up work.
+    let own = home.join("claude");
+    for (name, about) in SKILLS {
+        let dir = own.join("skills").join(name);
+        create_private_dir(&dir)?;
+        let file = dir.join("SKILL.md");
+        fs::write(&file, format!("---\ndescription: {about}\n---\n")).at(&file)?;
+    }
     let config = format!(
-        "notify = false\n[claude]\ncommand = {}\n[[project]]\nname = 'bike-shop'\npath = {}\n\
-         match = ['WEB-', '#bike-shop']\n",
+        "notify = false\n[check]\nsources = ['clickup', 'slack', 'circleback']\n[claude]\ncommand = {}\n[claude.env]\nCLAUDE_CONFIG_DIR = {}\n\
+         [[project]]\nname = 'bike-shop'\npath = {}\nmatch = ['WEB-', '#bike-shop']\n",
         in_toml(&claude),
+        in_toml(&own),
         in_toml(&shop)
     );
     let paths = Paths::inside(home);

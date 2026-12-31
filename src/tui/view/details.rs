@@ -9,7 +9,6 @@ use unicode_width::UnicodeWidthStr;
 use super::{draw_more, wrap};
 use crate::claude::ListedSession;
 use crate::clock;
-use crate::connector::Accent;
 use crate::inbox::{Draft, DraftOrigin, Item, Kind, Message, Session, SessionStatus, State};
 use crate::text::clip;
 use crate::tui::app::{App, Jump};
@@ -120,7 +119,7 @@ impl<'a> Page<'a> {
             "" => String::new(),
             due => format!("{}due {due}", icons::before(theme.icons.due)),
         };
-        let about = [&item.place, &item.status, &due]
+        let about = [&item.place, &item.status, &due, &item.triage.topic]
             .into_iter()
             .filter(|text| !text.is_empty())
             .fold(String::new(), |line, text| line + " · " + text);
@@ -131,15 +130,20 @@ impl<'a> Page<'a> {
 
         if !item.from.is_empty() {
             let now = self.app.now.timestamp();
-            let who = match item.messages.last() {
-                Some(last) if last.mine => format!("You wrote last, {}", clock::ago(last.at, now)),
+            let mark = Span::styled(icons::before(theme.icons.conversation), theme.faint());
+            match item.messages.last() {
+                Some(last) if last.mine => {
+                    let who = format!("You wrote last, {}", clock::ago(last.at, now));
+                    self.text(&who, vec![mark], theme.muted());
+                }
                 _ => {
                     let when = clock::ago(item.active_at, now);
-                    format!("{} {}, {when}", item.from, item.kind.label())
+                    let does = format!("{}, {when}", item.kind.label());
+                    let from = clip(&item.from, self.width / 2);
+                    let name = Span::styled(format!("{from} "), self.app.name_style(&item.from));
+                    self.text(&does, vec![mark, name], theme.muted());
                 }
-            };
-            let mark = Span::styled(icons::before(theme.icons.conversation), theme.faint());
-            self.text(&who, vec![mark], theme.muted());
+            }
         }
 
         let now = self.app.now.timestamp();
@@ -347,7 +351,7 @@ impl<'a> Page<'a> {
         let (who, style) = if message.mine {
             ("You", theme.good())
         } else {
-            (message.from.as_str(), theme.tag(Accent::Blue))
+            (message.from.as_str(), self.app.name_style(&message.from))
         };
         let mut spans = vec![
             Span::styled(who.to_owned(), style),

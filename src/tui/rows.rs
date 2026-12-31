@@ -11,6 +11,8 @@ use crate::inbox::{Item, SessionStatus, State, Urgency};
 pub enum Row {
     /// A title between the entries.
     Section(String),
+    /// What this many entries below it are about. They stay in their section.
+    Topic(String, usize),
     /// An item.
     Item(usize),
     /// A session that this app did not start.
@@ -24,6 +26,8 @@ pub struct View {
     pub since: Option<Timestamp>,
     /// The other way round in each section.
     pub is_reversed: bool,
+    /// The sections of the inbox say what the items are about, and not how soon they matter.
+    pub is_by_topic: bool,
 }
 
 impl View {
@@ -39,6 +43,12 @@ impl View {
         }
     }
 }
+
+/// The section of an item in the inbox that has no topic.
+pub const NO_TOPIC: &str = "Everything else";
+
+/// The section in Waiting for items that nobody is known to have.
+pub const NOBODY: &str = "Their turn";
 
 /// The entries of a tab, with section titles.
 pub fn rows(
@@ -64,14 +74,23 @@ pub fn rows(
         })
         .collect();
     entries.sort_unstable();
+    if tab == Tab::Inbox && view.is_by_topic {
+        return by_topic(items, entries.into_iter().map(|(.., index)| index));
+    }
 
     let mut rows = Vec::new();
-    for (_, section, _, index) in entries {
-        push_section(&mut rows, section);
-        rows.push(Row::Item(index));
+    for part in entries.chunk_by(|(one, ..), (other, ..)| one == other) {
+        rows.push(Row::Section(part[0].1.to_owned()));
+        let part = part.iter().map(|(.., index)| *index);
+        // Everywhere else, the order says something of its own.
+        if tab == Tab::Inbox {
+            push_by_topic(&mut rows, items, part);
+        } else {
+            rows.extend(part.map(Row::Item));
+        }
     }
     if tab == Tab::Sessions && !others.is_empty() {
-        push_section(&mut rows, "Elsewhere on this machine");
+        rows.push(Row::Section("Elsewhere on this machine".to_owned()));
         rows.extend((0..others.len()).map(Row::Other));
     }
     rows
@@ -86,8 +105,12 @@ pub fn search(items: &[Item], words: &str) -> Vec<Row> {
         .enumerate()
         .filter_map(|(index, item)| {
             let name = format!("{} {}", item.reference, item.title).to_lowercase();
-            let rest = format!("{} {} {} {}", item.source, item.place, item.from, item.triage.why)
-                .to_lowercase();
+            let triage = &item.triage;
+            let rest = format!(
+                "{} {} {} {} {}",
+                item.source, item.place, item.from, triage.topic, triage.why
+            )
+            .to_lowercase();
             let in_messages = |word: &String| {
                 item.messages.iter().any(|message| message.text.to_lowercase().contains(word))
             };
@@ -127,7 +150,7 @@ pub fn belongs(item: &Item, tab: Tab) -> bool {
 }
 
 /// The section of an item, and the section's place in the list.
-fn section(item: &Item, tab: Tab, now: &ZonedDateTime) -> (usize, &'static str) {
+pub fn section(item: &Item, tab: Tab, now: &ZonedDateTime) -> (usize, &'static str) {
     match tab {
         Tab::Inbox if item.session_asks_you() => (0, "Claude asks you"),
         Tab::Inbox if !item.needs_me => (5, "Good to know"),
@@ -138,7 +161,7 @@ fn section(item: &Item, tab: Tab, now: &ZonedDateTime) -> (usize, &'static str) 
             Urgency::Now | Urgency::Today => (3, "Today"),
         },
         // Those that nobody is known for come after everybody else.
-        Tab::Waiting => (usize::MAX, "Their turn"),
+        Tab::Waiting => (usize::MAX, NOBODY),
         Tab::Later => (0, "Comes back"),
         Tab::Done => match item.state {
             State::Done { at } if is_today(at, now) => (0, "Finished today"),
@@ -190,14 +213,60 @@ fn holders(items: &[Item]) -> Vec<&str> {
     names
 }
 
-fn push_section(rows: &mut Vec<Row>, title: &str) {
-    let current = rows.iter().rev().find_map(|row| match row {
-        Row::Section(title) => Some(title.as_str()),
-        _ => None,
-    });
-    if current != Some(title) {
-        rows.push(Row::Section(title.to_owned()));
+/// Puts the items of a section below each other when they are about the same thing. A group
+/// stands where its first item would. One that is alone needs no heading.
+fn push_by_topic(rows: &mut Vec<Row>, items: &[Item], part: impl Iterator<Item = usize>) {
+    for (topic, group) in groups(items, part) {
+        if group.len() > 1 && !topic.is_empty() {
+            rows.push(Row::Topic(topic.to_owned(), group.len()));
+        }
+        rows.extend(group.into_iter().map(Row::Item));
     }
+}
+
+/// The whole inbox with a section for each topic, the one with the most urgent item first.
+fn by_topic(items: &[Item], sorted: impl Iterator<Item = usize>) -> Vec<Row> {
+    let (named, rest): (Vec<_>, Vec<_>) =
+        groups(items, sorted).into_iter().partition(|(topic, _)| !topic.is_empty());
+    let rest: Vec<_> = rest.into_iter().flat_map(|(_, group)| group).collect();
+    let rest = (!rest.is_empty()).then_some((NO_TOPIC, rest));
+    let mut rows = Vec::new();
+    for (title, group) in named.into_iter().chain(rest) {
+        rows.push(Row::Section(title.to_owned()));
+        rows.extend(group.into_iter().map(Row::Item));
+    }
+    rows
+}
+
+/// Items by topic, in the order of the first one of each. One without a topic is alone.
+fn groups(items: &[Item], part: impl Iterator<Item = usize>) -> Vec<(&str, Vec<usize>)> {
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    for index in part {
+        let topic = items[index].triage.topic.as_str();
+        match groups.iter_mut().find(|(name, _)| !topic.is_empty() && is_same_topic(name, topic)) {
+            Some((_, group)) => group.push(index),
+            None => groups.push((topic, vec![index])),
+        }
+    }
+    groups
+}
+
+/// Every topic in use, the one with the most items first.
+pub fn topics(items: &[Item]) -> Vec<&str> {
+    let mut topics: Vec<(usize, &str)> = Vec::new();
+    for item in items.iter().filter(|item| !item.is_done() && !item.triage.topic.is_empty()) {
+        match topics.iter_mut().find(|(_, topic)| is_same_topic(topic, &item.triage.topic)) {
+            Some((count, _)) => *count += 1,
+            None => topics.push((1, &item.triage.topic)),
+        }
+    }
+    topics.sort_by_key(|(count, topic)| (std::cmp::Reverse(*count), *topic));
+    topics.into_iter().map(|(_, topic)| topic).collect()
+}
+
+/// Claude does not always write a topic the same way twice.
+fn is_same_topic(one: &str, other: &str) -> bool {
+    one.to_lowercase() == other.to_lowercase()
 }
 
 #[cfg(test)]
@@ -245,15 +314,63 @@ mod tests {
     }
 
     #[test]
+    fn items_about_the_same_thing_stand_together() {
+        let about = |title: &str, second, urgency, topic: &str| {
+            let mut item = item(title, second, urgency);
+            item.triage.topic = topic.into();
+            item
+        };
+        let items = [
+            about("a", 9, Urgency::Today, "Checkout"),
+            about("b", 8, Urgency::Today, "Photos"),
+            about("c", 7, Urgency::Today, "checkout"),
+            about("d", 6, Urgency::Today, ""),
+            about("e", 5, Urgency::Today, ""),
+            about("f", 1, Urgency::Now, "Checkout"),
+        ];
+        let now = "2026-03-02T09:00[UTC]".parse().expect("time");
+        assert_eq!(
+            rows(&items, &[], Tab::Inbox, View::default(), &now),
+            [
+                heading("Now"),
+                Row::Item(5),
+                heading("Today"),
+                Row::Topic("Checkout".into(), 2),
+                Row::Item(0),
+                Row::Item(2),
+                Row::Item(1),
+                Row::Item(3),
+                Row::Item(4),
+            ]
+        );
+        assert_eq!(topics(&items), ["Checkout", "Photos"]);
+        let view = View { is_by_topic: true, ..View::default() };
+        assert_eq!(
+            rows(&items, &[], Tab::Inbox, view, &now),
+            [
+                heading("Checkout"),
+                Row::Item(5),
+                Row::Item(0),
+                Row::Item(2),
+                heading("Photos"),
+                Row::Item(1),
+                heading("Everything else"),
+                Row::Item(3),
+                Row::Item(4),
+            ]
+        );
+    }
+
+    #[test]
     fn a_view_shows_only_news_or_the_oldest_first() {
         let at = |second| Timestamp::from_second(second).ok();
         let mut items = [item("a", 1, Urgency::Today), item("b", 5, Urgency::Today)];
         items[1].arrived_at = at(50);
         let now = "2026-03-02T09:00[UTC]".parse().expect("time");
         let list = |view| rows(&items, &[], Tab::Inbox, view, &now);
-        let news = View { since: at(40), is_reversed: false };
+        let news = View { since: at(40), ..View::default() };
         assert_eq!(list(news), [heading("Today"), Row::Item(1)]);
-        let oldest = View { since: None, is_reversed: true };
+        let oldest = View { is_reversed: true, ..View::default() };
         assert_eq!(list(oldest), [heading("Today"), Row::Item(0), Row::Item(1)]);
         assert_eq!(oldest.order_in(Tab::Inbox), "Oldest first");
         assert_eq!(oldest.order_in(Tab::Waiting), "Newest first");

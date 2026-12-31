@@ -80,7 +80,7 @@ impl App {
     /// What a row stands for. Nothing for a heading.
     pub(super) fn target(&self, row: usize) -> Option<Target> {
         match self.rows.get(row)? {
-            Row::Section(_) => None,
+            Row::Section(_) | Row::Topic(..) => None,
             Row::Item(index) => Some(Target::Item(self.items[*index].id)),
             Row::Other(index) => Some(Target::Other(self.others[*index].session_id.clone())),
         }
@@ -159,7 +159,7 @@ impl App {
     }
 
     pub(super) fn move_selection(&mut self, step: isize) {
-        let is_entry = |row: &Row| !matches!(row, Row::Section(_));
+        let is_entry = |row: &Row| !matches!(row, Row::Section(_) | Row::Topic(..));
         let places: Vec<_> =
             (0..self.rows.len()).filter(|row| is_entry(&self.rows[*row])).collect();
         let at = self.place().and_then(|row| places.iter().position(|place| *place == row));
@@ -171,7 +171,8 @@ impl App {
 
     /// Goes to the first entry of the section before or after this one.
     pub(super) fn move_section(&mut self, step: isize) {
-        let is_first = |row: &usize| *row > 0 && matches!(self.rows[row - 1], Row::Section(_));
+        let is_heading = |row: usize| matches!(self.rows[row], Row::Section(_) | Row::Topic(..));
+        let is_first = |row: &usize| *row > 0 && !is_heading(*row) && is_heading(row - 1);
         let starts: Vec<_> = (0..self.rows.len()).filter(is_first).collect();
         let place = self.place().unwrap_or(0);
         let next = if step < 0 {

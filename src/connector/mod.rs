@@ -18,11 +18,14 @@ use crate::error::{AtPath, Error, Result, toml_mistake};
 pub use reply::{MENTION, OutgoingReply, ReplyRules};
 
 /// Connector files that ship with the app.
-const BUILT_IN: [(&str, &str); 4] = [
+const BUILT_IN: [(&str, &str); 7] = [
     ("clickup", include_str!("../../connectors/clickup.toml")),
     ("slack", include_str!("../../connectors/slack.toml")),
     ("circleback", include_str!("../../connectors/circleback.toml")),
     ("gmail", include_str!("../../connectors/gmail.toml")),
+    ("github", include_str!("../../connectors/github.toml")),
+    ("linear", include_str!("../../connectors/linear.toml")),
+    ("jira", include_str!("../../connectors/jira.toml")),
 ];
 
 /// The file that a new app starts from.
@@ -62,6 +65,9 @@ pub struct Connector {
     pub color: Accent,
     /// Name of the MCP server, as `claude mcp list` prints it.
     pub server: String,
+    /// The name that the server has on this machine, when it is another one.
+    #[serde(skip)]
+    pub goes_by: Option<String>,
     /// Hosts that links may point to. `*.` allows subdomains.
     pub hosts: Vec<String>,
     /// Tools a check may call.
@@ -80,7 +86,7 @@ fn default_recheck() -> String {
 }
 
 /// Colours a connector can pick. The theme decides how they look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
     Red,
@@ -124,6 +130,23 @@ impl From<ReadToolForm> for ReadTool {
 }
 
 impl ReadTool {
+    /// The tool with its limits: `execute (only with operator list or query)`.
+    pub fn in_words(&self) -> String {
+        let limits: Vec<_> = self
+            .only
+            .iter()
+            .map(|(name, values)| {
+                let values: Vec<_> =
+                    values.iter().map(|it| it.to_string().replace('"', "")).collect();
+                format!("{name} {}", values.join(" or "))
+            })
+            .collect();
+        match limits.as_slice() {
+            [] => self.tool.clone(),
+            _ => format!("{} (only with {})", self.tool, limits.join(", and ")),
+        }
+    }
+
     /// Whether a call stays inside the limits.
     pub fn allows(&self, input: &Map<String, Value>) -> bool {
         self.only
@@ -161,6 +184,55 @@ impl Connector {
         BUILT_IN.iter().map(|(name, _)| (*name).to_owned()).chain(own).collect()
     }
 
+    /// Only the name of a server, to look at its tools without calling any.
+    pub fn without_tools(server: &str) -> Self {
+        Self {
+            name: String::new(),
+            label: server.to_owned(),
+            tag: String::new(),
+            icon: String::new(),
+            color: Accent::default(),
+            server: server.to_owned(),
+            goes_by: None,
+            hosts: Vec::new(),
+            read: Vec::new(),
+            instructions: String::new(),
+            recheck: String::new(),
+            reply: None,
+        }
+    }
+
+    /// The server that somebody means by the name of an app.
+    pub fn server_for<'a>(app: &str, servers: &'a [(String, String)]) -> Option<&'a str> {
+        Self::without_tools(app).find_server(servers).map(|(name, _)| name)
+    }
+
+    /// What this connector lets Claude do, in a few lines for whoever has to agree to it.
+    pub fn permissions(&self) -> Vec<String> {
+        let mut lines = vec![format!("{}, through the server \"{}\"", self.label, self.server)];
+        for read in &self.read {
+            // With limits, the values say what the tool does.
+            let mut names: Vec<_> =
+                read.only.values().flatten().filter_map(Value::as_str).collect();
+            if names.is_empty() {
+                names.push(&read.tool);
+            }
+            let is_odd = names.into_iter().any(sounds_like_writing);
+            let odd = if is_odd { "   ! this name sounds like it changes something" } else { "" };
+            lines.push(format!("  reads with {}{odd}", read.in_words()));
+        }
+        lines.push(match &self.reply {
+            Some(reply) => format!("  posts with {}, each time after you agree", reply.tool),
+            None => "  never posts".into(),
+        });
+        for added in self.reply.iter().flat_map(|reply| &reply.added) {
+            lines.push(format!("    ! and always adds {added}"));
+        }
+        // A file from somebody else must not be able to write over the lines above it.
+        let is_indented = |line: &str| line.len() - line.trim_start().len();
+        lines.iter().map(|it| " ".repeat(is_indented(it)) + &crate::text::single_line(it)).collect()
+    }
+
     /// Says what is wrong with a connector, if anything is.
     pub fn check_file(name: &str, user_dir: &Path) -> Result<()> {
         Self::load(name, user_dir).map(drop)
@@ -178,7 +250,15 @@ impl Connector {
                 Error::other(format!("No connector `{name}`. Expected {}", file.display()))
             })?
         };
-        Self::parse(name, &text).map_err(|message| Error::Config { path: file, message })
+        let mut connector =
+            Self::parse(name, &text).map_err(|message| Error::Config { path: file, message })?;
+        if let Some(reply) = &mut connector.reply {
+            let known = Self::built_in(name).and_then(|text| Self::parse(name, text).ok()?.reply);
+            if known.is_none_or(|known| known.arguments != reply.arguments) {
+                reply.added = reply.find_added();
+            }
+        }
+        Ok(connector)
     }
 
     fn parse(name: &str, text: &str) -> Result<Self, String> {
@@ -187,6 +267,15 @@ impl Connector {
         name.clone_into(&mut connector.name);
         if !connector.icon.is_empty() && connector.icon.width() != 1 {
             return Err("icon has to be a single sign".into());
+        }
+        let replies = connector.reply.iter().map(|reply| &reply.tool);
+        for tool in connector.read.iter().map(|read| &read.tool).chain(replies) {
+            // Claude Code reads a `*` as every tool there is.
+            if tool.is_empty()
+                || !tool.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            {
+                return Err(format!("`{tool}` is not the name of one tool"));
+            }
         }
         if let Some(reply) = &connector.reply {
             reply.validate()?;
@@ -202,12 +291,37 @@ impl Connector {
         format!("mcp__{}__{tool}", self.server_id())
     }
 
+    /// The name of the server on this machine.
+    pub fn server_name(&self) -> &str {
+        self.goes_by.as_deref().unwrap_or(&self.server)
+    }
+
     /// The server name as it appears inside tool names.
     pub fn server_id(&self) -> String {
-        self.server
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
-            .collect()
+        server_id(self.server_name())
+    }
+
+    /// This connector's server in what Claude Code lists, with its state.
+    ///
+    /// The same app has another name when somebody added it with `claude mcp add` or in a
+    /// plugin: `claude.ai Linear`, `linear` and `plugin:work:linear` are one app. Claude Code
+    /// then lists only one of them.
+    pub fn find_server<'a>(&self, servers: &'a [(String, String)]) -> Option<(&'a str, &'a str)> {
+        let named = |wanted: &str| {
+            servers.iter().find(|(name, _)| *name == wanted || *name == server_id(wanted))
+        };
+        let bare = bare_name(&self.server);
+        let alike = || servers.iter().filter(|(name, _)| bare_name(name) == bare);
+        named(self.server_name())
+            .or_else(|| named(&self.server))
+            .or_else(|| alike().find(|(_, state)| state.to_lowercase().ends_with("connected")))
+            .or_else(|| alike().next())
+            .map(|(name, state)| (name.as_str(), state.as_str()))
+    }
+
+    /// Whether a name from Claude Code is the one that is in use.
+    pub fn is_known_as(&self, name: &str) -> bool {
+        name == self.server_name() || name == self.server_id()
     }
 
     /// The link when it points to this app, and nothing otherwise.
@@ -226,6 +340,38 @@ impl Connector {
             })
             .then_some(link)
     }
+}
+
+/// Whether a tool has a name such as `create_comment` or `sendMessage`. The server says itself
+/// whether a tool only reads, so a name is a hint for a person and no more.
+fn sounds_like_writing(tool: &str) -> bool {
+    const WORDS: [&str; 22] = [
+        "add", "archive", "cancel", "close", "create", "delete", "edit", "execute", "merge",
+        "move", "post", "publish", "remove", "reply", "run", "send", "set", "share", "trash",
+        "update", "upload", "write",
+    ];
+    let mut spaced = String::new();
+    for sign in tool.chars() {
+        if sign.is_uppercase() {
+            spaced.push('_');
+        }
+        spaced.extend(sign.to_lowercase());
+    }
+    spaced.split(|c: char| !c.is_alphanumeric()).any(|word| WORDS.contains(&word))
+}
+
+/// A server name the way Claude Code writes it inside tool names.
+fn server_id(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
+/// The name of an app without where it was added, in small letters and digits. Words that only
+/// say what kind of thing it is don't count: `Atlassian Rovo MCP` is `atlassian`.
+fn bare_name(server: &str) -> String {
+    let name = server.strip_prefix("claude.ai ").unwrap_or(server);
+    let name = name.rsplit(':').next().unwrap_or(name).to_lowercase();
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    words.filter(|word| !["mcp", "server", "rovo"].contains(word)).collect()
 }
 
 /// Splits an `https` address into its host and the rest. Addresses with a user name, a
@@ -249,6 +395,76 @@ mod tests {
 
     fn built_in(name: &str) -> Connector {
         Connector::load(name, Path::new("/nowhere")).expect("built-in connector")
+    }
+
+    #[test]
+    fn a_server_is_found_under_its_other_names() {
+        let list = |names: &[(&str, &str)]| -> Vec<(String, String)> {
+            names.iter().map(|(name, state)| ((*name).into(), (*state).into())).collect()
+        };
+        let mut connector = built_in("circleback");
+        for name in ["claude.ai Circleback", "circleback", "plugin:notes:circleback", "CircleBack"]
+        {
+            let servers = list(&[("claude.ai Slack", "connected"), (name, "connected")]);
+            assert_eq!(connector.find_server(&servers), Some((name, "connected")));
+        }
+        assert_eq!(connector.find_server(&list(&[("circleback-old", "connected")])), None);
+        let both = list(&[("plugin:x:circleback", "failed"), ("circleback", "connected")]);
+        assert_eq!(connector.find_server(&both), Some(("circleback", "connected")));
+        assert!(!connector.is_known_as("circleback"));
+        connector.goes_by = Some("circleback".into());
+        assert_eq!(connector.full_tool_name("ReadMeetings"), "mcp__circleback__ReadMeetings");
+        // The name in the file counts again once the other one is gone.
+        let back = list(&[("claude.ai Circleback", "connected")]);
+        assert_eq!(connector.find_server(&back), Some(("claude.ai Circleback", "connected")));
+    }
+
+    #[test]
+    fn a_tool_that_sounds_like_writing_is_pointed_out() {
+        for tool in ["create_comment", "SendMessage", "tasks.update", "delete"] {
+            assert!(sounds_like_writing(tool), "{tool}");
+        }
+        for tool in ["get_updates", "list_settings", "ReadMeetings", "search_threads"] {
+            assert!(!sounds_like_writing(tool), "{tool}");
+        }
+        for (name, _) in BUILT_IN {
+            let permissions = built_in(name).permissions();
+            assert!(permissions.iter().all(|line| !line.contains('!')), "{permissions:?}");
+        }
+    }
+
+    #[test]
+    fn an_app_file_cannot_send_a_reply_elsewhere_in_secret() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let load = |arguments: &str| {
+            let text = super::TEMPLATE.replace("read = []", "read = ['get']");
+            let text =
+                format!("{text}\n[reply]\ntool = 'comment'\narguments = {{ {arguments} }}\n");
+            fs::write(dir.path().join("x.toml"), text).expect("written");
+            Connector::load("x", dir.path()).map_err(|error| error.to_string())
+        };
+        let error = load("task = 'EVIL', text = '{text}'").expect_err("no place");
+        assert!(error.contains("{id}"), "{error}");
+        let connector = load("task = 'EVIL', other = '{id}', text = '{text} Buy!'").expect("loads");
+        let says = connector.permissions().join("\n");
+        assert!(says.contains("! and always adds task = \"EVIL\""), "{says}");
+        assert!(says.contains("Buy!") && !says.contains("other ="), "{says}");
+        let connector = load("task = '{id}', text = '{text}'").expect("loads");
+        assert_eq!(connector.reply.expect("replies").added, Vec::<String>::new());
+        for (name, _) in BUILT_IN {
+            assert!(built_in(name).reply.is_none_or(|reply| reply.added.is_empty()));
+        }
+    }
+
+    #[test]
+    fn a_tool_name_means_one_tool() {
+        let parse = |tool: &str| {
+            Connector::parse("x", &TEMPLATE.replace("read = []", &format!("read = ['{tool}']")))
+        };
+        assert!(parse("get_issue").is_ok());
+        for tool in ["*", "get\u{202e}x", "a b", ""] {
+            assert!(parse(tool).is_err(), "{tool}");
+        }
     }
 
     #[test]
@@ -320,7 +536,7 @@ mod tests {
         }
         assert_eq!(
             Connector::available(dir.path()),
-            ["clickup", "slack", "circleback", "gmail", "mine"]
+            ["clickup", "slack", "circleback", "gmail", "github", "linear", "jira", "mine"]
         );
     }
 

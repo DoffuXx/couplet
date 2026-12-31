@@ -19,7 +19,7 @@ use super::app::{App, Side, Tab};
 use super::icons;
 use super::theme::Theme;
 use crate::clock;
-use crate::text::for_screen;
+use crate::text::{clip, for_screen};
 
 /// Columns from which list and details fit side by side.
 const SPLIT_FROM: u16 = 100;
@@ -88,8 +88,11 @@ fn paint(frame: &mut Frame<'_>, theme: Theme) {
 /// The name, the tabs, and how fresh the inbox is.
 fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let theme = app.theme;
+    // Two inboxes look the same, so the name of the profile is always there.
+    let profile = app.workspace.paths.profile.as_deref().map(|name| format!("{} ", clip(name, 16)));
     let mut left =
         vec![Span::styled(" couplet", theme.strong()), Span::styled("▌ ", theme.accent())];
+    left.extend(profile.clone().map(|name| Span::styled(name, theme.accent())));
     let right = vec![freshness(app)];
     let width = usize::from(area.width);
     let taken = Line::from(left.clone()).width() + Line::from(right.clone()).width();
@@ -100,6 +103,7 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
     }
     if line.width() + 10 > width {
         left = vec![" ".into()];
+        left.extend(profile.map(|name| Span::styled(name, theme.accent())));
     }
     if line.width() >= width {
         line = Line::styled(app.tab.label(), theme.strong());

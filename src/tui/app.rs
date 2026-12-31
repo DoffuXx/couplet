@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::Style;
 
+use super::colors::Colors;
 use super::dialog::{CommandsDialog, Dialog, Page, Purpose, TextDialog, cycle};
 use super::icons;
 use super::jobs::{JobReport, Jobs};
@@ -16,8 +17,7 @@ use super::line_editor::LineEditor;
 use super::rows::{Row, View};
 use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
-use crate::claude::Prompt;
-use crate::claude::{Cancel, Doing, ListedSession};
+use crate::claude::{Cancel, Doing, ListedSession, Prompt, Skill};
 use crate::clock;
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
@@ -79,6 +79,12 @@ impl Tab {
         }
     }
 }
+
+/// Name in the database of the choice to sort the inbox by topic.
+const BY_TOPIC: &str = "view:by-topic";
+
+/// Name in the database of the colours that people and topics have.
+const COLORS: &str = "view:colors";
 
 /// The half of the screen that the arrow keys move in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,11 +280,15 @@ pub struct App {
     /// How the person writes, as Claude described it. It is not kept yet.
     pub style: Option<Vec<String>>,
     pub is_learning_style: bool,
+    /// Claude's skills for the item in the dialog, once somebody asked for them.
+    pub(super) skills: Option<Vec<Skill>>,
     /// The brief as it was when it opened, so its numbers don't move while somebody reads.
     pub brief: Morning,
     pub(super) request: Option<Request>,
     pub(super) closing: Closing,
     pub(super) undo: Vec<Undo>,
+    /// The colours of people and topics.
+    pub(super) colors: Colors,
     /// The item whose session the key for the next one went to.
     pub(super) last_visit: Option<i64>,
     pub(super) jobs: Jobs,
@@ -361,10 +371,12 @@ impl App {
             asked: None,
             style: None,
             is_learning_style: false,
+            skills: None,
             brief: Morning::default(),
             request: None,
             closing: Closing::No,
             undo: Vec::new(),
+            colors: Colors::default(),
             last_visit: None,
             jobs: Jobs::new(reports),
             events,
@@ -384,6 +396,9 @@ impl App {
         let last = app.workspace.store.setting(LAST_HERE)?;
         let last = last.and_then(|it| Timestamp::from_second(it.parse().ok()?).ok());
         app.away_since = last.unwrap_or(app.away_since);
+        app.view.is_by_topic = app.workspace.store.setting(BY_TOPIC)?.is_some();
+        let colors = app.workspace.store.setting(COLORS)?;
+        app.colors = colors.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default();
         app.reload()?;
         app.welcome_back();
         app.greet()?;
@@ -464,6 +479,9 @@ impl App {
             ("Last 24 hours", self.workspace.store.usage_since(days_ago(1))?),
             ("Last 7 days", self.workspace.store.usage_since(days_ago(7))?),
         ];
+        if self.colors.add(&self.items) {
+            self.workspace.store.remember(COLORS, &serde_json::to_string(&self.colors)?)?;
+        }
         self.arrange_from(place);
         self.refresh_send_dialog();
         if !was_unread && self.item().is_some_and(|item| item.unread) {
@@ -716,6 +734,25 @@ impl App {
                 self.arrange();
                 self.say(self.view.order_in(self.tab));
             }
+            Action::ByTopic => {
+                self.view.is_by_topic = !self.view.is_by_topic;
+                let store = &self.workspace.store;
+                if self.view.is_by_topic {
+                    store.remember(BY_TOPIC, "yes")?;
+                } else {
+                    store.drop_setting(BY_TOPIC)?;
+                }
+                if self.tab == Tab::Inbox && self.search.is_none() {
+                    self.arrange();
+                } else {
+                    self.show(Tab::Inbox);
+                }
+                self.say(if self.view.is_by_topic {
+                    "Sorted by what it is about. # sorts by urgency again"
+                } else {
+                    "Sorted by urgency"
+                });
+            }
             Action::Sources => {
                 self.dialog = Some(Dialog::Page { page: Page::Sources, scroll: 0 });
             }
@@ -748,6 +785,12 @@ impl App {
             Action::Item(action) => return self.act_on_item(action),
         }
         Ok(())
+    }
+
+    /// The colour of a person or a topic.
+    pub fn name_style(&self, name: &str) -> Style {
+        let own = self.workspace.config.own_color(name);
+        self.theme.tag(own.or_else(|| self.colors.of(name)).unwrap_or_default())
     }
 
     /// Handles news from the engine.

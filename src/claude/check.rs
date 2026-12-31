@@ -3,6 +3,8 @@
 //! All connectors share one run. That is the cheapest way, because the instructions are
 //! paid for once, and Claude can see that a message and a task are about the same thing.
 
+use std::collections::BTreeSet;
+
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::json;
 
@@ -35,6 +37,8 @@ pub struct CheckRequest<'a> {
     pub finished: &'a [String],
     /// Read this one item completely instead of looking for new ones.
     pub focus: Option<&'a Item>,
+    /// Estimated cost it may reach.
+    pub max_usd: f64,
 }
 
 /// One place to look.
@@ -60,6 +64,17 @@ pub struct CheckOutcome {
     pub cost_usd: f64,
 }
 
+impl CheckOutcome {
+    /// Adds what a second look at some of the sources found.
+    pub fn add(&mut self, rest: Self) {
+        self.health.retain(|old| !rest.health.iter().any(|new| new.source == old.source));
+        self.health.extend(rest.health);
+        self.findings.extend(rest.findings);
+        self.resolved.extend(rest.resolved);
+        self.cost_usd += rest.cost_usd;
+    }
+}
+
 /// Something that a check found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
@@ -76,6 +91,8 @@ pub struct SourceHealth {
     pub source: String,
     /// Why it was not read, or nothing when it was.
     pub problem: Option<String>,
+    /// The name of its server, when it is not the one that was asked for.
+    pub goes_by: Option<String>,
 }
 
 impl Claude {
@@ -87,7 +104,9 @@ impl Claude {
         on_progress: Progress<'_>,
     ) -> Result<CheckOutcome> {
         if request.sources.is_empty() {
-            return Err(Error::other("No sources. Set check.sources in config.toml"));
+            return Err(Error::other(
+                "No app is on yet. Press I in the inbox to choose some, or run: couplet init",
+            ));
         }
         let system = prompts::system(
             &self.paths,
@@ -99,7 +118,7 @@ impl Claude {
             prompt: prompt(request)?,
             schema: SCHEMA,
             max_turns: MAX_TURNS,
-            max_usd: self.config.max_usd_per_check,
+            max_usd: request.max_usd,
             counts: "title",
             writing: &|count| match count {
                 0 => "Writing down what it found".into(),
@@ -161,6 +180,10 @@ fn prompt(request: &CheckRequest<'_>) -> Result<String> {
             })
         })
         .collect();
+    // From every app, because a message and a task can be about the same thing.
+    let topics: BTreeSet<_> = request.known.iter().map(|item| item.triage.topic.as_str()).collect();
+    let topics: Vec<_> = topics.into_iter().filter(|topic| !topic.is_empty()).collect();
+    let _ = write!(out, "\nTopics in use: {}\n", serde_json::to_string(&topics)?);
     let _ = write!(out, "\nKnown items:\n{}\n", serde_json::to_string(&known)?);
     Ok(out)
 }
@@ -186,6 +209,7 @@ pub(super) mod tests {
             known: &[],
             finished: &[],
             focus: None,
+            max_usd: 0.5,
         }
     }
 }

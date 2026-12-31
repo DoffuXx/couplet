@@ -6,6 +6,7 @@
 mod actions;
 mod app;
 mod apps;
+mod colors;
 mod dialog;
 mod dialog_keys;
 mod editor;
@@ -14,6 +15,7 @@ mod jobs;
 mod keys;
 mod line_editor;
 mod navigation;
+mod picks;
 mod questions;
 mod replies;
 mod resume;
@@ -23,6 +25,8 @@ mod settings;
 mod theme;
 mod undo;
 mod view;
+
+pub use editor::edit;
 
 use std::fs::File;
 use std::io::{IsTerminal, stdout};

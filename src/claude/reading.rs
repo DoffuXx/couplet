@@ -102,7 +102,7 @@ impl Claude {
             writing: reading.writing,
             on_progress,
             servers: Vec::new(),
-            called: BTreeSet::new(),
+            called: BTreeMap::new(),
             answered: BTreeSet::new(),
             written: None,
         };
@@ -129,8 +129,8 @@ struct Listener<'a> {
     writing: &'a dyn Fn(usize) -> String,
     on_progress: Progress<'a>,
     servers: Vec<(String, String)>,
-    /// Calls to an app that have no answer yet.
-    called: BTreeSet<String>,
+    /// Calls to an app that have no answer yet, and the name of the app's server.
+    called: BTreeMap<String, Option<String>>,
     /// Calls that brought something back. One that failed read nothing.
     answered: BTreeSet<String>,
     /// The answer as far as it is written.
@@ -138,6 +138,10 @@ struct Listener<'a> {
 }
 
 impl Listener<'_> {
+    fn is_listed(&self, server: &str) -> bool {
+        self.servers.iter().any(|(name, _)| name == server)
+    }
+
     fn hear(&mut self, event: StreamEvent) {
         match event {
             StreamEvent::Started { servers } => {
@@ -161,7 +165,10 @@ impl Listener<'_> {
             }
             StreamEvent::ToolCall { id, name, input } => {
                 if name.starts_with("mcp__") {
-                    self.called.insert(id.clone());
+                    let connector =
+                        self.connectors.iter().find(|it| name.starts_with(&it.full_tool_name("")));
+                    let server = connector.map(|it| it.server_name().to_owned());
+                    self.called.insert(id.clone(), server);
                 }
                 if let Some((app, tool)) = app_of(&name, self.connectors) {
                     let text = describe_call(&tool, &input);
@@ -169,8 +176,14 @@ impl Listener<'_> {
                 }
             }
             StreamEvent::ToolAnswer { id, problem } => {
-                if self.called.remove(&id) && problem.is_none() {
+                if let Some(server) = self.called.remove(&id)
+                    && problem.is_none()
+                {
                     self.answered.insert(id.clone());
+                    // The list from the start misses a server that took longer to connect.
+                    if let Some(server) = server.filter(|it| !self.is_listed(it)) {
+                        self.servers.push((server, "connected".into()));
+                    }
                 }
                 (self.on_progress)(Doing::Answer { id, problem });
             }
@@ -226,7 +239,7 @@ mod tests {
             writing: &|count| format!("Writing {count}"),
             on_progress: &mut on_progress,
             servers: Vec::new(),
-            called: BTreeSet::new(),
+            called: BTreeMap::new(),
             answered: BTreeSet::new(),
             written: None,
         };

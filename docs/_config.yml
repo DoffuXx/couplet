@@ -1,0 +1,35 @@
+# The website of this folder: https://doffuxx.github.io/couplet/
+# GitHub builds it. In the repository: Settings, Pages, "Deploy from a branch", main, /docs.
+title: Couplet
+description: An inbox in your terminal for work that needs you.
+remote_theme: just-the-docs/just-the-docs@v0.12.0
+plugins: [jekyll-remote-theme, jekyll-seo-tag, jekyll-include-cache, jekyll-relative-links]
+
+color_scheme: couplet-light # _includes/head_custom.html adds the dark one
+favicon_ico: /images/logo.svg
+mermaid: { version: "11.4.1" }
+heading_anchors: true
+aux_links: { GitHub: "https://github.com/DoffuXx/couplet" }
+gh_edit_link: true
+gh_edit_link_text: Change this page on GitHub
+gh_edit_repository: https://github.com/DoffuXx/couplet
+gh_edit_branch: main
+gh_edit_source: docs
+gh_edit_view_mode: edit
+
+# Titles and places in the menu stand here, because GitHub shows them as a table inside a file.
+defaults:
+  - { scope: { path: "" }, values: { layout: default } }
+  - { scope: { path: index.md }, values: { title: Couplet, nav_order: 1 } }
+  - { scope: { path: START.md }, values: { title: Get started, nav_order: 2, permalink: /start/ } }
+  - { scope: { path: DAILY.md }, values: { title: Every day, nav_order: 3, permalink: /daily/ } }
+  - { scope: { path: SETTINGS.md }, values: { title: Settings, nav_order: 4, permalink: /settings/ } }
+  - { scope: { path: PROFILES.md }, values: { title: Profiles, nav_order: 5, permalink: /profiles/ } }
+  - { scope: { path: CONNECTORS.md }, values: { title: Add an app, nav_order: 6, permalink: /apps/ } }
+  - { scope: { path: ABOUT.md }, values: { title: Tell Claude about you, nav_order: 7, permalink: /about-you/ } }
+  - { scope: { path: PROMPTS.md }, values: { title: What Claude gets, nav_order: 8, permalink: /prompts/ } }
+  - { scope: { path: SAFETY.md }, values: { title: Safety, nav_order: 9, permalink: /safety/ } }
+  - { scope: { path: HELP.md }, values: { title: Help, nav_order: 10, permalink: /help/ } }
+  - { scope: { path: DESIGN.md }, values: { title: Design, nav_order: 11, permalink: /design/ } }
+
+optional_front_matter: { remove_originals: true }

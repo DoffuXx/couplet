@@ -1,0 +1,42 @@
+# GitHub, through its own server: https://github.com/github/github-mcp-server
+
+label = "GitHub"
+tag = "GH"
+icon = "\U000f02a4" # nf-md-github
+color = "gray"
+server = "github"
+hosts = ["github.com"]
+
+# A check can call these tools and no others.
+read = ["get_me", "search_issues", "search_pull_requests", "issue_read", "pull_request_read"]
+
+instructions = """
+Find work for the user. In each query, use the date of the start time:
+1. search_pull_requests with "is:open review-requested:@me", with "is:open author:@me updated:>=YYYY-MM-DD" and with \
+"is:open mentions:@me updated:>=YYYY-MM-DD".
+2. search_issues with "is:open assignee:@me updated:>=YYYY-MM-DD" and with "is:open mentions:@me updated:>=YYYY-MM-DD".
+Read the comments of what is new or changed: pull_request_read with method "get_reviews", "get_review_comments" or \
+"get_comments", and issue_read with method "get_comments". Skip what only bots wrote, and pull requests of the user \
+where nobody asks for anything.
+
+One item is one issue or one pull request.
+- id: owner/repo/number, such as octo/shop/12.
+- reference: repo#number, such as shop#12.
+- place: owner/repo.
+- people: everyone in the comments. Both the name and the ID are the login, without @.
+- pull_requests: its own address when it is one, and addresses from the comments.
+"""
+
+recheck = """
+Call pull_request_read or issue_read with method "get" for each item. It is finished when it is closed or merged. A \
+review that was asked for is also finished when the user has reviewed the newest commit.
+"""
+
+[reply]
+tool = "add_issue_comment"
+mention = "@{id}"
+# Every login is somebody, so an @ that Couplet doesn't know could reach a stranger.
+only_known_mentions = true
+id_parts = ["owner", "repo", "number"]
+numbers = ["issue_number"]
+arguments = { owner = "{owner}", repo = "{repo}", issue_number = "{number}", body = "{text}" }

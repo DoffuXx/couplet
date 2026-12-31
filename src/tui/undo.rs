@@ -63,8 +63,9 @@ pub struct Before {
     pub(super) urgency: Urgency,
     pub(super) needs_me: bool,
     pub(super) own_urgency: Option<Urgency>,
+    pub(super) topic: String,
     /// What the key press led to. When something else changed it since, that wins.
-    pub(super) after: (State, Vec<Step>, Option<Urgency>),
+    pub(super) after: (State, Vec<Step>, Option<Urgency>, String, String),
     pub(super) logged: Option<LogKind>,
 }
 
@@ -126,7 +127,7 @@ impl App {
         for before in steps_back {
             let mut is_same = false;
             let item = self.workspace.store.change(before.item_id, |item| {
-                let (state, steps, urgency) = &before.after;
+                let (state, steps, urgency, topic, note) = &before.after;
                 // A check may have changed what the key did not touch, and that stays.
                 let is_tick = *steps != before.steps;
                 let is_shift = *urgency != before.own_urgency;
@@ -135,13 +136,18 @@ impl App {
                     && (!is_shift || item.own_urgency == *urgency);
                 if is_same {
                     item.state = before.state;
-                    item.note = before.note;
+                    if item.note == *note {
+                        item.note = before.note;
+                    }
                     if is_tick {
                         item.triage.steps = before.steps;
                     }
                     item.waits_on = before.waits_on;
                     item.follow_up_at = before.follow_up_at;
                     item.is_muted = before.is_muted;
+                    if item.triage.topic == *topic {
+                        item.triage.topic = before.topic;
+                    }
                     if is_shift {
                         item.triage.urgency = before.urgency;
                         item.own_urgency = before.own_urgency;

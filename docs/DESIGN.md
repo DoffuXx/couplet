@@ -1,17 +1,10 @@
----
-title: Couplet
-tags: [clickup, slack, circleback, tui, tmux, claude]
-status: built
----
-
-# Couplet
+# Design
 
 A terminal inbox that reads Slack, ClickUp and Circleback, says what needs you, breaks it down, drafts the reply and
 opens each item as its own Claude Code session in tmux.
 
-!!! info "State"
-    Built, and tested with made-up data. It ran against the real `claude` binary with scripted answers. It has not
-    read a real Slack, ClickUp or Circleback account yet, because the machine it was built on isn't signed in to one.
+> **State:** Built, and tested with made-up data. It ran against the real `claude` binary with scripted answers. It has not
+> read a real Slack, ClickUp or Circleback account yet, because the machine it was built on isn't signed in to one.
 
 ## The idea in one minute
 
@@ -136,9 +129,8 @@ The webhook works like a doorbell. Couplet reads one line, `POST /<secret>`, and
 then read through the connector. That way a forged call can't put anything into the inbox. The worst it can do is
 start a check early, and `min_gap` and `max_per_day` limit that.
 
-!!! warning "No mention event"
-    ClickUp [webhooks](https://developer.clickup.com/docs/webhooks) cover comments and assignments. There is no "you
-    were mentioned" event. With a doorbell this doesn't matter, because the check looks for your mentions itself.
+> **No mention event:** ClickUp [webhooks](https://developer.clickup.com/docs/webhooks) cover comments and assignments. There is no "you
+> were mentioned" event. With a doorbell this doesn't matter, because the check looks for your mentions itself.
 
 Slack is left out here. It asks for an app of your own and a signed handshake, and that brings the keys back.
 
@@ -165,7 +157,7 @@ Claude gets the task through a `SessionStart` hook and not through a file. It ar
 copy.
 
 It contains the title, status and link, what is asked of you, the breakdown with what is ticked, the pull requests
-and the conversation as quotes.
+and the conversation as quotes. [PROMPTS.md](PROMPTS.md) shows a whole one, and every other prompt.
 
 A session also talks back. Hooks tell the inbox when Claude starts, stops or asks something, and
 `/couplet:reply` puts a finished reply into the inbox.
@@ -191,6 +183,9 @@ A session also talks back. Hooks tell the inbox when Claude starts, stops or ask
 | Checks eat your limits | Off by default, one run at a time, a limit for each check and each day | `engine/schedule.rs` |
 | Escape codes in a message | They are removed before anything is stored | `text.rs` |
 | A link that isn't what it seems | Only https links to the app's own hosts are kept | `Connector::trusted_link` |
+| Somebody shares a profile that does harm | It can hold app files, prompts, apps and statuses, and any other setting is refused, above all which program runs. The tools it would use are shown first, and names such as `delete_task` are pointed out. A reply has to go to the item's own ID, anything that the file adds stands in the send dialog, and links to other files are refused. Its prompts stand in front of the safety line, never in its place | `commands/profile.rs` |
+| Claude writes an app file that lets a check change something | The file is off until you have seen its tools and said yes. While it is written, the guard refuses every call | `commands/app.rs` |
+| Two profiles mix | Everything a profile starts gets its name through the environment, and hooks get its folders in their command. An unknown name is an error and not an empty inbox | `paths.rs`, `session/plugin.rs` |
 
 ### When something is finished
 
@@ -337,7 +332,7 @@ Left out:
 
 ## Licences
 
-All libraries allow open source use, and closed use too. Nearly all are MIT or Apache 2.0. One small one
+Couplet is MIT, see `LICENSE`. All libraries allow open source use, and closed use too. Nearly all are MIT or Apache 2.0. One small one
 (`option-ext`) is MPL 2.0, which only asks to share changes to that library itself. SQLite is in the public domain.
 
 ## Sources

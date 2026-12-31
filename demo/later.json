@@ -34,6 +34,7 @@
       "status": "in review",
       "due": "today",
       "needs_me": true,
+      "topic": "Mobile menu",
       "urgency": "now",
       "why": "Sam shows the shop to the client at 15:00 now, one hour earlier.",
       "next_step": "Give the open menu a higher stacking order than the header",

@@ -1,5 +1,49 @@
 # Change log
 
+## 0.4.0
+
+Couplet for other people's work, not only for whoever uses ClickUp, Slack and Circleback.
+
+### New
+
+- Profiles: `couplet profile new support` makes a setup with an inbox of its own, and `couplet -p support` opens it.
+- `couplet profile share` writes your apps, prompts and statuses into a folder for others, without anything about you.
+  `couplet profile new NAME --from FOLDER` shows what it may do and asks first.
+- `couplet app asana` lets Claude write the file for any app that it is connected to. You see the tools before it is on.
+- GitHub, Jira and Linear are built in. Linear only reads for now.
+- `couplet init` asks which apps to read, shows the tools that each one may use, and lets you change or keep each
+  prompt. The first start of `couplet` asks the same. `Enter` keeps what is suggested.
+- `brew install`, and ready programs for Linux and macOS on the release page, so nobody needs Rust.
+- The shell completes commands, flags and profile names with `Tab`. docs/DAILY.md says how to turn it on.
+- Couplet has a licence: MIT. Everybody may use and change it.
+- The documentation has a page for each subject, and is a website: https://doffuxx.github.io/couplet/
+- Items about the same thing stand together. `#` sorts the whole inbox by topic, and `:topic` changes the topic of an item.
+- `T` works before there is a session: your words start it.
+- `S` lists your Claude skills and uses one on the item.
+- `P` and `couplet prompt` show what Claude gets, word for word. docs/PROMPTS.md explains all prompts.
+- The first message of a session is a prompt that you can change: `I`, then `session`.
+- People and topics have a colour that stays. `[colors]` in the settings sets your own.
+- In an app file, `numbers` names the arguments of a reply that have to be a number, such as an issue on GitHub.
+
+### Changed
+
+- No app is on until you choose it. Without a settings file, `couplet` asks when it starts. A settings file that names its
+  apps works as before.
+- `couplet init` doesn't copy the built-in prompts into your folder any more, because a copy missed later improvements.
+  Copies that you never changed are not used any more.
+- An app file has to send a reply to the item's own ID. Whatever else it adds is shown in the send dialog.
+- The first message asks Claude to read the task in its app, because the description is not in what it gets.
+
+### Fixed
+
+- An app that is connected under another name is found, such as `circleback` in place of `claude.ai Circleback`. A check
+  reads it at once, and `couplet doctor` says the name.
+- After a check brought news, `u` for an older key put the old reason back over it.
+- The folder field said "No folder like that" about a path that exists.
+- Claude was told "Answer Claude in its session" as its next step when it had asked something before.
+- `@Name` notifies people in apps whose IDs have dashes or dots, such as Jira and Linear.
+- A server that takes long to connect is no longer reported as missing after it was read.
+
 ## 0.3.0
 
 Six test personas each lived a working day with the demo, in several rounds. This is what came of it.
