@@ -83,6 +83,10 @@ fn connectors(workspace: &Workspace) -> Vec<Diagnosis> {
         Ok(servers) => servers,
         Err(error) => return vec![Diagnosis::Broken(format!("The connectors: {error}"))],
     };
+    if workspace.connectors.is_empty() {
+        let command = workspace.paths.command();
+        return vec![Diagnosis::Optional(format!("No app is on. Run: {command} init"))];
+    }
     workspace.connectors.iter().map(|it| connection(workspace, it, &servers)).collect()
 }
 

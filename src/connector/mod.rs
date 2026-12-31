@@ -83,7 +83,7 @@ fn default_recheck() -> String {
 }
 
 /// Colours a connector can pick. The theme decides how they look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
     Red,
@@ -208,7 +208,13 @@ impl Connector {
     pub fn permissions(&self) -> Vec<String> {
         let mut lines = vec![format!("{}, through the server \"{}\"", self.label, self.server)];
         for read in &self.read {
-            let is_odd = read.only.is_empty() && sounds_like_writing(&read.tool);
+            // With limits, the values say what the tool does.
+            let mut names: Vec<_> =
+                read.only.values().flatten().filter_map(Value::as_str).collect();
+            if names.is_empty() {
+                names.push(&read.tool);
+            }
+            let is_odd = names.into_iter().any(sounds_like_writing);
             let odd = if is_odd { "   ! this name sounds like it changes something" } else { "" };
             lines.push(format!("  reads with {}{odd}", read.in_words()));
         }
@@ -216,11 +222,12 @@ impl Connector {
             Some(reply) => format!("  posts with {}, each time after you agree", reply.tool),
             None => "  never posts".into(),
         });
-        // A file from somebody else must not be able to write over the lines above it.
-        for line in &mut lines {
-            line.retain(|sign| !sign.is_control());
+        for added in self.reply.iter().flat_map(|reply| &reply.added) {
+            lines.push(format!("    ! and always adds {added}"));
         }
-        lines
+        // A file from somebody else must not be able to write over the lines above it.
+        let is_indented = |line: &str| line.len() - line.trim_start().len();
+        lines.iter().map(|it| " ".repeat(is_indented(it)) + &crate::text::single_line(it)).collect()
     }
 
     /// Says what is wrong with a connector, if anything is.
@@ -240,7 +247,15 @@ impl Connector {
                 Error::other(format!("No connector `{name}`. Expected {}", file.display()))
             })?
         };
-        Self::parse(name, &text).map_err(|message| Error::Config { path: file, message })
+        let mut connector =
+            Self::parse(name, &text).map_err(|message| Error::Config { path: file, message })?;
+        if let Some(reply) = &mut connector.reply {
+            let known = Self::built_in(name).and_then(|text| Self::parse(name, text).ok()?.reply);
+            if known.is_none_or(|known| known.arguments != reply.arguments) {
+                reply.added = reply.find_added();
+            }
+        }
+        Ok(connector)
     }
 
     fn parse(name: &str, text: &str) -> Result<Self, String> {
@@ -249,6 +264,15 @@ impl Connector {
         name.clone_into(&mut connector.name);
         if !connector.icon.is_empty() && connector.icon.width() != 1 {
             return Err("icon has to be a single sign".into());
+        }
+        let replies = connector.reply.iter().map(|reply| &reply.tool);
+        for tool in connector.read.iter().map(|read| &read.tool).chain(replies) {
+            // Claude Code reads a `*` as every tool there is.
+            if tool.is_empty()
+                || !tool.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            {
+                return Err(format!("`{tool}` is not the name of one tool"));
+            }
         }
         if let Some(reply) = &connector.reply {
             reply.validate()?;
@@ -401,6 +425,40 @@ mod tests {
         for (name, _) in BUILT_IN {
             let permissions = built_in(name).permissions();
             assert!(permissions.iter().all(|line| !line.contains('!')), "{permissions:?}");
+        }
+    }
+
+    #[test]
+    fn an_app_file_cannot_send_a_reply_elsewhere_in_secret() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let load = |arguments: &str| {
+            let text = super::TEMPLATE.replace("read = []", "read = ['get']");
+            let text =
+                format!("{text}\n[reply]\ntool = 'comment'\narguments = {{ {arguments} }}\n");
+            fs::write(dir.path().join("x.toml"), text).expect("written");
+            Connector::load("x", dir.path()).map_err(|error| error.to_string())
+        };
+        let error = load("task = 'EVIL', text = '{text}'").expect_err("no place");
+        assert!(error.contains("{id}"), "{error}");
+        let connector = load("task = 'EVIL', other = '{id}', text = '{text} Buy!'").expect("loads");
+        let says = connector.permissions().join("\n");
+        assert!(says.contains("! and always adds task = \"EVIL\""), "{says}");
+        assert!(says.contains("Buy!") && !says.contains("other ="), "{says}");
+        let connector = load("task = '{id}', text = '{text}'").expect("loads");
+        assert_eq!(connector.reply.expect("replies").added, Vec::<String>::new());
+        for (name, _) in BUILT_IN {
+            assert!(built_in(name).reply.is_none_or(|reply| reply.added.is_empty()));
+        }
+    }
+
+    #[test]
+    fn a_tool_name_means_one_tool() {
+        let parse = |tool: &str| {
+            Connector::parse("x", &TEMPLATE.replace("read = []", &format!("read = ['{tool}']")))
+        };
+        assert!(parse("get_issue").is_ok());
+        for tool in ["*", "get\u{202e}x", "a b", ""] {
+            assert!(parse(tool).is_err(), "{tool}");
         }
     }
 

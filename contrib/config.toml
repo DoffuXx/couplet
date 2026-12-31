@@ -87,8 +87,8 @@ open = "auto"
 # "ctrl+n" = "down"
 # "c" = "check"
 
-# Every person and every topic has a colour that comes from the name, so it never changes. Choose
-# another one here: red, green, yellow, blue, purple, aqua, orange or gray.
+# Every person and every topic gets a colour the first time it shows up, and keeps it. Choose another
+# one here: red, green, yellow, blue, purple, aqua, orange or gray. "Sam" is enough for "Sam Rivera".
 # [colors]
 # "Sam Rivera" = "purple"
 # "Checkout" = "yellow"

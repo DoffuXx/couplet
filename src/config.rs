@@ -325,22 +325,15 @@ impl Default for CheckConfig {
 }
 
 impl Config {
-    /// The colour of a person or a topic. It comes from the name, so it is the same tomorrow,
-    /// in another window and on another computer.
-    pub fn color_of(&self, name: &str) -> Accent {
-        // Red asks for something, and green is the person at this keyboard.
-        const COLORS: [Accent; 5] =
-            [Accent::Blue, Accent::Yellow, Accent::Purple, Accent::Aqua, Accent::Orange];
-        let name = name.trim().to_lowercase();
-        let own = self.colors.iter().find(|(own, _)| own.trim().to_lowercase() == name);
-        if let Some((_, color)) = own {
-            return *color;
-        }
-        // FNV-1a. The hasher of Rust may give other numbers in a later version.
-        let hash = name
-            .bytes()
-            .fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
-        COLORS[usize::try_from(hash).unwrap_or(0) % COLORS.len()]
+    /// The colour that the person chose for a name. `Sam` is enough for `Sam Rivera`.
+    pub fn own_color(&self, name: &str) -> Option<Accent> {
+        let is_named = |wanted: &str| {
+            self.colors
+                .iter()
+                .find(|(own, _)| own.trim().to_lowercase() == wanted.to_lowercase())
+                .map(|(_, color)| *color)
+        };
+        is_named(name.trim()).or_else(|| is_named(name.split_whitespace().next()?))
     }
 
     /// Reads the file. A missing file means defaults.

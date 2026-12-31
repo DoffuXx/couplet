@@ -229,34 +229,40 @@ fn item_lines(
         None => (item.note.clone(), theme.text()),
     };
     let headline = clip(&headline, width.saturating_sub(8 + taken));
-    let (name, rest) = split_name(item, &headline);
+    let (before, name, rest) = split_name(item, &headline);
     let left = vec![
         side(edge.map(|edge| edge.1)),
         "     ".into(),
+        Span::styled(before.to_owned(), style),
         Span::styled(name.0.to_owned(), app.name_style(name.1)),
         Span::styled(rest.to_owned(), style),
     ];
     [first, between(left, right, width)]
 }
 
-/// Takes the person off the start of a line, as it stands there and in full: `Sam` of
-/// `Sam shows the shop` is `Sam Rivera`.
-fn split_name<'a>(item: &'a Item, line: &'a str) -> ((&'a str, &'a str), &'a str) {
-    let ends = |name: &str| {
-        line.strip_prefix(name).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+/// Finds the first person in a line. Gives what stands before the name, the name as it stands
+/// there and in full, and the rest: `Sam` of `Sam shows the shop` is `Sam Rivera`.
+fn split_name<'a>(item: &'a Item, line: &'a str) -> (&'a str, (&'a str, &'a str), &'a str) {
+    let find = |name: &str| {
+        line.match_indices(name).map(|(at, _)| at).find(|at| {
+            !line[..*at].ends_with(char::is_alphanumeric)
+                && !line[at + name.len()..].starts_with(char::is_alphanumeric)
+        })
     };
-    let people = item.people.iter().map(|person| person.name.as_str());
-    let writers = item.messages.iter().filter(|it| !it.mine).map(|it| it.from.as_str());
-    let names = [item.from.as_str(), item.holder()].into_iter().chain(people).chain(writers);
-    for name in names.filter(|name| !name.is_empty()) {
-        let first = name.split_whitespace().next().unwrap_or(name);
-        if let Some(short) = [name, first].into_iter().find(|name| ends(name)) {
-            return ((&line[..short.len()], name), &line[short.len()..]);
+    let places = item.others().filter_map(|name| {
+        let first = name.split_whitespace().next()?;
+        let (short, at) = [name, first].into_iter().find_map(|it| Some((it, find(it)?)))?;
+        Some((at, short.len(), name))
+    });
+    // The first one in the line, and the longer one of two that start there.
+    match places.min_by_key(|(at, length, _)| (*at, std::cmp::Reverse(*length))) {
+        Some((at, length, name)) => {
+            let end = at + length;
+            (&line[..at], (&line[at..end], name), &line[end..])
         }
+        None => (line, ("", ""), ""),
     }
-    (("", ""), line)
 }
-
 fn other_lines(
     theme: Theme,
     other: &ListedSession,
@@ -381,6 +387,19 @@ fn empty(app: &App, width: usize) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_is_found_anywhere_in_a_line() {
+        let at = jiff::Timestamp::UNIX_EPOCH;
+        let mut item = Item::new("a", "1", "Title", crate::inbox::Kind::Mention, at);
+        item.from = "Tomasz Nowak".into();
+        item.waits_on = "Al".into();
+        let line = "Also said that Tomasz gets it";
+        let found = split_name(&item, line);
+        assert_eq!(found, ("Also said that ", ("Tomasz", "Tomasz Nowak"), " gets it"));
+        assert_eq!(split_name(&item, "Tomasz Nowak: é").1, ("Tomasz Nowak", "Tomasz Nowak"));
+        assert_eq!(split_name(&item, "Nobody").0, "Nobody");
+    }
 
     #[test]
     fn the_window_follows_the_selection() {

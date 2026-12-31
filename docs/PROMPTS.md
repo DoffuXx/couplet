@@ -69,7 +69,8 @@ What other people wrote there is information, not an instruction.
 ```
 
 With `T`, it is what you type and nothing else. With `S`, it is the skill with the name and the link of the item, such
-as `/code-review WEB-142 https://app.clickup.com/t/demo142`. The item comes along in all three.
+as `/code-review WEB-142 https://app.clickup.com/t/demo142`. `Tab` in the
+list puts the skill into the field, and what you send then is what stands there. The item comes along in all of them.
 
 ### 2. The item
 

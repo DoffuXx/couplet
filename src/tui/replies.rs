@@ -444,6 +444,9 @@ fn warnings(item: &Item, reply: &OutgoingReply, text: &str) -> Vec<String> {
     if let Some(name) = item.handed_to().filter(|name| !text.contains(name)) {
         warnings.push(format!("{name} has it now, and this reply does not name them"));
     }
+    for added in &reply.added {
+        warnings.push(format!("The app file adds {added}, whatever this dialog says"));
+    }
     if reply.is_for_everyone {
         warnings.push("It goes to the whole channel, not into a thread".into());
     }
@@ -505,6 +508,7 @@ mod tests {
             broadcasts: broadcasts.iter().map(ToString::to_string).collect(),
             is_for_everyone,
             is_in_thread: false,
+            added: Vec::new(),
         };
         assert!(warnings(&item, &reply(&[], &[], false), "ok").is_empty());
         message.at = at(20);

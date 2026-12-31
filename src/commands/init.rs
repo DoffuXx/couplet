@@ -22,10 +22,7 @@ pub fn init(paths: &Paths) -> Result<()> {
     write_prompts(paths)?;
     println!("The prompts are in {}.\n", paths.prompts_dir().display());
     find_apps(paths)?;
-    let couplet = match &paths.profile {
-        Some(name) => format!("couplet -p {name}"),
-        None => "couplet".into(),
-    };
+    let couplet = paths.command();
     println!(
         "
 Next:
@@ -48,7 +45,10 @@ fn find_apps(paths: &Paths) -> Result<()> {
         Ok(servers) => servers,
         Err(error) => {
             println!("  That did not work: {error}");
-            println!("  Run `couplet init` again later, or press I in the inbox to choose apps");
+            println!(
+                "  Run `{} init` again later, or press I in the inbox to choose apps",
+                paths.command()
+            );
             return Ok(());
         }
     };
@@ -77,7 +77,7 @@ fn find_apps(paths: &Paths) -> Result<()> {
     let others: Vec<_> = servers.iter().map(|(name, _)| name.as_str()).filter(is_new).collect();
     if !others.is_empty() {
         println!("  Couplet has no file for: {}", others.join(", "));
-        println!("  Claude writes one with: couplet app \"{}\"", others[0]);
+        println!("  Claude writes one with: {} app \"{}\"", paths.command(), others[0]);
     }
     Ok(())
 }

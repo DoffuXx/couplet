@@ -881,6 +881,27 @@ fn the_inbox_can_be_sorted_by_topic() {
     terminal.sees("Product photos  2");
     terminal.press(&["#"]);
     terminal.sees("Can wait  1");
+    // The same item stays selected, or the next key would act on another one.
+    terminal.press(&["j", "j", "j", "#"]);
+    terminal.sees("it-support-desk messaged you");
+    terminal.press(&["#"]);
+    terminal.sees("it-support-desk messaged you");
+}
+
+#[test]
+fn undo_of_a_topic_keeps_the_news() {
+    let Some(terminal) = Terminal::open(150, 40) else { return };
+    terminal.press(&["j", ":"]);
+    terminal.press(&["topic"]);
+    terminal.press(&["Enter"]);
+    terminal.press(&["Acme"]);
+    terminal.press(&["Enter"]);
+    terminal.sees("Acme: WEB-142");
+    terminal.press(&["r"]);
+    terminal.sees("They moved the demo to 15:00");
+    terminal.press(&["u"]);
+    terminal.sees("Undone");
+    terminal.sees("They moved the demo to 15:00");
 }
 
 #[test]

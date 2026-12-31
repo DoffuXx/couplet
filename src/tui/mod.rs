@@ -6,6 +6,7 @@
 mod actions;
 mod app;
 mod apps;
+mod colors;
 mod dialog;
 mod dialog_keys;
 mod editor;

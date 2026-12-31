@@ -82,6 +82,11 @@ impl Paths {
         }
     }
 
+    /// How to run Couplet for this profile, for advice that can be copied.
+    pub fn command(&self) -> String {
+        self.profile.as_ref().map_or("couplet".into(), |name| format!("couplet -p {name}"))
+    }
+
     /// Every profile with a name.
     pub fn profiles(&self) -> Vec<Self> {
         let dirs = fs::read_dir(self.config_dir.join("profiles")).into_iter().flatten().flatten();

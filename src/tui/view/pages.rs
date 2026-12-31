@@ -190,13 +190,14 @@ pub fn prompt(app: &App, width: usize) -> Vec<Line<'static>> {
     };
     let first = prompt_text(&app.workspace.paths, Prompt::Session)
         .unwrap_or_else(|error| error.to_string());
+    let about_first = if item.session.is_some() {
+        "Its session has started, so Claude got this or your own words already."
+    } else {
+        "Or your own words, when you start it with T or S. I, then session, changes these."
+    };
     let mut lines = Vec::new();
     for (title, about, text) in [
-        (
-            "1. The first message",
-            "Or your own words, when you start it with T or S. I, then session, changes these.",
-            first,
-        ),
+        ("1. The first message", about_first, first),
         (
             "2. What comes with it",
             "Again after a resume, a /clear and a compaction. Later messages bring only what is new.",

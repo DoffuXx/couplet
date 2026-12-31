@@ -86,7 +86,9 @@ arguments = { owner = "{owner}", repo = "{repo}", issue_number = "{number}", bod
 
 `{thread?}` with a question mark leaves the argument out when that part is missing.
 
-The address of a reply always comes from the item's own `id`, never from the words of the reply.
+The address of a reply always comes from the item's own `id`, never from the words of the reply. So
+`arguments` has to hold `{id}`, or every part of `id_parts`. Any other value, such as `notify_all = true`, is shown in the
+send dialog each time.
 
 ## 4. Turn it on
 

@@ -99,7 +99,14 @@ impl App {
         if sources.iter().any(|source| source == name) {
             sources.retain(|source| source != name);
         } else {
-            Connector::check_file(name, &self.workspace.paths.connectors_dir())?;
+            let dir = self.workspace.paths.connectors_dir();
+            Connector::check_file(name, &dir)?;
+            if Connector::built_in(name).is_none() {
+                let app = Connector::load_all(&[name.to_owned()], &dir)?;
+                let lines = app.iter().flat_map(Connector::permissions);
+                let says: Vec<_> = lines.map(|line| line.trim().to_owned()).collect();
+                self.say(says.join(", "));
+            }
             sources.push(name.to_owned());
         }
         self.set_sources(&sources)

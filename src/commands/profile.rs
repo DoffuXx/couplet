@@ -69,31 +69,62 @@ fn new(name: &str, from: Option<&Path>) -> Result<()> {
         return Err(Error::other("A name has only letters, digits, - and _"));
     }
     let paths = Paths::base()?.with_profile(name);
-    if paths.config_dir.exists() {
+    let is_known = paths.config_dir.exists();
+    if is_known && from.is_none() {
         return Err(Error::other(format!("There is a profile `{name}` already")));
     }
     if let Some(folder) = from {
         let shared = read_shared(folder)?;
         review(folder, &shared)?;
-        if !confirm(&format!("Use it as `{name}`?"))? {
-            println!("Nothing was made");
+        let question = if is_known {
+            format!("Give `{name}` these apps, prompts and statuses? Its inbox and the rest stay")
+        } else {
+            format!("Use it as `{name}`?")
+        };
+        if !confirm(&question)? {
+            println!("Nothing was changed");
             return Ok(());
         }
         copy_shared(folder, &shared, &paths)?;
+        if is_known {
+            println!("Done. Open it with: {}", paths.command());
+            return Ok(());
+        }
     }
     init(&paths)?;
-    println!("\nIts inbox and settings are its own. Open it with: couplet -p {name}");
+    println!("\nIts inbox and settings are its own. Open it with: {}", paths.command());
+    println!(
+        "It reads the same Claude account as your other inbox, so turn off with I what does not"
+    );
+    println!("belong here. For another account, set CLAUDE_CONFIG_DIR in its settings.");
     Ok(())
 }
 
 /// Reads a shared profile, and refuses one that cannot be used as a whole.
 fn read_shared(folder: &Path) -> Result<Shared> {
+    refuse_links(folder)?;
     let file = folder.join(SHARED_FILE);
     let text = fs::read_to_string(&file).at(&file)?;
     let shared: Shared = toml::from_str(&text)
         .map_err(|error| Error::Config { path: file, message: toml_mistake(&text, &error) })?;
     Connector::load_all(&shared.sources, &folder.join("connectors"))?;
     Ok(shared)
+}
+
+/// A link in a folder from somebody else could bring in a private file from this computer, and
+/// Claude would read it.
+fn refuse_links(folder: &Path) -> Result<()> {
+    let shared = Paths::inside(folder);
+    for dir in [folder, &shared.connectors_dir(), &shared.prompts_dir()] {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.file_type().at(entry.path())?.is_symlink() {
+                let path = entry.path();
+                let message = format!("{} is a link. Only real files are used", path.display());
+                return Err(Error::other(message));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Says what a shared profile would be allowed to do.
@@ -105,13 +136,20 @@ fn review(folder: &Path, shared: &Shared) -> Result<()> {
         }
         println!();
     }
-    let prompts: Vec<_> = shared_prompts(folder).map(Prompt::name).collect();
-    if !prompts.is_empty() {
-        println!(
-            "It tells Claude its own words for: {}. Read them first, they are in",
-            prompts.join(", ")
-        );
-        println!("{}\n", folder.join("prompts").display());
+    if !shared.finished.is_empty() {
+        let list = crate::text::single_line(&shared.finished.join(", "));
+        println!("A task counts as finished when its status is one of these: {list}\n");
+    }
+    let from = Paths::inside(folder);
+    let apps = shared.sources.iter().map(|it| from.connectors_dir().join(format!("{it}.toml")));
+    let prompts = shared_prompts(folder).map(|prompt| prompt.file(&from));
+    let words: Vec<_> = apps.filter(|file| file.is_file()).chain(prompts).collect();
+    if !words.is_empty() {
+        println!("Claude follows the words in these files, so read them first:");
+        for file in words {
+            println!("  {}", file.display());
+        }
+        println!();
     }
     Ok(())
 }
@@ -153,10 +191,17 @@ fn copy_shared(folder: &Path, shared: &Shared, paths: &Paths) -> Result<()> {
 /// Writes the part of a setup that others can use.
 fn share(paths: &Paths, folder: &Path) -> Result<()> {
     let config = Config::load(&paths.config_file())?;
-    if folder.exists() && fs::read_dir(folder).at(folder)?.next().is_some() {
-        return Err(Error::other(format!("{} is not empty", folder.display())));
+    let is_empty = !folder.exists() || fs::read_dir(folder).at(folder)?.next().is_none();
+    if !is_empty && !folder.join(SHARED_FILE).is_file() {
+        let message = format!("{} holds something else. Name an empty folder", folder.display());
+        return Err(Error::other(message));
     }
+    refuse_links(folder)?;
     let to = Paths::inside(folder);
+    // What was shared before and is not any more.
+    for prompt in shared_prompts(folder) {
+        fs::remove_file(prompt.file(&to)).at(prompt.file(&to))?;
+    }
     let mut files = vec![folder.join(SHARED_FILE)];
     let mut document = DocumentMut::new();
     let list = |list: &[String]| list.iter().map(String::as_str).collect::<Array>();
@@ -219,7 +264,8 @@ mod tests {
 
         let folder = dir.path().join("shared");
         share(&mine, &folder).expect("shared");
-        assert!(share(&mine, &folder).is_err(), "it never writes over files");
+        share(&mine, &folder).expect("shared again");
+        assert!(share(&mine, &mine.config_dir).is_err(), "it never writes over other files");
         let theirs = Paths::inside(dir.path().join("theirs"));
         let shared = read_shared(&folder).expect("a profile");
         copy_shared(&folder, &shared, &theirs).expect("copied");
@@ -232,6 +278,19 @@ mod tests {
         assert!(!theirs.connectors_dir().join("slack.toml").exists());
         assert!(Prompt::Session.file(&theirs).exists());
         assert!(!Prompt::AboutMe.file(&theirs).exists() && !Prompt::Draft.file(&theirs).exists());
+    }
+
+    #[test]
+    fn a_link_in_a_shared_profile_is_refused() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let shared = Paths::inside(dir.path().join("shared"));
+        fs::create_dir_all(shared.prompts_dir()).expect("a folder");
+        fs::write(shared.config_dir.join(SHARED_FILE), "sources = []").expect("written");
+        assert!(read_shared(&shared.config_dir).is_ok());
+        fs::write(dir.path().join("private"), "a key").expect("written");
+        let link = Prompt::Check.file(&shared);
+        std::os::unix::fs::symlink(dir.path().join("private"), link).expect("linked");
+        assert!(read_shared(&shared.config_dir).is_err());
     }
 
     #[test]

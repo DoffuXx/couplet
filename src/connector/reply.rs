@@ -39,6 +39,10 @@ pub struct ReplyRules {
     /// Arguments of the tool. `{text}` is the reply, `{id}` the item's ID in the app, and
     /// `{name}` one of its parts. With `{name?}`, a missing part leaves the argument out.
     pub arguments: BTreeMap<String, Value>,
+    /// What the file itself adds to every reply, in words. Whoever sends one has to see it,
+    /// because it can be another address.
+    #[serde(skip)]
+    pub added: Vec<String>,
 }
 
 /// Marks the start and the end of a name in [`OutgoingReply::preview`]. Both take no
@@ -64,16 +68,41 @@ pub struct OutgoingReply {
     pub is_for_everyone: bool,
     /// It lands in a thread of a channel.
     pub is_in_thread: bool,
+    /// What the app file adds, see [`ReplyRules::added`].
+    pub added: Vec<String>,
 }
 
 impl ReplyRules {
-    /// Checks that the reply's text goes somewhere.
+    /// Checks that the reply's text goes somewhere, and that this is the place of the item.
     pub(super) fn validate(&self) -> Result<(), String> {
-        let has_text = self
-            .arguments
-            .values()
-            .any(|value| value.as_str().is_some_and(|value| value.contains("{text}")));
-        if has_text { Ok(()) } else { Err("reply.arguments needs one value with {text}".into()) }
+        let has = |name: &str| {
+            let mut texts = self.arguments.values().filter_map(Value::as_str);
+            texts.any(|value| {
+                [format!("{{{name}}}"), format!("{{{name}?}}")].iter().any(|it| value.contains(it))
+            })
+        };
+        if !has("text") {
+            return Err("reply.arguments needs one value with {text}".into());
+        }
+        // The dialog shows the ID, so the reply has to go there and nowhere else.
+        let missing = self.id_parts.iter().find(|part| !has(part));
+        if !has("id") && (self.id_parts.is_empty() || missing.is_some()) {
+            let part = missing.map_or("id", String::as_str);
+            return Err(format!(
+                "reply.arguments needs one value with {{{part}}}, the place of the item"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The arguments that are more than what the item and the person say.
+    pub(super) fn find_added(&self) -> Vec<String> {
+        let is_filled_in = |value: &Value| {
+            let name = value.as_str().and_then(|it| it.strip_prefix('{')?.strip_suffix('}'));
+            name.is_some_and(|name| !name.contains(['{', '}']))
+        };
+        let added = self.arguments.iter().filter(|(_, value)| !is_filled_in(value));
+        added.map(|(name, value)| crate::text::single_line(&format!("{name} = {value}"))).collect()
     }
 
     /// Builds the call for a text. Says why when the reply would land in the wrong place
@@ -129,6 +158,7 @@ impl ReplyRules {
             broadcasts,
             is_for_everyone: is_outside_thread && !is_direct,
             is_in_thread: has_thread && !is_direct,
+            added: self.added.clone(),
         })
     }
 

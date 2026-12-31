@@ -653,6 +653,14 @@ impl Item {
         if self.waits_on.is_empty() { &self.from } else { &self.waits_on }
     }
 
+    /// Everybody else in it, as far as they have a name. Some are in here twice.
+    pub fn others(&self) -> impl Iterator<Item = &str> {
+        let people = self.people.iter().map(|person| person.name.as_str());
+        let writers = self.messages.iter().filter(|it| !it.mine).map(|it| it.from.as_str());
+        let names = [self.from.as_str(), self.holder()].into_iter().chain(people).chain(writers);
+        names.filter(|name| !name.trim().is_empty())
+    }
+
     /// The short answers that are ready. They are for whoever asked, and for nobody else.
     pub fn quick_replies(&self) -> &[String] {
         if self.handed_to().is_some() { &[] } else { &self.triage.replies }

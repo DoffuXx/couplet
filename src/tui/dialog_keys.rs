@@ -471,8 +471,8 @@ impl App {
             return line.map_or(Ok(()), |line| self.tell_claude(id, &line));
         }
         match (dialog.editor.text().trim(), dialog.purpose) {
-            ("", _) | (_, Purpose::HandOver(_) | Purpose::Ask) => Ok(()),
             (topic, Purpose::Topic(_)) => self.set_topic(dialog.items, topic),
+            ("", _) | (_, Purpose::HandOver(_) | Purpose::Ask) => Ok(()),
             (words, Purpose::Remember) => self.remember_about_me(words),
             (title, Purpose::Note) => self.add_note(title),
             (name, Purpose::NewApp) => self.new_app(name),

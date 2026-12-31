@@ -13,6 +13,7 @@ use super::dialog::{
 };
 use super::keys::ItemAction;
 use super::line_editor::LineEditor;
+use super::rows::NO_TOPIC;
 use super::screen;
 use super::undo::{Before, Undo};
 use crate::claude::{Cancel, MAX_TOPIC_CHARS, remember};
@@ -314,8 +315,15 @@ impl App {
 
     pub(super) fn set_topic(&mut self, items: Vec<Item>, topic: &str) -> Result<()> {
         self.marked.clear();
-        let topic = text::truncate(&text::single_line(topic), MAX_TOPIC_CHARS);
-        self.change(items, Some(&topic), None, |item| item.triage.topic.clone_from(&topic))
+        let mut topic = text::truncate(&text::single_line(topic), MAX_TOPIC_CHARS);
+        if topic.eq_ignore_ascii_case(NO_TOPIC) {
+            topic.clear();
+        }
+        if topic.is_empty() && items.iter().all(|item| item.triage.topic.is_empty()) {
+            return Ok(());
+        }
+        let say = if topic.is_empty() { "No topic" } else { &topic };
+        self.change(items, Some(say), None, |item| item.triage.topic.clone_from(&topic))
     }
 
     /// Marks everything in the list, or takes all marks away.
@@ -476,6 +484,7 @@ impl App {
                     changed.triage.steps,
                     changed.own_urgency,
                     changed.triage.topic,
+                    changed.note,
                 ),
                 logged: log,
             });

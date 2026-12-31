@@ -11,7 +11,7 @@ and the item opens as its own Claude Code session in tmux. It keeps that session
 
 There are no API keys. Everything goes through the `claude` binary you already use.
 
-![A minute with the demo: the brief, a quick answer, handing over, a reminder and a check](docs/images/demo.gif)
+![Less than a minute with the demo: the brief, a quick answer, topics, skills, what Claude gets, and a check](docs/images/demo.gif)
 
 ## Try it
 
@@ -121,8 +121,8 @@ Things that happen by themselves:
 
 - Items about the same thing stand together under one heading, also when one is a Slack thread and the other a task. A
   check names the topic, it stays the same from then on, and `:topic` changes it.
-- Every person and every topic has a colour that comes from the name, so it is always the same one. `[colors]` in the
-  settings changes it.
+- Every person and every topic gets a colour the first time it shows up. It is saved with your inbox, so it stays.
+  `[colors]` in the settings chooses another one.
 - What is finished stays out of the inbox, and leaves it. Each check also looks again at older items: is the task
   deployed, did somebody say thanks? The item moves to **Done** with the reason. When that was wrong, `d` on it
   brings it back, and it stays until there is news.
@@ -354,7 +354,10 @@ couplet profile new support --from ./our-support     # what the others do
 
 Your account, projects, keys, items, `about-me` and `my-style` stay with you. Read the files once before you give them away,
 because a prompt can name a client. Whoever uses them sees which tools may read and post, and has to agree. A shared
-folder can't set which program runs.
+folder can't set which program runs, and what an app file adds to a reply is pointed out before each one is sent.
+
+After a change, run `share` with the same folder again. The others repeat their command, and keep their inbox. For setups
+of people you don't know, read the files too: Claude follows the words in them.
 
 Anything that can print JSON can add items too:
 

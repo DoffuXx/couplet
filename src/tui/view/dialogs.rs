@@ -203,7 +203,10 @@ fn apps(app: &App, dialog: &AppsDialog, width: usize, height: usize) -> Sheet {
                 let mark = if *is_on { "[x]" } else { "[ ]" };
                 (format!("{mark} {name}"), own(is_own))
             }
-            AppsRow::NewApp => ("  + New app".into(), ""),
+            AppsRow::NewApp => (
+                "  + New app".into(),
+                "  by hand. In a shell, `couplet app NAME` lets Claude do it",
+            ),
             AppsRow::Prompt { prompt, is_own } => {
                 (format!("    Prompt: {}", prompt.name()), own(is_own))
             }
@@ -214,7 +217,7 @@ fn apps(app: &App, dialog: &AppsDialog, width: usize, height: usize) -> Sheet {
                 clip(&name, width.saturating_sub(14)),
                 if is_marked { theme.strong() } else { theme.text() },
             ),
-            Span::styled(aside, theme.faint()),
+            Span::styled(clip(aside, width.saturating_sub(name.width() + 2)), theme.faint()),
         ])
     });
     Sheet {
@@ -565,7 +568,8 @@ fn session(theme: Theme, dialog: &SessionDialog, width: usize) -> Sheet {
 }
 
 fn folder(theme: Theme, dialog: &FolderDialog, name: &str, width: usize, height: usize) -> Sheet {
-    let mut lines = field(theme, &dialog.filter, width, "type to filter, or a path");
+    let mut lines =
+        field(theme, &dialog.filter, width, "type to filter, or a path. ~ is your home folder");
     lines.push(Line::default());
     let matches = dialog.matches();
     let count = MAX_FOLDERS.min(height.saturating_sub(8)).max(1);
@@ -579,7 +583,11 @@ fn folder(theme: Theme, dialog: &FolderDialog, name: &str, width: usize, height:
         ]));
     }
     if matches.is_empty() {
-        lines.push(Line::styled("  No folder like that. Type a full path", theme.muted()));
+        let says = match dialog.picked() {
+            Some(_) => "  This folder exists",
+            None => "  No folder like that. Type a full path",
+        };
+        lines.push(Line::styled(says, theme.muted()));
     }
     Sheet {
         title: match dialog.others.len() {
@@ -660,7 +668,8 @@ fn asks(app: &App, dialog: &TextDialog) -> (String, &'static str, &'static str) 
                 [item] => format!("is {}", item.short_name()),
                 many => format!("are these {}", many.len()),
             };
-            (format!("What {what} about?"), "a word or two, such as Checkout", "put it there")
+            let does = if dialog.editor.text().is_empty() { "no topic" } else { "put it there" };
+            (format!("What {what} about?"), "a word or two, such as Checkout", does)
         }
         Purpose::NewApp => ("What is the app called?".into(), "such as linear", "write its file"),
     }

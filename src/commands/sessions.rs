@@ -213,7 +213,7 @@ fn git(folder: &Path, args: &[&str]) -> Result<String> {
 /// Asks for a yes in the terminal.
 pub fn confirm(question: &str) -> Result<bool> {
     if !io::stdin().is_terminal() {
-        return Err(Error::other("Nothing was changed. Run it in a terminal to answer that"));
+        return Err(Error::other("Nobody could answer that question. Run it in a terminal"));
     }
     print!("{question} [y/N] ");
     io::stdout().flush()?;
