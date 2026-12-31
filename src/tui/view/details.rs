@@ -144,10 +144,21 @@ impl<'a> Page<'a> {
 
         let now = self.app.now.timestamp();
         let state = match item.state {
-            State::Open => item.note.clone(),
+            State::Open => match item.waits_on.as_str() {
+                "" => item.note.clone(),
+                name if name == item.from || item.note.contains(name) => item.note.clone(),
+                name if item.note.is_empty() => format!("{name} had it"),
+                name => format!("{}. {name} had it", item.note),
+            },
             State::Waiting { since: at } => {
-                let since = format!("Their turn since {}", clock::moment(at, &self.app.now));
-                if item.note.is_empty() { since } else { format!("{since}. {}", item.note) }
+                let mut text = format!("Their turn since {}", clock::moment(at, &self.app.now));
+                if !item.note.is_empty() {
+                    text = format!("{text}. {}", item.note);
+                }
+                if let Some(back) = item.follow_up_at {
+                    text = format!("{text}. Comes back {}", clock::moment(back, &self.app.now));
+                }
+                text
             }
             State::Snoozed { until } => {
                 format!("Comes back {}", clock::moment(until, &self.app.now))
@@ -280,7 +291,11 @@ impl<'a> Page<'a> {
                 self.section(
                     self.theme.icons.reply,
                     "Reply",
-                    "w tell Claude what to say   e write it yourself",
+                    if item.quick_replies().is_empty() {
+                        "w tell Claude what to say   e write it yourself"
+                    } else {
+                        "w has quick answers   e write it yourself"
+                    },
                 );
             }
             return;

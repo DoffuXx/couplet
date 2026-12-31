@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::civil::Time;
 use jiff::{Timestamp, ZonedDateTime};
 
-use super::app::{App, Request};
+use super::app::{App, Request, Side};
 use super::dialog::{
     CommandsDialog, Confirm, Dialog, FolderDialog, Menu, Page, Purpose, SendChoice, SendDialog,
     SessionDialog, SessionField, SnoozeDialog, TextDialog, Then,
@@ -16,6 +16,7 @@ use super::keys::commands;
 use super::line_editor::LineEditor;
 use super::screen;
 use super::settings::SettingsDialog;
+use super::undo::Undo;
 use crate::clock::{self, Snooze};
 use crate::commands::standup_text;
 use crate::engine::Trigger;
@@ -66,6 +67,22 @@ impl App {
         match dialog {
             Dialog::Page { page: Page::Help, .. } if key.code == KeyCode::Char('/') => {
                 self.dialog = Some(Dialog::Commands(CommandsDialog::default()));
+                Ok(())
+            }
+            // A number goes to the item that it stands for.
+            Dialog::Page { page: Page::Brief, .. }
+                if matches!(key.code, KeyCode::Char('1'..='9')) =>
+            {
+                let KeyCode::Char(sign) = key.code else { return Ok(()) };
+                let place = sign.to_digit(10).and_then(|it| usize::try_from(it).ok()).unwrap_or(1);
+                match self.brief.asks.get(place.wrapping_sub(1)).map(|ask| ask.id) {
+                    Some(id) => {
+                        self.go_to(id);
+                        self.side = Side::Details;
+                        self.step_at = None;
+                    }
+                    None => self.dialog = Some(dialog),
+                }
                 Ok(())
             }
             Dialog::Page { page: Page::Standup, .. } if key.code == KeyCode::Char('y') => {
@@ -297,6 +314,7 @@ impl App {
                     self.undo.retain(|step| !step.is_about(item.id));
                     self.kept_words.remove(&Purpose::Wish(item.id));
                     self.kept_words.remove(&Purpose::Tell(item.id));
+                    self.remember(Undo::Forgotten(name.clone()));
                     self.say(format!("Deleted {name}"));
                 }
                 self.reload()
@@ -307,7 +325,11 @@ impl App {
     /// Esc closes a text field, but a sentence is too much to type twice.
     fn keep_words(&mut self, dialog: &TextDialog) {
         let words = dialog.editor.text().trim();
-        if !words.is_empty() {
+        if words.is_empty() {
+            // It was emptied on purpose, maybe after the safety net took the words.
+            self.kept_words.remove(&dialog.purpose);
+            self.save_words(dialog.purpose, "");
+        } else {
             self.kept_words.insert(dialog.purpose, words.to_owned());
             self.save_words(dialog.purpose, words);
             let key = match dialog.purpose {
@@ -315,15 +337,34 @@ impl App {
                 Purpose::Wish(_) => "w",
                 Purpose::NewApp => "I, then New app,",
                 Purpose::Tell(_) => "T, then Up",
+                Purpose::HandOver(_) => "M",
+                Purpose::Remember => ":remember",
             };
             self.say(format!("{key} brings your words back"));
         }
     }
 
+    /// The quick reply above or below the one in the field. Nothing when the person has typed
+    /// words of their own, or when there is none.
+    fn quick_reply(&self, dialog: &TextDialog, key: KeyEvent) -> Option<String> {
+        let Purpose::Wish(id) = dialog.purpose else { return None };
+        let replies = self.item_by_id(id)?.quick_replies();
+        let place = replies.iter().position(|reply| reply == dialog.editor.text());
+        let next = match (step_while_typing(key)?, place) {
+            (1, Some(place)) => (place + 1).min(replies.len() - 1),
+            (_, Some(place)) => place.saturating_sub(1),
+            (1, None) if dialog.editor.text().is_empty() => 0,
+            _ => return None,
+        };
+        replies.get(next).cloned()
+    }
+
     fn handle_text(&mut self, mut dialog: TextDialog, key: KeyEvent) -> Result<()> {
         if key.code != KeyCode::Enter {
             let is_empty = dialog.editor.text().is_empty();
-            if key.code == KeyCode::Up && is_empty {
+            if let Some(reply) = self.quick_reply(&dialog, key) {
+                dialog.editor = LineEditor::new(&reply);
+            } else if key.code == KeyCode::Up && is_empty {
                 if let Some(words) = self.kept_words.remove(&dialog.purpose) {
                     dialog.editor = LineEditor::new(&words);
                 }
@@ -333,9 +374,20 @@ impl App {
             self.dialog = Some(Dialog::Text(dialog));
             return Ok(());
         }
+        if matches!(dialog.purpose, Purpose::HandOver(_)) && !dialog.editor.text().trim().is_empty()
+        {
+            // The line below the field says what is wrong with it.
+            let Ok(given) = self.read_hand_over(dialog.editor.text()) else {
+                self.dialog = Some(Dialog::Text(dialog));
+                return Ok(());
+            };
+            self.save_words(dialog.purpose, "");
+            return self.hand_over(dialog.items, &given);
+        }
         self.save_words(dialog.purpose, "");
         match (dialog.editor.text().trim(), dialog.purpose) {
-            ("", _) => Ok(()),
+            ("", _) | (_, Purpose::HandOver(_)) => Ok(()),
+            (words, Purpose::Remember) => self.remember_about_me(words),
             (title, Purpose::Note) => self.add_note(title),
             (name, Purpose::NewApp) => self.new_app(name),
             (line, Purpose::Tell(item_id)) => self.tell_claude(item_id, line),

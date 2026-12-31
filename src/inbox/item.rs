@@ -81,6 +81,18 @@ pub struct Item {
     /// The person took it back after it was finished, so only news can finish it again.
     #[serde(default)]
     pub stays_open: bool,
+    /// Who has it while it waits. Empty for whoever asked.
+    #[serde(default)]
+    pub waits_on: String,
+    /// When it comes back while it waits, instead of after the usual days.
+    #[serde(default)]
+    pub follow_up_at: Option<Timestamp>,
+    /// When its time to come back was over. It ranks like something new since then.
+    #[serde(default)]
+    pub came_back_at: Option<Timestamp>,
+    /// How urgent the person says it is. It wins over what Claude says, until there is news.
+    #[serde(default)]
+    pub own_urgency: Option<Urgency>,
 }
 
 /// Why something is in the inbox.
@@ -148,6 +160,9 @@ pub struct Triage {
     pub steps: Vec<Step>,
     /// What not to do.
     pub avoid: Vec<String>,
+    /// Short answers that are ready to send, besides the draft.
+    #[serde(default)]
+    pub replies: Vec<String>,
     /// The person wrote last and expects nothing back.
     #[serde(default)]
     pub settled: bool,
@@ -165,6 +180,7 @@ impl Default for Triage {
             next_step: String::new(),
             steps: Vec::new(),
             avoid: Vec::new(),
+            replies: Vec::new(),
             settled: false,
             coding: false,
             warning: String::new(),
@@ -191,6 +207,15 @@ pub struct Step {
     pub text: String,
     /// Ticked by the person.
     pub done: bool,
+}
+
+impl Step {
+    /// Whether it is to answer somebody, and not done yet.
+    fn is_open_answer(&self) -> bool {
+        const WORDS: [&str; 3] = ["answer", "reply", "respond"];
+        let first = self.text.split_whitespace().next().unwrap_or_default().to_lowercase();
+        !self.done && WORDS.contains(&first.as_str())
+    }
 }
 
 /// A reply that has not been sent.
@@ -462,6 +487,10 @@ impl Item {
             is_over_in_app: false,
             arrived_at: None,
             stays_open: false,
+            waits_on: String::new(),
+            follow_up_at: None,
+            came_back_at: None,
+            own_urgency: None,
         }
     }
 
@@ -548,9 +577,12 @@ impl Item {
     /// names first, else who asked. A task that is handed over waits for the one who has it now.
     pub fn addressee(&self, reply: &str) -> &str {
         let first_in = |text: &str| {
-            let named = self.people.iter().filter(|person| !person.name.is_empty());
-            named
-                .filter_map(|person| Some((text.find(&person.name)?, person.name.as_str())))
+            // Whoever has it may never have written in this conversation.
+            let people = self.people.iter().map(|person| person.name.as_str());
+            people
+                .chain([self.waits_on.as_str()])
+                .filter(|name| !name.is_empty())
+                .filter_map(|name| Some((text.find(name)?, name)))
                 .min()
                 .map(|(_, name)| name)
         };
@@ -561,14 +593,17 @@ impl Item {
 
     /// Ticks the step that was to answer, once that is done.
     pub fn tick_answer(&mut self) {
-        const WORDS: [&str; 3] = ["answer", "reply", "respond"];
-        let is_answer = |step: &&mut Step| {
-            let first = step.text.split_whitespace().next().unwrap_or_default().to_lowercase();
-            !step.done && WORDS.contains(&first.as_str())
-        };
-        if let Some(step) = self.triage.steps.iter_mut().find(is_answer) {
+        if let Some(step) = self.triage.steps.iter_mut().find(|step| step.is_open_answer()) {
             step.done = true;
         }
+    }
+
+    /// Whether there is something to do before the step that is to answer. Without such a step,
+    /// a reply is what the item is about.
+    pub fn has_steps_before_answer(&self) -> bool {
+        let steps = &self.triage.steps;
+        let answer = steps.iter().position(Step::is_open_answer).unwrap_or(0);
+        steps[..answer].iter().any(|step| !step.done)
     }
 
     /// The newest message somebody else wrote.
@@ -576,12 +611,56 @@ impl Item {
         self.messages.iter().rev().find(|message| !message.mine)
     }
 
-    /// Whose turn it is once the person put it away as "their turn".
-    pub fn waits_for(&self) -> String {
-        match self.from.as_str() {
+    /// When it last asked for attention: by news, or because its time had come.
+    pub fn asked_at(&self) -> Timestamp {
+        self.active_at.max(self.came_back_at.unwrap_or(self.active_at))
+    }
+
+    /// Whether it is back because the person wanted to see it again now.
+    pub fn is_back(&self) -> bool {
+        self.state == State::Open && self.came_back_at.is_some_and(|at| at > self.active_at)
+    }
+
+    /// Who has it while it waits. Empty when nobody is known.
+    pub fn holder(&self) -> &str {
+        if self.waits_on.is_empty() { &self.from } else { &self.waits_on }
+    }
+
+    /// The short answers that are ready. They are for whoever asked, and for nobody else.
+    pub fn quick_replies(&self) -> &[String] {
+        if self.handed_to().is_some() { &[] } else { &self.triage.replies }
+    }
+
+    /// Who has it while it waits, when that is not whoever asked.
+    pub fn handed_to(&self) -> Option<&str> {
+        let name = Some(self.waits_on.as_str()).filter(|name| !name.is_empty())?;
+        (matches!(self.state, State::Waiting { .. }) && name != self.from).then_some(name)
+    }
+
+    /// Puts it away until somebody else has done something. Without a name, that is whoever
+    /// asked.
+    pub fn wait_for(&mut self, name: &str, back: Option<Timestamp>, now: Timestamp) {
+        self.state = State::Waiting { since: now };
+        name.clone_into(&mut self.waits_on);
+        self.follow_up_at = back;
+        self.note = match self.holder() {
             "" => String::new(),
-            from => format!("You wait for {from}"),
-        }
+            name => format!("You wait for {name}"),
+        };
+    }
+
+    /// Makes it one step more or less urgent. What was only good to know needs the person once
+    /// they say that it is urgent.
+    pub fn shift_urgency(&mut self, is_more: bool) {
+        let is_promoted = is_more && !self.needs_me;
+        self.needs_me |= is_more;
+        self.triage.urgency = match (self.triage.urgency, is_more) {
+            _ if is_promoted => Urgency::Today,
+            (Urgency::Now | Urgency::Today, true) => Urgency::Now,
+            (Urgency::Later, true) | (Urgency::Now, false) => Urgency::Today,
+            (Urgency::Today | Urgency::Later, false) => Urgency::Later,
+        };
+        self.own_urgency = Some(self.triage.urgency);
     }
 
     /// Whether a status from the app is another one than the last.
@@ -716,7 +795,17 @@ mod tests {
 
     #[test]
     fn an_item_of_the_first_version_can_be_read() {
-        let new = ["seen_at", "tried_at", "is_over_in_app", "arrived_at", "stays_open"];
+        let new = [
+            "seen_at",
+            "tried_at",
+            "is_over_in_app",
+            "arrived_at",
+            "stays_open",
+            "waits_on",
+            "follow_up_at",
+            "came_back_at",
+            "own_urgency",
+        ];
         let known = item(1, "WEB-1", "Header");
         let mut old = serde_json::to_value(&known).expect("json");
         for field in new {

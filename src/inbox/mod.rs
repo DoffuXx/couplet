@@ -4,6 +4,7 @@ mod activity;
 mod find;
 mod item;
 mod merge;
+mod morning;
 mod next;
 mod store;
 
@@ -14,4 +15,5 @@ pub use item::{
     SessionStatus, State, Step, Triage, Urgency,
 };
 pub use merge::{Change, SENT_FROM_HERE};
+pub use morning::{Morning, morning};
 pub use store::{CheckRecord, LogEntry, LogKind, SentReply, SourceRecord, Store, Usage};

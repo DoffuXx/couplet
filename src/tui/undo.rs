@@ -1,9 +1,12 @@
 //! Taking back what a key did.
 
+use jiff::Timestamp;
+
 use super::app::App;
 use super::dialog::Purpose;
+use crate::claude::unremember;
 use crate::error::Result;
-use crate::inbox::{Draft, LogKind, State, Step};
+use crate::inbox::{Draft, LogKind, State, Step, Urgency};
 
 /// How many steps back are possible.
 const MAX_UNDO: usize = 50;
@@ -23,6 +26,10 @@ pub enum Undo {
     },
     /// Removes a note that was just added.
     Note(i64),
+    /// Forgets a line that Claude was just told about the person.
+    Remembered(String),
+    /// An item was deleted for good. That cannot be taken back either.
+    Forgotten(String),
     /// A reply went to this item. That cannot be taken back, and saying so is better than
     /// undoing something older.
     Sent { item_id: i64, name: String },
@@ -36,6 +43,7 @@ impl Undo {
             Self::Draft { item_id, .. } | Self::Note(item_id) | Self::Sent { item_id, .. } => {
                 *item_id == id
             }
+            Self::Remembered(_) | Self::Forgotten(_) => false,
         }
     }
 }
@@ -47,8 +55,13 @@ pub struct Before {
     pub(super) state: State,
     pub(super) note: String,
     pub(super) steps: Vec<Step>,
+    pub(super) waits_on: String,
+    pub(super) follow_up_at: Option<Timestamp>,
+    pub(super) urgency: Urgency,
+    pub(super) needs_me: bool,
+    pub(super) own_urgency: Option<Urgency>,
     /// What the key press led to. When something else changed it since, that wins.
-    pub(super) after: (State, Vec<Step>),
+    pub(super) after: (State, Vec<Step>, Option<Urgency>),
     pub(super) logged: Option<LogKind>,
 }
 
@@ -78,6 +91,15 @@ impl App {
                 self.say(format!("The reply to {name} is sent. That can't be undone"));
                 return Ok(());
             }
+            Some(Undo::Forgotten(name)) => {
+                self.say(format!("{name} is deleted. That can't be undone"));
+                return Ok(());
+            }
+            Some(Undo::Remembered(line)) => {
+                let is_gone = unremember(&self.workspace.paths, &line)?;
+                self.say(if is_gone { "Undone. Claude forgot it" } else { "It was gone already" });
+                return Ok(());
+            }
             Some(Undo::Draft { item_id, before, after, wish }) => {
                 if let Some(wish) = wish {
                     self.kept_words.insert(Purpose::Wish(item_id), wish);
@@ -92,14 +114,22 @@ impl App {
             Some(Undo::Items(steps_back)) => steps_back,
         };
         let mut undone = Vec::new();
+        let mut stays = String::new();
         for before in steps_back {
             let mut is_same = false;
             let item = self.workspace.store.change(before.item_id, |item| {
-                is_same = (&item.state, &item.triage.steps) == (&before.after.0, &before.after.1);
+                let (state, steps, urgency) = &before.after;
+                is_same =
+                    (&item.state, &item.triage.steps, &item.own_urgency) == (state, steps, urgency);
                 if is_same {
                     item.state = before.state;
                     item.note = before.note;
                     item.triage.steps = before.steps;
+                    item.waits_on = before.waits_on;
+                    item.follow_up_at = before.follow_up_at;
+                    item.triage.urgency = before.urgency;
+                    item.own_urgency = before.own_urgency;
+                    item.needs_me = before.needs_me;
                 }
             })?;
             if let Some(item) = item.filter(|_| is_same) {
@@ -107,11 +137,13 @@ impl App {
                     self.workspace.store.unlog(kind, item.id)?;
                 }
                 undone.push(item);
+            } else if let Some(item) = self.item_by_id(before.item_id) {
+                stays = item.short_name();
             }
         }
         self.reload()?;
         match undone.as_slice() {
-            [] => self.say("It changed in the meantime, so it stays"),
+            [] => self.say(format!("{stays} changed in the meantime, so it stays")),
             [item] => {
                 self.go_to(item.id);
                 self.say(format!("Undone: {}", item.title));

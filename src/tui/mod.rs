@@ -71,6 +71,9 @@ pub fn run(workspace: Workspace, start: &Start, is_popup: bool) -> Result<()> {
     let mut app = App::new(workspace, reports, events, is_popup)?;
     // Before the screen opens, so a name that fits nothing is told in the shell.
     app.start_at(start)?;
+    if *start == Start::Inbox {
+        app.open_brief();
+    }
     if app.closing == Closing::Now {
         return Ok(());
     }

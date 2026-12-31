@@ -20,10 +20,14 @@ impl Claude {
             "properties": { "reply": { "type": "string" } },
             "required": ["reply"],
         });
-        let system = prompts::system(&self.paths, &[Prompt::Draft])?;
+        let system = prompts::system(&self.paths, &[Prompt::Draft, Prompt::AboutMe])?;
         let run = Run {
             guard: None,
-            prompt: format!("{}\n# What the user wants to say\n\n{wish}\n", brief::render(item)),
+            prompt: format!(
+                "{}\n{}# What the user wants to say\n\n{wish}\n",
+                brief::render(item),
+                reader(item)
+            ),
             args: [
                 "--model",
                 &self.config.draft_model,
@@ -46,5 +50,13 @@ impl Claude {
             .map(text::sanitize)
             .filter(|reply| !reply.is_empty())
             .ok_or_else(|| Error::Claude("it wrote no reply".into()))
+    }
+}
+
+/// Who the reply is for, when that is not whoever wrote last.
+fn reader(item: &Item) -> String {
+    match item.handed_to() {
+        Some(name) => format!("# Who the reply is for\n\n{name}, who has it now. Name them.\n\n"),
+        None => String::new(),
     }
 }

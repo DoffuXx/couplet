@@ -720,3 +720,76 @@ fn the_order_can_be_turned_around() {
     terminal.press(&["O"]);
     terminal.wait("oldest", |it| is_first(it, "Access to the photo", "Which discount"));
 }
+
+#[test]
+fn the_brief_leads_to_an_item() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["B"]);
+    terminal.sees("5 items need you");
+    terminal.press(&["3"]);
+    terminal.misses("5 items need you");
+    terminal.sees("Aisha Bello mentioned you");
+}
+
+#[test]
+fn a_short_answer_goes_to_the_question_and_not_out() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w"]);
+    terminal.sees("Tomasz knows the rule");
+    terminal.press(&["Down", "C-n", "Enter"]);
+    terminal.sees("Send this to Slack #bike-shop?");
+    terminal.sees("│ The voucher wins, never both.");
+    // The order was not looked up yet, so the work is not over.
+    terminal.sees("❯ 2. Send, and I still have work here");
+    terminal.press(&["Escape"]);
+    terminal.sees("yours, not sent");
+}
+
+#[test]
+fn somebody_else_can_have_an_item() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter"]);
+    terminal.press(&["M", "t", "o", "m", "Space", "3", "d"]);
+    terminal.sees("Tomasz Nowak has it. It comes back");
+    terminal.misses("has that name yet");
+    terminal.press(&["Enter"]);
+    terminal.sees("Tomasz Nowak has it now");
+    terminal.press(&["Escape", "2"]);
+    terminal.sees("Tomasz Nowak  1");
+    terminal.press(&["1", "u"]);
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn urgency_and_reminders_are_the_persons_own() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "+"]);
+    terminal.sees("Now. Press u to undo");
+    terminal.press(&["Escape", "n", "C", "a", "l", "l", "Space", "@", "3", "d"]);
+    terminal.sees("Comes back");
+    terminal.press(&["Enter"]);
+    terminal.sees("Later 2");
+}
+
+#[test]
+fn a_name_for_a_hand_over_is_asked_again_when_the_day_is_wrong() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["M", "j", "o", "n", "Space", "2", "5", ":", "0", "0", "Enter"]);
+    terminal.sees("I can't read when");
+    terminal.press(&["Escape", "j", "M"]);
+    // The words belong to the item that they were typed for.
+    terminal.sees("a name, and a day");
+    terminal.press(&["Escape", "k", "M", "C-u", "@", "f", "r", "i", "Enter"]);
+    terminal.sees("Write a name first");
+}
+
+#[test]
+fn what_claude_was_told_can_be_taken_back() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&[":", "r", "e", "m", "e", "m", "b", "e", "r", "Enter"]);
+    terminal.sees("What should Claude know about you?");
+    terminal.press(&["b", "r", "i", "e", "f", "Enter"]);
+    terminal.sees("Claude knows it from now on");
+    terminal.press(&["u"]);
+    terminal.sees("Claude forgot it");
+}

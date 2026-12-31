@@ -6,6 +6,7 @@ use jiff::Timestamp;
 
 use crate::cli::ListArgs;
 use crate::clock;
+use crate::engine::items_of_now;
 use crate::error::Result;
 use crate::inbox::{Item, State, Urgency};
 use crate::text::clip;
@@ -13,7 +14,7 @@ use crate::workspace::Workspace;
 
 /// Prints the open items, the most urgent first.
 pub fn list(workspace: &Workspace, args: &ListArgs) -> Result<()> {
-    let mut items = workspace.store.items()?;
+    let mut items = items_of_now(workspace)?;
     let mut out = io::stdout().lock();
     if args.json {
         serde_json::to_writer_pretty(&mut out, &items)?;
@@ -40,7 +41,7 @@ pub fn list(workspace: &Workspace, args: &ListArgs) -> Result<()> {
 /// Prints the counts, short enough for a tmux status line. Prints nothing when nothing
 /// waits, so the line stays clean.
 pub fn status(workspace: &Workspace) -> Result<()> {
-    writeln!(io::stdout(), "{}", summary(&workspace.store.items()?))?;
+    writeln!(io::stdout(), "{}", summary(&items_of_now(workspace)?))?;
     Ok(())
 }
 

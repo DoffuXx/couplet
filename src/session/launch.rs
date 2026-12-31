@@ -116,7 +116,9 @@ impl Sessions<'_> {
             return Err(Error::other("It has no session yet"));
         }
         if !item.session_is_your_turn() {
-            return Err(Error::other("Claude does not wait for words now. Press a to look"));
+            return Err(Error::other(
+                "Claude does not wait for words now. Press a in the inbox to look",
+            ));
         }
         let tag = tmux::Tag::new(self.paths, item.id);
         if tmux::is_inside_tmux() && tmux::type_into(&tag, line)? {

@@ -7,6 +7,7 @@ use jiff::civil::Weekday;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use crate::cli::StandupArgs;
+use crate::engine::items_of_now;
 use crate::error::Result;
 use crate::inbox::{Item, LogEntry, LogKind, PullState, State, Urgency};
 use crate::workspace::Workspace;
@@ -30,7 +31,7 @@ pub fn standup_text(workspace: &Workspace, days: Option<u16>, has_links: bool) -
         .to_zoned_datetime(now.time_zone().clone())
         .map_or(Timestamp::UNIX_EPOCH, |midnight| midnight.timestamp());
     let log = workspace.store.log_since(since)?;
-    let text = render(&log, &workspace.store.items()?, has_links);
+    let text = render(&log, &items_of_now(workspace)?, has_links);
     Ok(if text.is_empty() { "Nothing to tell yet\n".into() } else { text })
 }
 
@@ -88,7 +89,10 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
         let is_urgent = did.is_empty() && item.triage.urgency == Urgency::Now;
         bullet(item, has_links, if is_urgent { "urgent" } else { &did })
     });
-    let waiting = public().filter(is_waiting).map(|item| bullet(item, has_links, &did(item)));
+    let waiting = public().filter(is_waiting).map(|item| {
+        let line = bullet(item, has_links, &did(item));
+        if item.holder().is_empty() { line } else { format!("{line}, {} has it", item.holder()) }
+    });
 
     let mut out = String::new();
     section(&mut out, "Done", done);
@@ -173,10 +177,10 @@ mod tests {
             render(&log, &[header.clone()], true),
             "**Next**\n- WEB-1 [Header](https://example.com/1), in review (replied)\n"
         );
-        header.state = State::Waiting { since: Timestamp::UNIX_EPOCH };
+        header.wait_for("Jonas", None, Timestamp::UNIX_EPOCH);
         assert_eq!(
             render(&log, &[header], false),
-            "**Waiting for others**\n- WEB-1 Header, in review (replied)\n"
+            "**Waiting for others**\n- WEB-1 Header, in review (replied), Jonas has it\n"
         );
     }
 }

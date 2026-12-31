@@ -1,5 +1,6 @@
 //! What Claude is told. A file of the person in `prompts/` replaces the built-in one.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
@@ -17,11 +18,14 @@ pub enum Prompt {
     Finished,
     Recheck,
     Draft,
+    /// What the person told about themselves. It goes with checks and drafts.
+    AboutMe,
 }
 
 impl Prompt {
     /// Every prompt.
-    pub const ALL: [Self; 4] = [Self::Check, Self::Finished, Self::Recheck, Self::Draft];
+    pub const ALL: [Self; 5] =
+        [Self::Check, Self::Finished, Self::Recheck, Self::Draft, Self::AboutMe];
 
     /// The name of its file, without `.md`.
     pub fn name(self) -> &'static str {
@@ -30,6 +34,7 @@ impl Prompt {
             Self::Finished => "finished",
             Self::Recheck => "recheck",
             Self::Draft => "draft",
+            Self::AboutMe => "about-me",
         }
     }
 
@@ -40,6 +45,7 @@ impl Prompt {
             Self::Finished => include_str!("../../prompts/finished.md"),
             Self::Recheck => include_str!("../../prompts/recheck.md"),
             Self::Draft => include_str!("../../prompts/draft.md"),
+            Self::AboutMe => include_str!("../../prompts/about-me.md"),
         }
     }
 
@@ -76,6 +82,32 @@ pub fn write_missing(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
+/// Adds a line to what Claude knows about the person. Only their own words get here.
+pub fn remember(paths: &Paths, line: &str) -> Result<()> {
+    let mut text = Prompt::AboutMe.text(paths)?;
+    if text.lines().any(|known| known.strip_prefix("- ") == Some(line)) {
+        return Ok(());
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let _ = writeln!(text, "- {line}");
+    let file = Prompt::AboutMe.file(paths);
+    create_private_dir(&paths.prompts_dir())?;
+    create_private_file(&file)?;
+    fs::write(&file, text).at(&file)
+}
+
+/// Takes a line back that [`remember`] added, and says whether it was still there.
+pub fn unremember(paths: &Paths, line: &str) -> Result<bool> {
+    let text = Prompt::AboutMe.text(paths)?;
+    let told = format!("- {line}\n");
+    let Some((before, after)) = text.rsplit_once(&told) else { return Ok(false) };
+    let file = Prompt::AboutMe.file(paths);
+    fs::write(&file, format!("{before}{after}")).at(&file)?;
+    Ok(true)
+}
+
 /// The system prompt that is made of these parts.
 pub(super) fn system(paths: &Paths, parts: &[Prompt]) -> Result<String> {
     let mut out = String::new();
@@ -101,6 +133,24 @@ mod tests {
         let read = |prompt: Prompt| fs::read_to_string(prompt.file(&paths)).expect("a file");
         assert_eq!(read(Prompt::Draft), "mine");
         assert_eq!(read(Prompt::Check), Prompt::Check.built_in());
+    }
+
+    #[test]
+    fn what_is_remembered_is_told_line_by_line() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let paths = Paths::inside(dir.path());
+        remember(&paths, "Sam cannot wait").expect("written");
+        remember(&paths, "No newsletters").expect("written");
+        let told = system(&paths, &[Prompt::Draft, Prompt::AboutMe]).expect("prompt");
+        let start = Prompt::AboutMe.built_in().trim_end();
+        assert!(
+            told.contains(&format!("{start}\n\n- Sam cannot wait\n- No newsletters")),
+            "{told}"
+        );
+        assert!(told.ends_with(SAFETY));
+        assert!(unremember(&paths, "No newsletters").expect("written"));
+        assert!(!unremember(&paths, "No newsletters").expect("written"));
+        assert!(Prompt::AboutMe.text(&paths).expect("text").ends_with("- Sam cannot wait\n"));
     }
 
     #[test]

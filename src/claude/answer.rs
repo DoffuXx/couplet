@@ -24,6 +24,9 @@ const MAX_LINE_CHARS: usize = 300;
 /// Steps, and things to avoid, that are kept.
 const MAX_STEPS: usize = 12;
 
+/// Short answers that are kept.
+const MAX_REPLIES: usize = 3;
+
 /// Longest reply that is taken over.
 const MAX_DRAFT_CHARS: usize = 4000;
 
@@ -71,6 +74,7 @@ pub(super) struct AnswerItem {
     steps: Vec<String>,
     avoid: Vec<String>,
     draft: String,
+    replies: Vec<String>,
     settled: bool,
     finished: String,
     coding: bool,
@@ -168,6 +172,11 @@ pub(super) fn convert(answer: AnswerItem, request: &CheckRequest<'_>) -> Option<
             next_step: line(&answer.next_step),
             steps: lines(&answer.steps).map(|text| Step { text, done: false }).collect(),
             avoid: lines(&answer.avoid).collect(),
+            // Nobody should be offered a quick answer to a scam.
+            replies: lines(&answer.replies)
+                .take(MAX_REPLIES)
+                .filter(|_| connector.reply.is_some() && answer.warning.trim().is_empty())
+                .collect(),
             settled: answer.settled,
             coding: answer.coding,
             warning: line(&answer.warning),

@@ -25,6 +25,10 @@ For each item:
 - draft: a reply in the user's name, ready to send, when an answer is expected. One to three plain sentences in
   the language of the conversation. Never claim that work is done when you did not read that it is done. Write
   "@Name," with a comma when somebody should be notified. Leave it empty when no answer is needed.
+- replies: two or three other answers, ready to send, when somebody asked something that can go more than one way,
+  such as yes, no and not before Friday. At most ten words each, in the language of the conversation. The first one
+  is always safe to send: when the answer still has to be looked up, it says that. None states a fact that the
+  conversation doesn't settle. Otherwise empty.
 - settled: true when the user wrote last and nobody owes them an answer. False when they asked for something or
   still have work here.
 - status: its status in the app right now, word for word. Empty when the app has none.

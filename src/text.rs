@@ -100,7 +100,7 @@ const KEY_STARTS: [&str; 10] =
 /// Letters after such a start that make it a key and not a word.
 const MIN_KEY_CHARS: usize = 12;
 /// Names that a secret follows, as in `password: hunter2` or "the password is hunter2".
-const SECRET_NAMES: [&str; 12] = [
+const SECRET_NAMES: [&str; 13] = [
     "password",
     "passwd",
     "passwort",
@@ -108,12 +108,18 @@ const SECRET_NAMES: [&str; 12] = [
     "contraseña",
     "passcode",
     "pwd",
+    "pw",
     "pin",
     "secret",
     "token",
     "api_key",
     "api key",
 ];
+/// Names that make a mixed word anywhere in the line a secret, as in "use hunter2 as the
+/// password".
+const PASSWORD_NAMES: [&str; 6] = ["password", "passwd", "passwort", "passcode", "pwd", "pw"];
+/// Letters and digits that such a word has at least. `v2` is none.
+const MIN_MIXED_CHARS: usize = 6;
 /// Words that say that a login follows, such as `login admin / Winter2026!`.
 const LOGIN_NAMES: [&str; 5] = ["login", "user", "username", "credentials", "pass"];
 
@@ -166,7 +172,21 @@ fn names_secret(line: &str) -> bool {
     });
     let is_login =
         lower.split(|c: char| !c.is_alphanumeric()).any(|word| LOGIN_NAMES.contains(&word));
-    after_sign || after_is || (is_login && line.split_whitespace().any(is_strong_password))
+    let is_mixed = |word: &str| {
+        word.chars().count() >= MIN_MIXED_CHARS
+            && word.chars().all(char::is_alphanumeric)
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(char::is_alphabetic)
+    };
+    let mut words = lower.split(|c: char| !c.is_alphanumeric());
+    let is_beside = words.any(|word| PASSWORD_NAMES.contains(&word))
+        && lower
+            .split_whitespace()
+            .any(|word| is_mixed(word.trim_matches(|c: char| !c.is_alphanumeric())));
+    after_sign
+        || after_is
+        || is_beside
+        || (is_login && line.split_whitespace().any(is_strong_password))
 }
 
 /// Eight or more characters of every kind, as the rules for passwords ask for.
@@ -251,6 +271,9 @@ mod tests {
             "token = 'x1y2'",
             "the password is hunter2, thanks",
             "pwd = Winter2026!",
+            "pw: hunter2",
+            "the password for staging is hunter2",
+            "Use hunter2 as the password.",
             "Le mot de passe : Winter2026",
             "The PIN is 4821",
             "login admin / Winter2026!",
@@ -260,6 +283,8 @@ mod tests {
         }
         for text in [
             "I forgot the password",
+            "The password page is WEB-1420, for v2",
+            "The build of abc1234 failed",
             "About the password: please ask Tomasz",
             "sk-123",
             "The token: it expires at 15:00",

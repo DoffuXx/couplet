@@ -69,6 +69,8 @@ pub enum Command {
     Add(AddArgs),
     /// Print the counts for a status line, such as `◆1 ●2 !2 5`
     Status,
+    /// Print the morning brief: what needs you today, what comes back, who has something of yours
+    Brief,
     /// Print what you did, what waits and what is next
     Standup(StandupArgs),
     /// Print what Claude did for the inbox, step by step

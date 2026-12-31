@@ -101,6 +101,38 @@ pub fn parse_moment(
     if at > now.timestamp() { Ok(at) } else { Err("That is over already") }
 }
 
+/// What a note says about being reminded.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reminder<'a> {
+    /// Nothing.
+    None,
+    /// The note without its moment, and the moment.
+    At(&'a str, Timestamp),
+    /// It ends with something that looks like a moment and is none, and this is why.
+    Unclear(&'static str),
+}
+
+/// Reads the moment after the last ` @` of a note: `Call the printer @fri 14:00`. An `@` in
+/// front of anything else, such as a name, is a part of the note.
+pub fn read_reminder<'a>(note: &'a str, now: &ZonedDateTime, morning: Time) -> Reminder<'a> {
+    let Some((title, when)) = note.rsplit_once(" @").filter(|(title, _)| !title.trim().is_empty())
+    else {
+        return Reminder::None;
+    };
+    let first = when.split_whitespace().next().unwrap_or_default();
+    let is_like_a_time = |text: &str| {
+        text.chars().any(|c| c.is_ascii_digit())
+            && text.chars().all(|c| c.is_ascii_digit() || matches!(c, ':' | '.'))
+    };
+    match parse_moment(when, now, morning) {
+        Ok(at) => Reminder::At(title.trim_end(), at),
+        Err(why) if is_like_a_time(first) || parse_moment(first, now, morning).is_ok() => {
+            Reminder::Unclear(why)
+        }
+        Err(_) => Reminder::None,
+    }
+}
+
 /// The moment, which can be over.
 fn read_moment(text: &str, now: &ZonedDateTime, morning: Time) -> Option<Timestamp> {
     let today = now.date();
@@ -127,7 +159,11 @@ fn read_moment(text: &str, now: &ZonedDateTime, morning: Time) -> Option<Timesta
     if text == "next week" {
         return Some(Snooze::Monday.until(now, morning));
     }
-    if let Some(time) = read_time(text).filter(|_| text.contains([':', '.'])) {
+    // `2 pm` is one word like `2pm`.
+    let joined = text.replace(" am", "am").replace(" pm", "pm");
+    let text = joined.as_str();
+    let is_time = text.contains([':', '.']) || text == "noon" || read_half(text).is_some();
+    if let Some(time) = read_time(text).filter(|_| is_time) {
         // A time that is over today means tomorrow.
         let at = on(today, time)?;
         return if at > now.timestamp() { Some(at) } else { on(today.tomorrow().ok()?, time) };
@@ -149,10 +185,28 @@ fn read_amount(text: &str) -> Option<(i64, &str)> {
         .then_some((count, unit))
 }
 
-/// Reads `17:30`, `17.30` or, after a day, `17`.
+/// Splits `2pm` or `2:30pm` into its clock and whether it is after noon.
+fn read_half(text: &str) -> Option<(&str, bool)> {
+    let (clock, is_late) = match text.strip_suffix("pm") {
+        Some(clock) => (clock, true),
+        None => (text.strip_suffix("am")?, false),
+    };
+    clock.starts_with(|c: char| c.is_ascii_digit()).then_some((clock, is_late))
+}
+
+/// Reads `17:30`, `17.30`, `5pm`, `noon` or, after a day, `17`.
 fn read_time(text: &str) -> Option<Time> {
-    let (hour, minute) = text.split_once([':', '.']).unwrap_or((text, "0"));
-    Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
+    let text = if text == "noon" { "12" } else { text };
+    let half = read_half(text);
+    let clock = half.map_or(text, |(clock, _)| clock);
+    let (hour, minute) = clock.split_once([':', '.']).unwrap_or((clock, "0"));
+    let hour = hour.parse::<i8>().ok()?;
+    let hour = match half {
+        None => hour,
+        Some((_, is_late)) if (1..=12).contains(&hour) => hour % 12 + if is_late { 12 } else { 0 },
+        Some(_) => return None,
+    };
+    Time::new(hour, minute.parse().ok()?, 0, 0).ok()
 }
 
 /// Reads `today`, `tomorrow`, `fri`, `15 jan`, `jan 15` or `2026-01-15`.
@@ -291,6 +345,19 @@ mod tests {
     }
 
     #[test]
+    fn a_note_can_end_with_a_moment() {
+        let now = at("2026-03-04T12:00[UTC]");
+        let read = |note| read_reminder(note, &now, MORNING);
+        assert!(matches!(read("Call the printer @fri 14:00"), Reminder::At("Call the printer", _)));
+        for note in ["Call @32 jan", "Call @fri 25:00", "Call @25:00", "Call @fri 14:00 mum"] {
+            assert!(matches!(read(note), Reminder::Unclear(_)), "{note}");
+        }
+        for note in ["Ask @jonas", "Mail bob@fri.com", "Icons @2x", "@fri", "Read @types/node"] {
+            assert_eq!(read(note), Reminder::None, "{note}");
+        }
+    }
+
+    #[test]
     fn a_typed_moment_is_understood() {
         // A Wednesday.
         let now = at("2026-03-04T12:00[UTC]");
@@ -307,6 +374,9 @@ mod tests {
             ("tomorrow 8:15", "tomorrow 08:15"),
             ("2026-03-14 10:00", "Mar 14 10:00"),
             ("14.30", "today 14:30"),
+            ("2pm", "today 14:00"),
+            ("fri 9:30 am", "Fri 09:30"),
+            ("fri noon", "Fri 12:00"),
             ("tomorrow 8", "tomorrow 08:00"),
             ("1w", "Mar 11 09:00"),
             ("2 weeks", "Mar 18 09:00"),

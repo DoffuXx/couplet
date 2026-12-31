@@ -9,11 +9,12 @@ use ratatui::widgets::{Clear, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{Hint, activity, hints, pages, rule, wrap};
-use crate::clock::{self, Snooze};
+use crate::clock::{self, Reminder, Snooze};
 use crate::config::IconSet;
 use crate::connector::MENTION;
 use crate::inbox::Item;
 use crate::text::{clip, clip_start};
+use crate::tui::actions::HandOver;
 use crate::tui::app::App;
 use crate::tui::apps::{AppsDialog, AppsRow};
 use crate::tui::dialog::{
@@ -149,12 +150,19 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         Page::Sources => ("Sources and usage", pages::sources(app, room)),
         Page::ChangeLog => ("What changed in Couplet", pages::change_log(theme, room)),
         Page::Activity => ("What Claude is doing", activity::log(app, room)),
+        Page::Brief => ("Your day", pages::brief(app, room)),
         Page::Standup => ("What you did and what is next", pages::standup(app, room)),
         Page::Sent => ("Replies that were posted", pages::sent(app, room)),
         Page::Privacy => ("What leaves this machine", pages::privacy(app, room)),
     };
     let is_log = page == Page::Activity;
     let mut hints = vec![("Space", "next page"), ("j k", "scroll"), ("Esc", "close")];
+    if page == Page::Brief {
+        let keys = ["", "1", "1 2", "1 to 3", "1 to 4", "1 to 5"];
+        if let Some(keys) = keys.get(app.brief.asks.len()).filter(|keys| !keys.is_empty()) {
+            hints.insert(0, (keys, "go there"));
+        }
+    }
     if page == Page::Standup {
         hints.insert(0, ("y", "copy it with links"));
     }
@@ -555,13 +563,34 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
     let (title, empty, does) = match dialog.purpose {
         Purpose::Wish(id) => {
             let item = app.item_by_id(id);
-            let title = match item.map(|item| item.from.as_str()) {
+            let reader = |item| Item::handed_to(item).unwrap_or(&item.from);
+            let title = match item.map(reader) {
                 Some(from) if !from.is_empty() => format!("What do you want to say to {from}?"),
                 _ => "What do you want to say?".into(),
             };
             (title, "rough words are enough", "Claude writes it")
         }
-        Purpose::Note => ("What do you want to remember?".into(), "one line", "add it"),
+        Purpose::Note => (
+            "What do you want to remember?".into(),
+            "one line. End with @fri 14:00 to be reminded then",
+            "add it",
+        ),
+        Purpose::HandOver(_) => {
+            let what = match dialog.items.as_slice() {
+                [item] => item.short_name(),
+                many => format!("these {}", many.len()),
+            };
+            (
+                format!("Who has {what} now?"),
+                "a name, and a day to ask again: jonas fri",
+                "wait for them",
+            )
+        }
+        Purpose::Remember => (
+            "What should Claude know about you?".into(),
+            "such as: messages from Sam can't wait",
+            "tell Claude",
+        ),
         Purpose::Tell(id) => {
             let name = app.item_by_id(id).map(Item::short_name).unwrap_or_default();
             (
@@ -580,6 +609,7 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
     // The end of a long text stays visible, because that is where people type.
     let room = height.saturating_sub(5).max(1);
     lines.drain(..lines.len().saturating_sub(room));
+    lines.extend(below_field(app, dialog, width));
     // What is being answered, as far as there is room for it.
     let quoted = match dialog.purpose {
         Purpose::Wish(id) => {
@@ -589,9 +619,20 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
             .item_by_id(id)
             .and_then(|item| item.session.as_ref())
             .map(|session| session.last_words.as_str()),
-        Purpose::Note | Purpose::NewApp => None,
+        Purpose::Note | Purpose::NewApp | Purpose::HandOver(_) | Purpose::Remember => None,
     };
     let quote = |text| wrap(text, width, vec!["│ ".into()], app.theme.muted());
+    let does = match dialog.purpose {
+        // It is ready as it is, so Claude has nothing to write.
+        Purpose::Wish(id)
+            if app.item_by_id(id).is_some_and(|it| {
+                it.quick_replies().iter().any(|it| it == dialog.editor.text())
+            }) =>
+        {
+            "look at it before you send it"
+        }
+        _ => does,
+    };
     let mut quote = quoted.filter(|text| !text.is_empty()).map(quote).unwrap_or_default();
     quote.truncate(MAX_QUOTE.min(height.saturating_sub(lines.len() + 5)));
     Sheet {
@@ -601,6 +642,68 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         hints: vec![("Enter", does), ("Esc", "cancel")],
         scroll: 0,
     }
+}
+
+/// What the words in a text field would do, or the quick replies to choose from.
+fn below_field(app: &App, dialog: &TextDialog, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let typed = dialog.editor.text();
+    let says = match dialog.purpose {
+        Purpose::Note => match app.read_reminder(typed) {
+            Reminder::At(_, at) => format!("Comes back {}", clock::moment(at, &app.now)),
+            Reminder::Unclear(why) => return wrap(why, width, vec!["  ".into()], theme.warn()),
+            Reminder::None => return Vec::new(),
+        },
+        Purpose::HandOver(_) if !typed.trim().is_empty() => {
+            let HandOver { name, back, fits, is_new } = match app.read_hand_over(typed) {
+                Ok(given) => given,
+                Err(why) => return wrap(why, width, vec!["  ".into()], theme.warn()),
+            };
+            let back = back.map_or_else(
+                || match app.workspace.config.follow_up_days {
+                    0 => "when there is news".into(),
+                    1 => "after a day, or with news".into(),
+                    days => format!("after {days} days, or with news"),
+                },
+                |at| format!("{}, or with news", clock::moment(at, &app.now)),
+            );
+            let mut says = format!("{name} has it. It comes back {back}. Nobody is told");
+            if is_new {
+                says = format!("{says}. Nobody in your inbox has that name yet");
+            }
+            if fits.len() > 1 {
+                says = format!("{says}. Did you mean {}?", fits.join(" or "));
+            }
+            if dialog.items.iter().any(Item::session_asks_you) {
+                says += ". Claude still waits for your answer in it, N goes there";
+            }
+            says
+        }
+        Purpose::Wish(id) => {
+            let replies = app.item_by_id(id).map_or(&[][..], |item| item.quick_replies());
+            if !typed.is_empty() && !replies.iter().any(|reply| reply == typed) {
+                return Vec::new();
+            }
+            return replies
+                .iter()
+                .enumerate()
+                .map(|(index, reply)| {
+                    let is_marked = reply == typed;
+                    // Beside the one that the key would take next.
+                    let marked = replies.iter().position(|reply| reply == typed);
+                    let is_next = index == marked.map_or(0, |marked| marked + 1);
+                    let key = if is_next { "  ↓ " } else { "    " };
+                    let style = if is_marked { theme.strong() } else { theme.muted() };
+                    Line::from(vec![
+                        Span::styled(key, theme.accent()),
+                        Span::styled(clip(reply, width.saturating_sub(4)), style),
+                    ])
+                })
+                .collect();
+        }
+        _ => return Vec::new(),
+    };
+    wrap(&says, width, vec!["  ".into()], theme.muted())
 }
 
 /// A folder the way people write it, cut at its start when it is long.

@@ -71,7 +71,12 @@
       "pull_requests": [
         "https://github.com/example/bike-shop/pull/88"
       ],
-      "settled": false
+      "settled": false,
+      "replies": [
+        "Yes, 15:00 works.",
+        "I need until 16:00.",
+        "Show it without the menu today."
+      ]
     },
     {
       "source": "slack",
@@ -111,7 +116,12 @@
         }
       ],
       "pull_requests": [],
-      "settled": false
+      "settled": false,
+      "replies": [
+        "I'll check the code and tell you by noon.",
+        "The voucher wins, never both.",
+        "Tomasz knows the rule. I'll ask him."
+      ]
     },
     {
       "source": "clickup",

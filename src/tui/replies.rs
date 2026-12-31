@@ -55,12 +55,26 @@ impl App {
         }
     }
 
-    /// Hands rough words to Claude.
+    /// Hands rough words to Claude. A quick reply is ready as it is, so it goes straight to the
+    /// question whether to send it.
     pub(super) fn write_wish(&mut self, item_id: i64, wish: &str) -> Result<()> {
         // Not from the list on the screen, which can be half a second old.
         let Some(item) = self.workspace.store.item(item_id)? else {
             return Ok(());
         };
+        if item.quick_replies().iter().any(|reply| reply == wish) {
+            self.save_draft(item_id, wish.to_owned(), DraftOrigin::You, item.newest())?;
+            return match self.item_by_id(item_id).cloned() {
+                Some(item) => self.confirm_send(&item),
+                None => Ok(()),
+            };
+        }
+        if text::has_secret(wish) {
+            self.kept_words.insert(Purpose::Wish(item_id), wish.to_owned());
+            let text = "That looks like a password, so Claude was not told. e writes it yourself";
+            self.dialog = Some(Dialog::Notice { text: text.into(), keys: "e" });
+            return Ok(());
+        }
         self.jobs.draft(&self.workspace, item, wish.to_owned())?;
         self.busy.insert(item_id, Work::Drafting);
         self.undo_at.insert(item_id, self.undo.len());
@@ -355,12 +369,26 @@ fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now:
         "" => "You replied".into(),
         name => format!("You replied to {name}"),
     };
-    item.tick_answer();
+    // Whoever still has work here may only have said that they will answer.
+    if then != SendChoice::Keep {
+        item.tick_answer();
+    }
+    item.triage.replies.clear();
+    let had_it = item.handed_to().map(str::to_owned);
+    // A few words that name nobody don't take the item from whoever has it.
+    let name = item.addressee(text);
+    if item.waits_on.is_empty() || name != item.from || text.contains(name) {
+        item.waits_on = name.to_owned();
+    }
     item.state = match then {
         SendChoice::Wait => State::Waiting { since: now },
         SendChoice::Finish => State::Done { at: now },
         SendChoice::Keep | SendChoice::Edit => State::Open,
     };
+    // The day to ask again belongs to whoever has it.
+    if item.handed_to() != had_it.as_deref() {
+        item.follow_up_at = None;
+    }
 }
 
 /// Where a reply goes, in words: `ClickUp WEB-142` or `Slack #bike-shop`.
@@ -394,6 +422,9 @@ fn warnings(item: &Item, reply: &OutgoingReply, text: &str) -> Vec<String> {
     {
         let words = text::truncate(&text::single_line(&message.text), QUOTE_CHARS);
         warnings.push(format!("This reply does not know what {} wrote: {words}", message.from));
+    }
+    if let Some(name) = item.handed_to().filter(|name| !text.contains(name)) {
+        warnings.push(format!("{name} has it now, and this reply does not name them"));
     }
     if reply.is_for_everyone {
         warnings.push("It goes to the whole channel, not into a thread".into());
@@ -488,5 +519,18 @@ mod tests {
         assert_eq!(sent(SendChoice::Wait, &[5]), State::Waiting { since: at(20) });
         assert_eq!(sent(SendChoice::Keep, &[5]), State::Open, "there is still work in it");
         assert_eq!(sent(SendChoice::Finish, &[5, 9]), State::Open, "nobody has read the 9");
+    }
+
+    #[test]
+    fn words_to_whoever_has_it_change_nothing_about_that() {
+        let at = |second| Timestamp::from_second(second).expect("time");
+        let mut item = Item::new("slack", "1", "Voucher", Kind::Mention, at(1));
+        item.from = "Aisha".into();
+        item.wait_for("Tomasz", Some(at(99)), at(2));
+        assert_eq!(SendChoice::ALL[SendChoice::likely(&item, "Please answer")], SendChoice::Wait);
+        settle(&mut item, "@Tomasz, which one wins?", SendChoice::Wait, at(1), at(3));
+        assert_eq!((item.handed_to(), item.follow_up_at), (Some("Tomasz"), Some(at(99))));
+        settle(&mut item, "@Aisha, it is the voucher", SendChoice::Wait, at(1), at(4));
+        assert_eq!((item.holder(), item.follow_up_at), ("Aisha", None));
     }
 }

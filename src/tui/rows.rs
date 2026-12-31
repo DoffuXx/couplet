@@ -7,10 +7,10 @@ use crate::claude::ListedSession;
 use crate::inbox::{Item, SessionStatus, State, Urgency};
 
 /// One entry of the list. The numbers point into the lists of the app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     /// A title between the entries.
-    Section(&'static str),
+    Section(String),
     /// An item.
     Item(usize),
     /// A session that this app did not start.
@@ -49,12 +49,16 @@ pub fn rows(
     now: &ZonedDateTime,
 ) -> Vec<Row> {
     let is_new = |item: &Item| view.since.is_none_or(|since| item.arrived_at > Some(since));
-    let mut entries: Vec<(usize, &'static str, i64, usize)> = items
+    let holders = if tab == Tab::Waiting { holders(items) } else { Vec::new() };
+    let mut entries: Vec<(usize, &str, i64, usize)> = items
         .iter()
         .enumerate()
         .filter(|(_, item)| belongs(item, tab) && is_new(item))
         .map(|(index, item)| {
-            let (rank, section) = section(item, tab, now);
+            let (rank, section) = match holders.iter().position(|name| *name == item.holder()) {
+                Some(rank) => (rank, holders[rank]),
+                None => section(item, tab, now),
+            };
             let order = order(item, tab);
             (rank, section, if view.is_reversed { -order } else { order }, index)
         })
@@ -133,7 +137,8 @@ fn section(item: &Item, tab: Tab, now: &ZonedDateTime) -> (usize, &'static str) 
             Urgency::Later => (4, "Can wait"),
             Urgency::Now | Urgency::Today => (3, "Today"),
         },
-        Tab::Waiting => (0, "Their turn"),
+        // Those that nobody is known for come after everybody else.
+        Tab::Waiting => (usize::MAX, "Their turn"),
         Tab::Later => (0, "Comes back"),
         Tab::Done => match item.state {
             State::Done { at } if is_today(at, now) => (0, "Finished today"),
@@ -154,7 +159,7 @@ fn order(item: &Item, tab: Tab) -> i64 {
         return -session.last_used().as_millisecond();
     }
     match item.state {
-        State::Open => -item.active_at.as_millisecond(),
+        State::Open => -item.asked_at().as_millisecond(),
         State::Waiting { since } => since.as_millisecond(),
         State::Snoozed { until } => until.as_millisecond(),
         State::Done { at } => -at.as_millisecond(),
@@ -165,13 +170,33 @@ fn is_today(at: Timestamp, now: &ZonedDateTime) -> bool {
     at.to_zoned_datetime(now.time_zone().clone()).date() == now.date()
 }
 
-fn push_section(rows: &mut Vec<Row>, title: &'static str) {
+/// Everybody who has something that the person waits for, the one who has it longest first.
+fn holders(items: &[Item]) -> Vec<&str> {
+    let mut waiting: Vec<_> = items
+        .iter()
+        .filter(|item| !item.holder().is_empty())
+        .filter_map(|item| match item.state {
+            State::Waiting { since } => Some((since, item.holder())),
+            _ => None,
+        })
+        .collect();
+    waiting.sort_unstable();
+    let mut names = Vec::new();
+    for (_, name) in waiting {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn push_section(rows: &mut Vec<Row>, title: &str) {
     let current = rows.iter().rev().find_map(|row| match row {
-        Row::Section(title) => Some(*title),
+        Row::Section(title) => Some(title.as_str()),
         _ => None,
     });
     if current != Some(title) {
-        rows.push(Row::Section(title));
+        rows.push(Row::Section(title.to_owned()));
     }
 }
 
@@ -179,6 +204,10 @@ fn push_section(rows: &mut Vec<Row>, title: &'static str) {
 mod tests {
     use super::*;
     use crate::inbox::Kind;
+
+    fn heading(title: &str) -> Row {
+        Row::Section(title.into())
+    }
 
     fn item(title: &str, second: i64, urgency: Urgency) -> Item {
         let at = Timestamp::from_second(second).expect("time");
@@ -204,12 +233,12 @@ mod tests {
         assert_eq!(
             rows(&items, &[], Tab::Inbox, View::default(), &now),
             [
-                Row::Section("Now"),
+                heading("Now"),
                 Row::Item(3),
-                Row::Section("Today"),
+                heading("Today"),
                 Row::Item(2),
                 Row::Item(0),
-                Row::Section("Good to know"),
+                heading("Good to know"),
                 Row::Item(1),
             ]
         );
@@ -223,12 +252,37 @@ mod tests {
         let now = "2026-03-02T09:00[UTC]".parse().expect("time");
         let list = |view| rows(&items, &[], Tab::Inbox, view, &now);
         let news = View { since: at(40), is_reversed: false };
-        assert_eq!(list(news), [Row::Section("Today"), Row::Item(1)]);
+        assert_eq!(list(news), [heading("Today"), Row::Item(1)]);
         let oldest = View { since: None, is_reversed: true };
-        assert_eq!(list(oldest), [Row::Section("Today"), Row::Item(0), Row::Item(1)]);
+        assert_eq!(list(oldest), [heading("Today"), Row::Item(0), Row::Item(1)]);
         assert_eq!(oldest.order_in(Tab::Inbox), "Oldest first");
         assert_eq!(oldest.order_in(Tab::Waiting), "Newest first");
         assert_eq!(View::default().order_in(Tab::Waiting), "Oldest first");
+    }
+
+    #[test]
+    fn waiting_is_sorted_by_who_has_it() {
+        let since = |second| Timestamp::from_second(second).expect("time");
+        let waits = |title: &str, name: &str, second| {
+            let mut item = item(title, 0, Urgency::Today);
+            item.wait_for(name, None, since(second));
+            item
+        };
+        let items =
+            [waits("a", "Ana", 9), waits("b", "Tom", 1), waits("c", "Ana", 5), waits("d", "", 0)];
+        let now = "2026-03-02T09:00[UTC]".parse().expect("time");
+        assert_eq!(
+            rows(&items, &[], Tab::Waiting, View::default(), &now),
+            [
+                heading("Tom"),
+                Row::Item(1),
+                heading("Ana"),
+                Row::Item(2),
+                Row::Item(0),
+                heading("Their turn"),
+                Row::Item(3),
+            ]
+        );
     }
 
     #[test]

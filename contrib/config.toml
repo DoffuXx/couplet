@@ -6,6 +6,9 @@ follow_up_days = 3
 # When "tomorrow morning" is.
 morning = "09:00"
 
+# Shows what needs you today when you open the inbox for the first time on a day. B shows it again.
+brief = true
+
 # false turns off posting replies, for everybody who uses this file. They can still be copied.
 send = true
 

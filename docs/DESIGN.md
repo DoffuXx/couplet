@@ -280,6 +280,10 @@ Left out:
 - **`T`** hands your words to a session from the inbox. Never for a permission: whoever allows something has to see it.
 - **A record of what was posted**, in its own table `sent`, because the conversation of an item gets shorter with time.
   `couplet forget` takes the words out of it and leaves time and place.
+- **The morning brief** comes from the database alone, so it costs nothing and is there at once. Five items have a
+  number, because a longer list is the inbox again. What looks like a scam is not in it.
+- **Quick answers** come with the check that reads the conversation, so they cost no run of their own. They go through the
+  same question as every other reply.
 - **`couplet demo`**: the whole app with a made-up team, without an account.
 - **Undo** for what you did to an item: done, later, waiting, a tick, a new draft, a note. A sent reply stays sent.
 - **`couplet tidy`** removes old worktrees, and leaves everything alone that could hold work.
@@ -291,7 +295,11 @@ Left out:
 - **Counts such as `3j`.** The digits are the tabs.
 - **Answering a permission from the inbox.** The list has no room for the change that it is about.
 - **Words for a session that works or runs in the background.** Claude Code has no documented way to hand them over.
-- **Handing an item to a name, or grouping by person.** Whoever has it is known in ClickUp, and two places would differ.
+- **Assigning a task in ClickUp.** `M` notes who has it, for you alone. Changing the task would be a second thing that
+  Couplet can write, next to replies.
+- **Repeating tasks and quiet hours.** `cron` with `couplet add` does the first, and every desktop has the second.
+- **Acting without a question for things you allowed once.** What is sent has to be seen, each time.
+- **Learning about you from what you do.** `:remember` keeps only what you typed, so you always know what Claude was told.
 - **Mouse.** It would take away selecting text with the mouse in the terminal.
 - **A board with columns.** ClickUp has one.
 - **Points and streaks.** An inbox shouldn't want attention for itself.

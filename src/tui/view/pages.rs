@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use super::wrap;
 use crate::clock;
 use crate::commands;
-use crate::connector::Connector;
+use crate::connector::{Connector, ReadTool};
 use crate::inbox::SessionStatus;
 use crate::text::join_words;
 use crate::tui::app::App;
@@ -78,6 +78,31 @@ fn marks(app: &App, lines: &mut Vec<Line<'static>>) {
     }
 }
 
+/// The morning brief, as `couplet brief` prints it.
+pub fn brief(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let brief = &app.brief;
+    let mut lines = vec![Line::styled(brief.title.clone(), theme.strong()), Line::default()];
+    for (index, ask) in brief.asks.iter().enumerate() {
+        let number = Span::styled(format!("{}  ", index + 1), theme.accent());
+        lines.extend(wrap(&ask.name, width, vec![number], theme.text()));
+        for line in [&ask.news, &ask.next].into_iter().filter(|line| !line.is_empty()) {
+            lines.extend(wrap(line, width, vec!["   ".into()], theme.muted()));
+        }
+    }
+    if brief.more > 0 {
+        lines.push(Line::styled(format!("   and {} more in the inbox", brief.more), theme.muted()));
+    }
+    for (title, facts) in &brief.parts {
+        lines.push(Line::default());
+        lines.push(Line::styled(*title, theme.section()));
+        for fact in facts {
+            lines.extend(wrap(fact, width, vec!["  ".into()], theme.text()));
+        }
+    }
+    lines
+}
+
 /// What was done and what is next, as `couplet standup` prints it.
 pub fn standup(app: &App, width: usize) -> Vec<Line<'static>> {
     let text = commands::standup_text(&app.workspace, None, false)
@@ -112,7 +137,23 @@ pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
     let labels: Vec<_> = app.workspace.connectors.iter().map(|it| it.label.as_str()).collect();
     let tools = |connector: &Connector| {
         let posts = connector.reply.as_ref().map_or("nothing", |reply| reply.tool.as_str());
-        let reads: Vec<_> = connector.read.iter().map(|read| read.tool.as_str()).collect();
+        // A tool that can also write is only allowed in its reading half.
+        let read = |read: &ReadTool| {
+            let limits: Vec<_> = read
+                .only
+                .iter()
+                .map(|(name, values)| {
+                    let values: Vec<_> =
+                        values.iter().map(|it| it.to_string().replace('"', "")).collect();
+                    format!("{name} {}", values.join(" or "))
+                })
+                .collect();
+            match limits.as_slice() {
+                [] => read.tool.clone(),
+                _ => format!("{} (only with {})", read.tool, limits.join(", and ")),
+            }
+        };
+        let reads: Vec<_> = connector.read.iter().map(read).collect();
         format!("{}: reads with {}. Posts with {posts}", connector.label, reads.join(", "))
     };
     let mut parts = vec![(
@@ -120,6 +161,7 @@ pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
         vec![
             format!("When you check: what your connectors find in {}", join_words(&labels)),
             "When you press w: the conversation of that item and your rough words".into(),
+            "With each of these: what you told it with `:remember`".into(),
             "When you open or prepare a session, or press T: that item, and what Claude reads there"
                 .into(),
         ],
@@ -145,6 +187,10 @@ pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
         "Only on this machine",
         vec![
             format!("Items, replies and the log: {}", app.workspace.paths.database().display()),
+            format!(
+                "Your prompts, and what you told Claude about you: {}",
+                app.workspace.paths.prompts_dir().display()
+            ),
             "Only your user can open it. It is not encrypted, so an encrypted disk helps".into(),
             "`:forget` deletes one item. Its Claude session stays in Claude Code".into(),
             "There is no server of Couplet and there are no statistics".into(),

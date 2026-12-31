@@ -5,14 +5,15 @@
 
 use std::io::{self, IsTerminal};
 
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cli::AddArgs;
+use crate::clock::{self, Reminder};
 use crate::connector::split_https;
 use crate::error::{Error, Result};
-use crate::inbox::{Change, Item, Kind, Message, Step, Triage, Urgency};
+use crate::inbox::{Change, Item, Kind, Message, State, Step, Triage, Urgency};
 use crate::text;
 use crate::workspace::Workspace;
 
@@ -57,7 +58,21 @@ pub fn add(workspace: &Workspace, args: AddArgs) -> Result<()> {
         // Something written by hand is always new, also when it was done once before.
         let id = uuid::Uuid::new_v4().to_string();
         let url = args.url.unwrap_or_default();
-        vec![NewItem { id, title, url, ..NewItem::default() }.into_item(now)?]
+        let reminder =
+            clock::read_reminder(&title, &ZonedDateTime::now(), workspace.config.morning);
+        let (title, until) = match reminder {
+            Reminder::At(title, until) => (title.to_owned(), Some(until)),
+            Reminder::Unclear(why) => {
+                eprintln!("Added without a reminder. {why}");
+                (title, None)
+            }
+            Reminder::None => (title, None),
+        };
+        let mut item = NewItem { id, title, url, ..NewItem::default() }.into_item(now)?;
+        if let Some(until) = until {
+            item.state = State::Snoozed { until };
+        }
+        vec![item]
     };
     let is_connector = |item: &Item| workspace.connector_of(item).is_some();
     if let Some(item) = items.iter().find(|item| is_connector(item)) {

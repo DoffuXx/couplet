@@ -46,6 +46,8 @@ pub struct Config {
     pub follow_up_days: u16,
     /// When the day starts, for items that come back in the morning.
     pub morning: Time,
+    /// Whether the inbox opens with the morning brief, once a day.
+    pub brief: bool,
     /// How the `claude` binary is used.
     pub claude: ClaudeConfig,
     /// What is checked, and when.
@@ -271,6 +273,7 @@ impl Default for Config {
             look: Look::default(),
             follow_up_days: 3,
             morning: Time::constant(9, 0, 0, 0),
+            brief: true,
             claude: ClaudeConfig::default(),
             check: CheckConfig::default(),
             tmux: TmuxConfig::default(),

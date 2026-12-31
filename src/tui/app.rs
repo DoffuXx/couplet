@@ -21,9 +21,9 @@ use crate::claude::{Cancel, Doing, ListedSession};
 use crate::clock;
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
-use crate::engine::{CheckReport, Engine, News, Trigger};
+use crate::engine::{CheckReport, Engine, News, Trigger, items_of_now};
 use crate::error::{Error, Result};
-use crate::inbox::{Activity, CheckRecord, Item, Kind, SourceRecord, Usage};
+use crate::inbox::{Activity, CheckRecord, Item, Kind, Morning, SourceRecord, Usage, morning};
 use crate::session::PaneOptions;
 use crate::text;
 use crate::workspace::Workspace;
@@ -254,6 +254,8 @@ pub struct App {
     pub(super) sizes: Sizes,
     /// Quits as soon as a session was opened, for a tmux popup.
     pub(super) is_popup: bool,
+    /// The brief as it was when it opened, so its numbers don't move while somebody reads.
+    pub brief: Morning,
     pub(super) request: Option<Request>,
     pub(super) closing: Closing,
     pub(super) undo: Vec<Undo>,
@@ -336,6 +338,7 @@ impl App {
             busy: BTreeMap::new(),
             sizes: Sizes::default(),
             is_popup,
+            brief: Morning::default(),
             request: None,
             closing: Closing::No,
             undo: Vec::new(),
@@ -356,9 +359,8 @@ impl App {
         };
         app.restart_engine()?;
         let last = app.workspace.store.setting(LAST_HERE)?;
-        if let Some(last) = last.and_then(|it| Timestamp::from_second(it.parse().ok()?).ok()) {
-            app.away_since = last;
-        }
+        let last = last.and_then(|it| Timestamp::from_second(it.parse().ok()?).ok());
+        app.away_since = last.unwrap_or(app.away_since);
         app.reload()?;
         app.welcome_back();
         app.greet()?;
@@ -372,6 +374,24 @@ impl App {
         self.engine = None;
         self.check.take_if(|check| check.cancel.is_none());
         self.engine = Some(Engine::start(&self.workspace, self.events.clone())?);
+        Ok(())
+    }
+
+    /// Shows the brief when the person comes back on another day than they left.
+    pub fn open_brief(&mut self) {
+        let last = self.away_since.to_zoned_datetime(self.now.time_zone().clone()).date();
+        let is_wanted = self.workspace.config.brief && !self.items.is_empty() && !self.is_popup;
+        let is_free = self.dialog.is_none() && self.request.is_none() && !self.is_typing_search;
+        if is_wanted && is_free && last < self.now.date() {
+            let result = self.show_brief();
+            self.report_problem(result);
+        }
+    }
+
+    fn show_brief(&mut self) -> Result<()> {
+        // A reminder can be due before the engine has looked.
+        self.brief = morning(&items_of_now(&self.workspace)?, &self.now);
+        self.dialog = Some(Dialog::Page { page: Page::Brief, scroll: 0 });
         Ok(())
     }
 
@@ -453,7 +473,7 @@ impl App {
             self.toast = None;
             changed = true;
         }
-        if let Some(Dialog::Text(TextDialog { purpose, editor })) = &self.dialog
+        if let Some(Dialog::Text(TextDialog { purpose, editor, .. })) = &self.dialog
             && editor.text() != self.typed_words
         {
             // The connection can break in the middle of a sentence.
@@ -541,8 +561,11 @@ impl App {
             self.action_of(key).map_or(Ok(()), |action| self.act(action))
         };
         self.report_problem(result);
-        if is_back && self.toast.is_none() {
-            self.welcome_back();
+        if is_back {
+            if self.toast.is_none() {
+                self.welcome_back();
+            }
+            self.open_brief();
         }
     }
 
@@ -679,6 +702,8 @@ impl App {
             Action::Activity => {
                 self.dialog = Some(Dialog::Page { page: Page::Activity, scroll: Page::END });
             }
+            Action::Brief => self.show_brief()?,
+            Action::Remember => self.ask(Purpose::Remember, ""),
             Action::Standup => self.dialog = Some(Dialog::Page { page: Page::Standup, scroll: 0 }),
             Action::Sent => {
                 self.dialog = Some(Dialog::Page { page: Page::Sent, scroll: Page::END });

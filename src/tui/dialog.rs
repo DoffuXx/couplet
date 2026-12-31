@@ -90,6 +90,8 @@ pub enum Page {
     ChangeLog,
     /// What Claude does, step by step.
     Activity,
+    /// What needs the person today.
+    Brief,
     /// What was done and what is next, to paste somewhere.
     Standup,
     /// Every reply that was posted.
@@ -169,12 +171,18 @@ impl SendChoice {
     /// The place of the choice that fits most likely.
     ///
     /// Work that is left keeps the item open. A question waits for its answer, and so does
-    /// work that is handed to somebody else. Anything else was an answer, and that settles it.
+    /// work that is handed to somebody else. "I'll look at it" is no answer yet, so an item with
+    /// steps to do before the answer stays too. Anything else settles it.
     pub fn likely(item: &Item, reply: &str) -> usize {
-        let likely = if !item.is_settled_by_reply() {
+        let likely = if item.handed_to().is_some() {
+            // Somebody else has it, and words to them don't change that.
+            Self::Wait
+        } else if !item.is_settled_by_reply() {
             Self::Keep
         } else if reply.contains(['?', '？', '؟']) || item.addressee(reply) != item.from {
             Self::Wait
+        } else if item.has_steps_before_answer() {
+            Self::Keep
         } else {
             Self::Finish
         };
@@ -312,6 +320,8 @@ pub struct TextDialog {
     pub purpose: Purpose,
     /// The text.
     pub editor: LineEditor,
+    /// The items that it is for, as they were when it opened. Only for [`Purpose::HandOver`].
+    pub items: Vec<Item>,
 }
 
 /// What a [`TextDialog`] is for.
@@ -325,6 +335,10 @@ pub enum Purpose {
     NewApp,
     /// The next line for the session of this item.
     Tell(i64),
+    /// Who has the items now, and when to ask again. It names the item under the cursor.
+    HandOver(i64),
+    /// Something about the person that Claude should know.
+    Remember,
 }
 
 impl Purpose {
@@ -336,6 +350,8 @@ impl Purpose {
             Self::Tell(id) => format!("words:tell:{id}"),
             Self::Note => "words:note".into(),
             Self::NewApp => "words:app".into(),
+            Self::HandOver(id) => format!("words:hand-over:{id}"),
+            Self::Remember => "words:remember".into(),
         }
     }
 }

@@ -42,6 +42,8 @@ pub enum Action {
     MarkAll,
     News,
     Order,
+    Brief,
+    Remember,
     Standup,
     Sent,
     Privacy,
@@ -73,6 +75,9 @@ pub enum ItemAction {
     CopyLink,
     NextRelated,
     Forget,
+    HandOver,
+    MoreUrgent,
+    LessUrgent,
 }
 
 /// A key press.
@@ -147,8 +152,9 @@ const fn bind(
 
 use Action::Item;
 use ItemAction::{
-    CopyDraft, CopyLink, Edit, Finish, Forget, LookCloser, Mark, NextRelated, OpenLink, OpenPull,
-    OpenSession, Prepare, Send, SessionOptions, Snooze, Tell, Tick, Untick, Wait, Wish,
+    CopyDraft, CopyLink, Edit, Finish, Forget, HandOver, LessUrgent, LookCloser, Mark, MoreUrgent,
+    NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send, SessionOptions, Snooze, Tell,
+    Tick, Untick, Wait, Wish,
 };
 use Key::{Char, Code, Ctrl};
 use KeyCode::{BackTab, End, Enter, Esc, Home, Left, PageDown, PageUp, Right};
@@ -184,6 +190,9 @@ pub const GROUPS: [Group; 5] = [
             bind("done", &[Char('d')], "d", Item(Finish), "Done, or open again"),
             bind("later", &[Char('z')], "z", Item(Snooze), "Later: choose when it comes back"),
             bind("their-turn", &[Char('m')], "m", Item(Wait), "Their turn: you wait for an answer, and it comes back with one"),
+            bind("hand-over", &[Char('M')], "M", Item(HandOver), "Somebody else has it now: name them, and when you want to ask again"),
+            bind("more-urgent", &[Char('+')], "+ -", Item(MoreUrgent), "More urgent, less urgent. It stays like that until there is news"),
+            bind("less-urgent", &[Char('-')], "", Item(LessUrgent), "Less urgent"),
             bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Select it, then d, z, m or b takes all of them"),
             bind("mark-all", &[Char('V')], "V", Action::MarkAll, "Select the whole list, or nothing. Good after a search"),
             bind("undo", &[Char('u')], "u", Action::Undo, "Undo"),
@@ -223,7 +232,7 @@ pub const GROUPS: [Group; 5] = [
         title: "Everything else",
         bindings: &[
             bind("check", &[Char('r')], "r", Action::Check, "Check your apps now, or stop the check"),
-            bind("note", &[Char('n')], "n", Action::AddNote, "Add something yourself"),
+            bind("note", &[Char('n')], "n", Action::AddNote, "Add something yourself. With @fri 14:00 at the end, it reminds you then"),
             bind("browser", &[Char('o')], "o", Item(OpenLink), "Open it in the browser"),
             bind("pull-request", &[Char('p')], "p", Item(OpenPull), "Open its pull request"),
             bind("copy-link", &[Char('Y')], "Y", Item(CopyLink), "Copy its link"),
@@ -232,6 +241,8 @@ pub const GROUPS: [Group; 5] = [
             bind("settings", &[Char(',')], ",", Action::Settings, "Theme, icons and other settings"),
             bind("apps", &[Char('I')], "I", Action::Apps, "Add apps, turn them off, edit prompts"),
             bind("change-log", &[Char('c')], "c", Action::ChangeLog, "What changed in Couplet"),
+            bind("brief", &[Char('B')], "B", Action::Brief, "The morning brief: what needs you today, and who has something of yours"),
+            bind("remember", &[], "", Action::Remember, "Tell Claude something about you, for every check and reply"),
             bind("standup", &[], "", Action::Standup, "What you did and what is next, to paste for your team"),
             bind("sent", &[], "", Action::Sent, "Every reply that was posted from here, word for word"),
             bind("privacy", &[], "", Action::Privacy, "What leaves this machine, and what stays"),
@@ -243,10 +254,15 @@ pub const GROUPS: [Group; 5] = [
 ];
 
 /// Other words that people type for a command.
-const ALSO: [(&str, &str); 11] = [
-    ("later", "snooze postpone remind"),
+const ALSO: [(&str, &str); 16] = [
+    ("note", "remind reminder todo"),
+    ("hand-over", "delegate assign owner person"),
+    ("more-urgent", "priority raise"),
+    ("less-urgent", "priority lower"),
+    ("remember", "memory rule preference about me"),
+    ("later", "snooze postpone"),
     ("done", "finish close archive complete"),
-    ("their-turn", "wait hand over delegate"),
+    ("their-turn", "wait"),
     ("session-options", "worktree git copy phone model"),
     ("session", "resume start"),
     ("tell", "queue prompt"),
@@ -270,6 +286,7 @@ pub fn commands(typed: &str) -> Vec<&'static Binding> {
         .filter(|binding| !matches!(binding.action, Action::Commands | Action::Up | Action::Down))
         // A line that another one speaks for, such as `}` for `{`.
         .filter(|binding| {
+            // `less-urgent` is no such line, because people type it.
             use Action::{NextTab, PageUp, PreviousSection, ScrollUp};
             !matches!(binding.action, NextTab | PageUp | PreviousSection | ScrollUp)
         })

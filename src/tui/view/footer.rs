@@ -95,7 +95,7 @@ fn keys(app: &App, width: usize) -> Line<'static> {
         } else {
             "their turn"
         };
-        keys.extend([("d", done), ("z", "later"), ("m", wait), ("b", prepare)]);
+        keys.extend([("d", done), ("z", "later"), ("m", wait), ("M", "hand over"), ("b", prepare)]);
         keys.push(("Esc", "unmark"));
     } else {
         if !app.sizes.is_split && app.selected.is_some() {

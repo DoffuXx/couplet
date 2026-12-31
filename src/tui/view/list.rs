@@ -172,6 +172,11 @@ fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<
         None if item.note.is_empty() || item.session_waits() => {
             (item.headline().to_owned(), theme.muted())
         }
+        // The heading says who has it.
+        None if app.tab == Tab::Waiting && item.follow_up_at.is_some() => {
+            let back = item.follow_up_at.map(|at| clock::moment(at, &app.now));
+            (format!("Comes back {}", back.unwrap_or_default()), theme.text())
+        }
         None => (item.note.clone(), theme.text()),
     };
     let left = vec![
@@ -255,7 +260,13 @@ fn empty(app: &App, width: usize) -> Vec<Line<'static>> {
             ("Welcome", welcome.as_str())
         }
         (Tab::Inbox, None) => {
-            ("All clear", "Nothing needs you. Press r to check again, or n to add a note.")
+            let count =
+                app.items.iter().filter(|it| !it.is_done() && it.session_asks_you()).count();
+            if count > 0 {
+                ("Claude waits for you", "It asks something in a session. Press N to go there.")
+            } else {
+                ("All clear", "Nothing needs you. Press r to check again, or n to add a note.")
+            }
         }
         (Tab::Waiting, _) => (
             "Nobody owes you an answer",

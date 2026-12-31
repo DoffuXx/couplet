@@ -2,10 +2,20 @@
 
 ## 0.3.0
 
-Six test personas each lived a working day with the demo, in three rounds. This is what came of it.
+Six test personas each lived a working day with the demo, in several rounds. This is what came of it.
 
 ### New
 
+- `B` shows the morning brief: what needs you today, which sessions are ready, what comes back, and who has something of
+  yours. It opens by itself the first time you are back on a day. `brief = false` turns that off, and `couplet brief`
+  prints it.
+- `M` says who has an item now, and when you want to ask again: `jonas fri 14:00`. Nobody is told.
+- Waiting is sorted by who has the items, the longest wait first.
+- `w` offers short answers that are ready to send, when somebody asked something that can go more than one way.
+- `+` and `-` make an item more or less urgent. Checks keep that until there is news.
+- `n` reminds you: `Call the printer @fri 14:00` goes away and comes back then.
+- `:remember` tells Claude something about you, for every check and every reply. `u` takes it back.
+- `couplet add "Call the printer @fri 14:00"` reminds you too, and times such as `5pm` and `noon` are understood.
 - `:` or `Ctrl+p` finds a command by its words and runs it, such as `:theme`.
 - `N` goes to the next Claude session that waits for you.
 - `T` tells Claude the next thing without leaving the inbox.
@@ -23,6 +33,9 @@ Six test personas each lived a working day with the demo, in three rounds. This 
 
 ### Changed
 
+- When there is something to do before the answer, a sent reply keeps the item in your inbox and ticks no step.
+- `couplet standup` says who has what you wait for, and `couplet list`, `status` and `brief` know what is due by now.
+- `w` refuses words that look like a password, before Claude gets them.
 - Page keys go through the list while you are in it. `J` and `K` still scroll the details.
 - Sections say how many items they have. A search says what is done, later or their turn.
 - A session that is ready shows Claude's last words in the list.
@@ -41,6 +54,10 @@ Six test personas each lived a working day with the demo, in three rounds. This 
 
 ### Fixed
 
+- When a check moves the selection before `w`, `M` or `T`, a box takes the words that you type next.
+- An item with news that is not on the screen yet stays, whatever key you press.
+- A text field that you emptied stays empty.
+- `u` after `:forget` says that it can't be undone, and no longer undoes something older.
 - `u` stays in the search that you work through.
 - When a check, a sent reply or a tab key moves the selection, the next `d`, `z`, `m` or `s` only says which item it is.
 - `gd` and other habits from Vim do nothing. `gt` and `gT` go from tab to tab.

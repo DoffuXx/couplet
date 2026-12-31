@@ -61,7 +61,7 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         kind: found.kind,
         status: or_known(found.status, &known.status),
         due: found.due,
-        needs_me: found.needs_me,
+        needs_me: found.needs_me || (known.needs_me && known.own_urgency.is_some() && !has_news),
         reference: or_known(found.reference, &known.reference),
         url: or_known(found.url, &known.url),
         place: or_known(found.place, &known.place),
@@ -70,6 +70,8 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         pull_requests: join_pulls(&known.pull_requests, found.pull_requests),
         triage: Triage {
             steps: join_steps(&known.triage.steps, &found.triage.steps),
+            // The person knew the messages when they decided, but not the new ones.
+            urgency: known.own_urgency.filter(|_| !has_news).unwrap_or(found.triage.urgency),
             ..found.triage
         },
         draft: match known.draft.clone() {
@@ -83,6 +85,7 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         active_at: known.active_at.max(found.active_at),
         seen_at: found.seen_at.or(known.seen_at),
         stays_open: known.stays_open && !has_news,
+        own_urgency: known.own_urgency.filter(|_| !has_news),
         ..known.clone()
     };
 
@@ -107,6 +110,8 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         && let Some(state) = reply
     {
         item.note = "You replied".into();
+        item.waits_on.clear();
+        item.follow_up_at = None;
         item.state = state;
     }
     // That somebody looked is no change.
@@ -349,6 +354,17 @@ mod tests {
         };
         let (item, change) = merged(known.clone(), &[message("sam", 1)]);
         assert_eq!((item, change), (known, Change::Unchanged));
+    }
+
+    #[test]
+    fn the_persons_own_urgency_stays_until_there_is_news() {
+        let mut known = found(&[message("sam", 1)]);
+        known.shift_urgency(true);
+        let (item, _) = merged(known.clone(), &[message("sam", 1)]);
+        assert_eq!(item.triage.urgency, known.triage.urgency);
+        let (item, _) = merged(known, &[message("sam", 5)]);
+        assert_eq!(item.own_urgency, None);
+        assert_eq!(item.triage.urgency, found(&[]).triage.urgency);
     }
 
     #[test]

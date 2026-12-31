@@ -1,5 +1,6 @@
 //! What the keys do to items: put them away, take that back, open their sessions.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -14,12 +15,12 @@ use super::keys::ItemAction;
 use super::line_editor::LineEditor;
 use super::screen;
 use super::undo::{Before, Undo};
-use crate::claude::Cancel;
-use crate::clock;
+use crate::claude::{Cancel, remember};
+use crate::clock::{self, Reminder};
 use crate::config::OpenIn;
 use crate::engine::Trigger;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Kind, LogKind, Message, Session, SessionStatus, State};
+use crate::inbox::{Item, Kind, LogKind, Message, Session, SessionStatus, State, Urgency};
 use crate::session::{self, LaunchOptions, Opened};
 use crate::text;
 
@@ -27,6 +28,18 @@ use crate::text;
 const MANY: usize = 20;
 /// Longest title of a note. A longer one is kept whole below its title.
 const MAX_TITLE_CHARS: usize = 300;
+
+/// Who has items now, as it was typed.
+#[derive(Debug)]
+pub(super) struct HandOver {
+    pub(super) name: String,
+    /// When they come back. Without it, after the usual days.
+    pub(super) back: Option<Timestamp>,
+    /// Several people that a short name fits.
+    pub(super) fits: Vec<String>,
+    /// Nobody in the inbox has such a name.
+    pub(super) is_new: bool,
+}
 
 impl App {
     /// Does what a key stands for, to the selected item.
@@ -44,13 +57,24 @@ impl App {
         };
         let is_moved = self.guard_until.take().is_some_and(|until| Instant::now() < until);
         if is_moved && self.marked.is_empty() {
-            self.say(format!("This is {} now. Press it again if you mean it", item.short_name()));
+            let say = format!("This is {} now. Press it again if you mean it", item.short_name());
+            // Whoever types a sentence next would run its letters as commands. A box takes them.
+            let key = match action {
+                ItemAction::Wish => "w",
+                ItemAction::HandOver => "M",
+                ItemAction::Tell => "T",
+                _ => {
+                    self.say(say);
+                    return Ok(());
+                }
+            };
+            self.dialog = Some(Dialog::Notice { text: say, keys: key });
             return Ok(());
         }
         if !self.marked.is_empty() && !is_for_many(action) {
             // The cursor moves on with each mark, so this would reach an item that nobody meant.
             let count = self.marked.len();
-            self.say(format!("{count} selected: d, z, m or b takes them. Esc, then try again"));
+            self.say(format!("{count} selected: d, z, m, M or b takes them. Esc, then try again"));
             return Ok(());
         }
         if !self.marked.is_empty() && action == ItemAction::Finish && self.marked.len() > MANY {
@@ -95,6 +119,15 @@ impl App {
                 }
             }
             ItemAction::Wait => self.wait()?,
+            ItemAction::HandOver => {
+                let items = self.chosen();
+                self.ask(Purpose::HandOver(item.id), "");
+                if let Some(Dialog::Text(dialog)) = &mut self.dialog {
+                    dialog.items = items;
+                }
+            }
+            ItemAction::MoreUrgent => self.shift_urgency(true)?,
+            ItemAction::LessUrgent => self.shift_urgency(false)?,
             ItemAction::Mark => {
                 if !self.marked.remove(&item.id) {
                     self.marked.insert(item.id);
@@ -360,7 +393,14 @@ impl App {
         let place = self.place();
         let mut steps_back = Vec::new();
         let name = items.first().map(Item::short_name).unwrap_or_default();
+        let mut has_news = None;
         for item in items {
+            // Something may have arrived that the screen does not show yet.
+            let stored = self.workspace.store.item(item.id)?;
+            if stored.is_some_and(|stored| stored.has_news_since(item.newest())) {
+                has_news = Some(item.short_name());
+                continue;
+            }
             let changed =
                 self.workspace.store.change_and_log(item.id, log.as_slice(), |item| edit(item))?;
             let Some(changed) = changed else { continue };
@@ -369,11 +409,23 @@ impl App {
                 state: item.state,
                 note: item.note,
                 steps: item.triage.steps,
-                after: (changed.state, changed.triage.steps),
+                waits_on: item.waits_on,
+                follow_up_at: item.follow_up_at,
+                urgency: item.triage.urgency,
+                own_urgency: item.own_urgency,
+                needs_me: item.needs_me,
+                after: (changed.state, changed.triage.steps, changed.own_urgency),
                 logged: log,
             });
         }
         match (say, steps_back.len()) {
+            _ if has_news.is_some() => {
+                let name = has_news.unwrap_or_default();
+                self.say(format!("{name} has news, so it stays. Look at it first"));
+                if steps_back.is_empty() {
+                    return self.reload();
+                }
+            }
             (None, _) => {}
             // With its name, so a key that was pressed twice is noticed.
             (Some(say), 1) => self.say(format!("{say}: {name}. Press u to undo")),
@@ -448,9 +500,112 @@ impl App {
         }
         let chosen = self.take_chosen();
         self.change(chosen, Some("Their turn now"), None, |item| {
-            item.state = State::Waiting { since: Timestamp::now() };
-            item.note = item.waits_for();
+            item.wait_for("", None, Timestamp::now());
         })
+    }
+
+    fn shift_urgency(&mut self, is_more: bool) -> Result<()> {
+        let mut chosen = self.take_chosen();
+        // A key that changes nothing is nothing to undo.
+        chosen.retain(|item| {
+            let mut shifted = item.clone();
+            shifted.shift_urgency(is_more);
+            (shifted.triage.urgency, shifted.needs_me) != (item.triage.urgency, item.needs_me)
+        });
+        let say = match chosen.as_slice() {
+            [] => {
+                self.say(if is_more { "It is Now already" } else { "It can wait already" });
+                return Ok(());
+            }
+            [item] => {
+                let mut shifted = item.clone();
+                shifted.shift_urgency(is_more);
+                let label = match shifted.triage.urgency {
+                    Urgency::Now => "Now",
+                    Urgency::Today => "Today",
+                    Urgency::Later => "Can wait",
+                };
+                let stays =
+                    if item.session_waits() { ", but Claude waits for you in it" } else { "" };
+                format!("{}: {label}{stays}. Press u to undo", item.short_name())
+            }
+            many => {
+                let what = if is_more { "More" } else { "Less" };
+                format!("{what} urgent, {} items. Press u to undo", many.len())
+            }
+        };
+        self.change(chosen, None, None, |item| item.shift_urgency(is_more))?;
+        self.say(say);
+        Ok(())
+    }
+
+    /// Puts items away because somebody else has them. Nothing is sent.
+    pub(super) fn hand_over(&mut self, mut items: Vec<Item>, given: &HandOver) -> Result<()> {
+        self.marked.clear();
+        items.retain(|item| {
+            self.item_by_id(item.id)
+                .is_some_and(|now| now.state == item.state && !now.has_news_since(item.newest()))
+        });
+        if items.is_empty() {
+            self.say("It changed in the meantime, so it stays where it is");
+            return Ok(());
+        }
+        let say = format!("{} has it now", given.name);
+        self.change(items, Some(&say), None, |item| {
+            item.wait_for(&given.name, given.back, Timestamp::now());
+        })
+    }
+
+    /// Reads `jonas fri 14:00`: who, and when the item comes back. A part of a name is enough
+    /// when only one person in the inbox has it.
+    pub(super) fn read_hand_over(&self, words: &str) -> Result<HandOver, &'static str> {
+        let words: Vec<_> = words.split_whitespace().collect();
+        let morning = self.workspace.config.morning;
+        let when = |words: &[&str]| {
+            let skipped = usize::from(["on", "by", "in", "at", "until"].contains(&words[0]));
+            let text = words[skipped..].join(" ");
+            clock::parse_moment(text.trim_start_matches('@'), &self.now, morning).ok()
+        };
+        let back = (1..words.len()).find_map(|at| Some((at, when(&words[at..])?)));
+        let (end, back) = back.map_or((words.len(), None), |(at, back)| (at, Some(back)));
+        let typed = words[..end].join(" ").trim_end_matches(',').to_owned();
+        let mut fits = self.people_like(&typed.to_lowercase());
+        if fits.is_empty() && when(&words).is_some() {
+            return Err("Who has it? Write a name first, such as jonas fri");
+        }
+        let has_day = words[1..end].iter().any(|word| when(&[word]).is_some());
+        if fits.is_empty() && has_day
+            || fits.is_empty() && typed.contains(|c: char| c.is_ascii_digit() || c == '@')
+        {
+            return Err("I can't read when. Try jonas fri 14:00, jonas 3d or jonas 15 jan");
+        }
+        let is_new = fits.is_empty();
+        let name = if fits.len() == 1 { fits.remove(0) } else { typed };
+        Ok(HandOver { name, back, fits, is_new })
+    }
+
+    /// The people of the inbox whose name, or a part of it, starts like this. Whoever wrote
+    /// something suspicious is nobody to hand work to.
+    fn people_like(&self, start: &str) -> Vec<String> {
+        let is_like = |name: &str| {
+            let name = name.to_lowercase();
+            name.starts_with(start) || name.split(' ').any(|part| part.starts_with(start))
+        };
+        let names: BTreeSet<_> = self
+            .items
+            .iter()
+            .filter(|item| item.triage.warning.is_empty())
+            .flat_map(|item| {
+                let people = item.people.iter().map(|person| person.name.as_str());
+                people.chain([item.from.as_str(), item.waits_on.as_str()])
+            })
+            .filter(|name| !name.is_empty() && is_like(name))
+            .collect();
+        // The whole name is no question, even when it is a part of another one.
+        match names.iter().find(|name| name.to_lowercase() == start) {
+            Some(name) => vec![(*name).to_owned()],
+            None => names.into_iter().map(str::to_owned).collect(),
+        }
     }
 
     /// Hides the items of the dialog, apart from those that a check finished or changed in the
@@ -522,8 +677,14 @@ impl App {
         })
     }
 
+    pub(super) fn read_reminder<'a>(&self, note: &'a str) -> Reminder<'a> {
+        clock::read_reminder(note, &self.now, self.workspace.config.morning)
+    }
+
     pub(super) fn add_note(&mut self, title: &str) -> Result<()> {
         let id = uuid::Uuid::new_v4().to_string();
+        let reminder = self.read_reminder(title);
+        let title = if let Reminder::At(title, _) = reminder { title } else { title };
         let words = text::single_line(title);
         let title = text::truncate(&words, MAX_TITLE_CHARS);
         let mut note = Item::new("note", id, title, Kind::Note, Timestamp::now());
@@ -538,10 +699,30 @@ impl App {
         }
         note.unread = false;
         let (item, _) = self.workspace.store.merge(note)?;
+        self.remember(Undo::Note(item.id));
+        if let Reminder::At(_, until) = reminder {
+            self.workspace.store.change(item.id, |it| it.state = State::Snoozed { until })?;
+            self.say(format!("Back {}. Press u to undo", clock::moment(until, &self.now)));
+            return self.reload();
+        }
         self.reload()?;
         self.go_to(item.id);
-        self.remember(Undo::Note(item.id));
-        self.say("Added. Press u to undo");
+        self.say(match reminder {
+            Reminder::Unclear(_) => "Added, but I can't read when to remind you. Press u to undo",
+            _ => "Added. Press u to undo",
+        });
+        Ok(())
+    }
+
+    /// Tells Claude something about the person for all checks and replies to come.
+    pub(super) fn remember_about_me(&mut self, words: &str) -> Result<()> {
+        if text::has_secret(words) {
+            return Err(Error::other("That looks like a password, so Claude was not told"));
+        }
+        let line = text::single_line(words);
+        remember(&self.workspace.paths, &line)?;
+        self.remember(Undo::Remembered(line));
+        self.say("Claude knows it from now on. Press u to undo");
         Ok(())
     }
 
@@ -554,7 +735,11 @@ impl App {
             // An order that was cancelled may not stand in front of the next one.
             self.kept_words.insert(purpose, std::mem::take(&mut text));
         }
-        self.dialog = Some(Dialog::Text(TextDialog { purpose, editor: LineEditor::new(&text) }));
+        self.dialog = Some(Dialog::Text(TextDialog {
+            purpose,
+            editor: LineEditor::new(&text),
+            items: Vec::new(),
+        }));
     }
 
     /// Words from a window that was closed while somebody typed.
@@ -599,8 +784,8 @@ impl App {
 
 /// Whether a key works on all marked items, or on none.
 fn is_for_many(action: ItemAction) -> bool {
-    use ItemAction::{Finish, Mark, Prepare, Snooze, Wait};
-    matches!(action, Finish | Mark | Prepare | Snooze | Wait)
+    use ItemAction::{Finish, HandOver, LessUrgent, Mark, MoreUrgent, Prepare, Snooze, Wait};
+    matches!(action, Finish | HandOver | LessUrgent | Mark | MoreUrgent | Prepare | Snooze | Wait)
 }
 
 fn link_of(item: &Item) -> Option<&str> {

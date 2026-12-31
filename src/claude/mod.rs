@@ -32,7 +32,7 @@ use crate::process::{find_program, output_within};
 pub use check::{CheckOutcome, CheckRequest, Finding, Source, SourceHealth};
 pub use doing::{Doing, Progress, describe_work};
 pub use guard::{Policy, ToolCall};
-pub use prompts::{Prompt, write_missing as write_prompts};
+pub use prompts::{Prompt, remember, unremember, write_missing as write_prompts};
 pub use recheck::{RecheckRequest, Verdict};
 pub use sessions::ListedSession;
 pub use stream::Cancel;
