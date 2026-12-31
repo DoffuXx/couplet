@@ -95,6 +95,11 @@ pub(super) fn focus_item(tag: &Tag) -> Result<bool> {
     }
 }
 
+/// Whether an item has a pane.
+pub(super) fn has_pane(tag: &Tag) -> Result<bool> {
+    Ok(panes()?.iter().any(|pane| pane.tag.as_ref() == Some(tag)))
+}
+
 /// The tag of the pane that is in front, when it is one of ours.
 pub fn current_tag() -> Result<Option<Tag>> {
     let current = run(["display-message", "-p", "#{pane_id}"])?;

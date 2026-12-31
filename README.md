@@ -77,10 +77,10 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `s` | Look at the reply once more: the exact words, where they go, whom they mention. A number chooses, `Enter` sends |
 | `w` | Say roughly what you mean, and Claude writes the reply |
 | `e` | Edit the reply in `$EDITOR` |
-| `d` `z` `m` | Done, later, their turn. The same key on a finished, later or waiting item brings it back. `z` also takes a time of your own, such as `17:30`, `fri` or `thu 14:00` |
+| `d` `z` `m` | Done, later, their turn. The same key on a finished, later or waiting item brings it back. After `z`, type a time of your own, such as `17:30`, `3d`, `fri 14` or `15 jan` |
 | `Space` | Select items, so that `d`, `z`, `m` or `b` takes all of them. `V` selects the whole list, which is good after a search |
-| `N` | Go to the next Claude session that waits for you |
-| `T` | Tell Claude the next thing without leaving the inbox. A permission it asks for is only given in its session, where you see it |
+| `N` | Go to the next Claude session that waits for you, also to one that was prepared with `b` |
+| `T` | Tell Claude the next thing without leaving the inbox, once its session was opened. A permission it asks for is only given in its session, where you see it |
 | `.` `O` | Only what is new since you were away. Oldest first, or newest first again |
 | `x` | Tick the next step |
 | `Enter` | Open the details. There `j` `k` choose a step, and `Enter`, `Space` or `x` ticks it or takes the tick back |
@@ -90,7 +90,7 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `/` | A new search through everything, also what is done |
 | `,` | Settings: theme, icons, where sessions open |
 | `c` | What changed in Couplet |
-| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same |
+| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:standup`, `:sent`, `:privacy` and `:forget` |
 | `?` | All keys, and what the marks mean |
 
 **Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
@@ -131,8 +131,9 @@ Outside the inbox:
 | `couplet log --sent` | Every reply that was posted: when, where and the exact words |
 | `couplet standup` | One bullet for each item with its status: what is done, next and waiting. `--days 0` is only today, `--links` makes each title a link |
 | `couplet next` | Goes to the next session that waits for you, also to one that was prepared with `b` |
-| `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, the rest |
-| `couplet forget WEB-142` | Deletes an item with its messages, replies and log, after a question |
+| `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, the rest. Each item counts once |
+| `couplet forget WEB-142` | Deletes an item with its messages and log, after a question. Of replies that were posted, time and place stay |
+| `couplet done WEB-142` | The same as `d`, `couplet prepare WEB-142` as `b`, and `couplet tell WEB-142 "run the tests"` as `T` |
 | `couplet list --json` | Everything, for scripts |
 | `couplet check` | One check, the same as `r` |
 | `couplet changelog` | What changed in each version |
@@ -200,7 +201,10 @@ On a Claude plan the estimate is not a bill. It shows how much of your limits a 
 - **There is nobody in between.** Items live in one SQLite file that only you can read. The messages go to Claude
   through your own account, as they do when you ask Claude about them yourself. Couplet has no server and sends no
   statistics.
-- **You can delete it.** `couplet forget` deletes one item. To delete everything, close Couplet and remove the two folders
+- **Sending can be turned off.** `send = false` in the settings leaves only copying, and `couplet doctor` says so. It is a
+  setting and not a lock: whoever can change the file can turn it on again.
+- **`:privacy` lists it all**: what goes to Claude, which tools may read and which one posts, and what stays here.
+- **You can delete it.** `couplet forget` deletes one item, also from the free parts of the file. To delete everything, close Couplet and remove the two folders
   that `couplet doctor` names. A copy of the data folder is a backup.
 - **It looks for secrets.** A reply that seems to hold a password or a key, or that answers a suspicious message, gets a
   warning, and `Enter` edits it instead of sending it.
@@ -261,10 +265,11 @@ An own key is one more key for something the app does. The built-in ones stay.
 
 A key is a sign, `ctrl+` with a letter, or `f1` to `f12`. The names:
 `session`, `session-options`, `prepare`, `next-session`, `tell`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
-`later`, `their-turn`, `mark`, `mark-all`, `undo`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
+`later`, `their-turn`, `mark`, `mark-all`, `undo`, `forget`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
 `back`, `other-side`, `scroll-down`, `scroll-up`, `page-down`, `page-up`, `previous-tab`, `next-tab`, `inbox`,
 `waiting`, `put-away`, `finished`, `sessions`, `search`, `news`, `order`, `related`, `check`, `note`, `browser`, `pull-request`,
-`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `commands`, `help`, `quit`.
+`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `standup`, `sent`,
+`privacy`, `commands`, `help`, `quit`.
 
 ### A theme of your own
 

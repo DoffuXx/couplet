@@ -204,6 +204,8 @@ impl Store {
     fn prepare(db: Connection) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        // What is changed or deleted would otherwise stay readable in the free parts of the file.
+        db.pragma_update(None, "secure_delete", true)?;
         db.execute_batch(SCHEMA)?;
         Ok(Self { db })
     }
@@ -285,21 +287,30 @@ impl Store {
         Ok(())
     }
 
-    /// Removes an item and everything that is written down about it.
+    /// Removes an item and everything that is written down about it. Of a reply that was
+    /// posted, only the words go: that something was said in the person's name stays on record.
     pub fn forget(&self, item: &Item) -> Result<()> {
-        // Without this, the old text would stay readable in the file.
-        self.db.pragma_update(None, "secure_delete", true)?;
         let transaction = self.begin()?;
-        for table in ["log", "sent"] {
-            transaction.execute(&format!("DELETE FROM {table} WHERE item_id = ?1"), [item.id])?;
-        }
+        transaction.execute("DELETE FROM log WHERE item_id = ?1", [item.id])?;
+        transaction.execute("UPDATE sent SET text = '' WHERE item_id = ?1", [item.id])?;
         transaction.execute("DELETE FROM items WHERE id = ?1", [item.id])?;
+        transaction.execute("DELETE FROM settings WHERE key LIKE 'words:%:' || ?1", [item.id])?;
         transaction.execute(
             "DELETE FROM activity WHERE app = ?1 OR instr(text, ?1) > 0",
             [item.short_name()],
         )?;
         transaction.commit()?;
-        self.db.pragma_update(None, "wal_checkpoint", "TRUNCATE")?;
+        // Older versions of the item can still be in the free parts of the file and in the log
+        // of SQLite. This writes the file again without them, and empties the log.
+        self.db.execute_batch("VACUUM")?;
+        let is_busy: bool =
+            self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if is_busy {
+            return Err(Error::other(
+                "It is deleted, but the file is in use, so old text can still be in it. Close \
+                 Couplet everywhere, and it goes",
+            ));
+        }
         Ok(())
     }
 
@@ -490,6 +501,12 @@ impl Store {
         Ok(())
     }
 
+    /// Forgets a remembered value.
+    pub fn drop_setting(&self, key: &str) -> Result<()> {
+        self.db.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     /// Starts a transaction that takes the write lock at once, so two writers queue up.
     fn begin(&self) -> Result<rusqlite::Transaction<'_>> {
         Ok(rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?)
@@ -651,7 +668,26 @@ mod tests {
         assert_eq!(store.items().expect("items").len(), 1);
         assert_eq!(store.log_since(Timestamp::UNIX_EPOCH).expect("log").len(), 1);
         let sent = store.sent(10).expect("sent");
-        assert_eq!(sent.iter().map(|it| it.item_id).collect::<Vec<_>>(), [other.id]);
+        let words: Vec<_> = sent.iter().map(|it| (it.item_id, it.text.as_str())).collect();
+        assert_eq!(words, [(item.id, ""), (other.id, "ok")], "that it was sent stays");
+    }
+
+    #[test]
+    fn what_is_forgotten_is_not_in_the_file_either() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let store = Store::open(&dir.path().join("inbox.db")).expect("store");
+        let (item, _) = store.merge(found("1")).expect("merge");
+        // Longer each time, so SQLite moves it and leaves the old place behind.
+        for times in [1, 200, 3000] {
+            let title = "hunter2 ".repeat(times);
+            store.change(item.id, |item| item.title = title).expect("change");
+        }
+        store.forget(&item).expect("forget");
+        for file in std::fs::read_dir(dir.path()).expect("files") {
+            let path = file.expect("a file").path();
+            let bytes = std::fs::read(&path).expect("bytes");
+            assert!(!bytes.windows(7).any(|it| it == b"hunter2"), "{}", path.display());
+        }
     }
 
     #[test]

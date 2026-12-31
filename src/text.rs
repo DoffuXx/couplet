@@ -99,8 +99,11 @@ const KEY_STARTS: [&str; 10] =
     ["AKIA", "ASIA", "ghp_", "gho_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "sk-", "sk_live_"];
 /// Letters after such a start that make it a key and not a word.
 const MIN_KEY_CHARS: usize = 12;
-/// Names that a secret follows, as in `password: hunter2`.
-const SECRET_NAMES: [&str; 6] = ["password", "passwd", "passwort", "secret", "token", "api_key"];
+/// Names that a secret follows, as in `password: hunter2` or "the password is hunter2".
+const SECRET_NAMES: [&str; 9] =
+    ["password", "passwd", "passwort", "passcode", "pwd", "secret", "token", "api_key", "api key"];
+/// Words that say that a login follows, such as `login admin / Winter2026!`.
+const LOGIN_NAMES: [&str; 5] = ["login", "user", "username", "credentials", "pass"];
 
 /// Whether text looks like it holds a password or a key.
 ///
@@ -118,16 +121,45 @@ pub fn has_secret(text: &str) -> bool {
     let is_edge = |c: char| c.is_whitespace() || "\"'`()<>=:,".contains(c);
     text.contains("-----BEGIN")
         || text.split(is_edge).any(is_key)
-        || text.lines().any(|line| {
-            let line = line.to_lowercase();
-            line.match_indices([':', '=']).any(|(at, _)| {
-                let value = line[at + 1..].trim_start_matches(['"', '\'', '`', ' ']);
-                let name = line[..at].trim_end();
-                // A value is one word with nothing after it. A sentence is no secret.
-                let is_word = !value.trim().is_empty() && !value.trim().contains(' ');
-                is_word && SECRET_NAMES.iter().any(|secret| name.ends_with(secret))
-            })
-        })
+        || text.split_whitespace().any(has_login)
+        || text.lines().any(names_secret)
+}
+
+/// Whether a link holds a password, as in `postgres://admin:s3cret@db`.
+fn has_login(word: &str) -> bool {
+    let login = word.split_once("://").and_then(|(_, rest)| rest.split_once('@'));
+    login.is_some_and(|(login, _)| login.contains(':') && !login.contains('/'))
+}
+
+/// Whether a line gives a secret after its name.
+fn names_secret(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let is_named = |before: &str| SECRET_NAMES.iter().any(|name| before.trim_end().ends_with(name));
+    let after_sign = lower.match_indices([':', '=']).any(|(at, _)| {
+        let value = lower[at + 1..].trim_start_matches(['"', '\'', '`', ' ']).trim();
+        // A value is one word with nothing after it. A sentence is no secret.
+        !value.is_empty() && !value.contains(' ') && is_named(&lower[..at])
+    });
+    // In a sentence, only a word that no language has: "the password is wrong" is harmless.
+    let has_digit = |word: &str| {
+        word.chars().any(|c| c.is_ascii_digit()) && word.chars().any(char::is_alphabetic)
+    };
+    let after_is = lower.match_indices(" is ").any(|(at, is)| {
+        is_named(&lower[..at]) && lower[at + is.len()..].split(' ').next().is_some_and(has_digit)
+    });
+    let is_login =
+        lower.split(|c: char| !c.is_alphanumeric()).any(|word| LOGIN_NAMES.contains(&word));
+    after_sign || after_is || (is_login && line.split_whitespace().any(is_strong_password))
+}
+
+/// Eight or more characters of every kind, as the rules for passwords ask for.
+fn is_strong_password(word: &str) -> bool {
+    word.chars().count() >= 8
+        && !word.contains("://")
+        && word.chars().any(char::is_uppercase)
+        && word.chars().any(char::is_lowercase)
+        && word.chars().any(|c| c.is_ascii_digit())
+        && word.chars().any(|c| "!@#$%^&*?+".contains(c))
 }
 
 /// Shortens text to a number of characters, for storage and prompts.
@@ -200,6 +232,10 @@ mod tests {
             "use AKIAIOSFODNN7EXAMPLE for it",
             "-----BEGIN PRIVATE KEY-----",
             "token = 'x1y2'",
+            "the password is hunter2, thanks",
+            "pwd = Winter2026!",
+            "login admin / Winter2026!",
+            "postgres://admin:s3cretpw@db.example.com/shop",
         ] {
             assert!(has_secret(text), "{text}");
         }
@@ -209,6 +245,8 @@ mod tests {
             "sk-123",
             "The token: it expires at 15:00",
             "We meet at 15:00",
+            "The password is wrong again",
+            "The user sees an error on https://shop.example.com/a:b@2",
         ] {
             assert!(!has_secret(text), "{text}");
         }

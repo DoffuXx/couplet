@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::Style;
 
-use super::dialog::{CommandsDialog, Dialog, Page, Purpose, cycle};
+use super::dialog::{CommandsDialog, Dialog, Page, Purpose, TextDialog, cycle};
 use super::icons;
 use super::jobs::{JobReport, Jobs};
 use super::keys::{Action, Keymap};
@@ -259,6 +259,10 @@ pub struct App {
     /// Since when the selected item is on the screen.
     pub(super) shown_since: Instant,
     last_key: Instant,
+    /// When Ctrl+C was pressed. Only a second time quits.
+    asked_to_quit: Option<Instant>,
+    /// What is in the text field, as the database has it.
+    typed_words: String,
     /// When to look at the sessions of this machine again.
     pub(super) next_sessions: Instant,
 }
@@ -327,6 +331,8 @@ impl App {
             version: 0,
             shown_since: Instant::now(),
             last_key: Instant::now(),
+            asked_to_quit: None,
+            typed_words: String::new(),
             next_sessions: Instant::now(),
             workspace,
         };
@@ -414,6 +420,13 @@ impl App {
             self.toast = None;
             changed = true;
         }
+        if let Some(Dialog::Text(TextDialog { purpose, editor })) = &self.dialog
+            && editor.text() != self.typed_words
+        {
+            // The connection can break in the middle of a sentence.
+            self.save_words(*purpose, editor.text());
+            self.typed_words = editor.text().to_owned();
+        }
         if self.workspace.store.version()? != self.version {
             self.reload()?;
             changed = true;
@@ -463,8 +476,13 @@ impl App {
             return;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            // Whoever just left a session with it may press it once too often. Claude Code
+            // wants it twice too.
+            let is_second = self.asked_to_quit.is_some_and(|at| at.elapsed() < TOAST_FOR);
+            self.asked_to_quit = Some(Instant::now());
             match self.closing {
-                Closing::No => self.quit(),
+                Closing::No if is_second => self.quit(),
+                Closing::No => self.say("Press Ctrl+C again to quit"),
                 // The second time means it.
                 Closing::WhenReady | Closing::Now => self.closing = Closing::Now,
             }
@@ -591,7 +609,7 @@ impl App {
             Action::Order => {
                 self.view.is_reversed = !self.view.is_reversed;
                 self.arrange();
-                self.say(if self.view.is_reversed { "Oldest first" } else { "Newest first" });
+                self.say(self.view.order_in(self.tab));
             }
             Action::Sources => {
                 self.dialog = Some(Dialog::Page { page: Page::Sources, scroll: 0 });
@@ -602,6 +620,11 @@ impl App {
             Action::Activity => {
                 self.dialog = Some(Dialog::Page { page: Page::Activity, scroll: Page::END });
             }
+            Action::Standup => self.dialog = Some(Dialog::Page { page: Page::Standup, scroll: 0 }),
+            Action::Sent => {
+                self.dialog = Some(Dialog::Page { page: Page::Sent, scroll: Page::END });
+            }
+            Action::Privacy => self.dialog = Some(Dialog::Page { page: Page::Privacy, scroll: 0 }),
             Action::Settings => self.open_settings(),
             Action::Apps => self.open_apps(0),
             Action::Quit => self.quit(),
@@ -650,7 +673,10 @@ impl App {
             JobReport::Prepared { item_id, result } => {
                 self.busy.remove(&item_id);
                 result.and_then(|()| {
-                    self.say("Claude prepares it in the background. Press a to look at it");
+                    // With more than one, the line that counts them says more.
+                    if self.toast.is_none() {
+                        self.say("Claude prepares it in the background. Press a to look at it");
+                    }
                     self.reload()
                 })
             }
@@ -688,6 +714,8 @@ impl App {
 
     fn finish_check(&mut self, result: Result<CheckReport>) -> Result<()> {
         let was_shown = self.check.take().is_some();
+        // It can have ticked or added steps, and the cursor would stand on another one.
+        self.step_at = None;
         self.reload()?;
         let report = match result {
             // New settings stopped it, and the engine starts it again when it is due.

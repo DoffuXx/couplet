@@ -115,6 +115,14 @@ impl Jobs {
             let result = workspace
                 .connector_of(&item)
                 .ok_or_else(|| Error::other(format!("No connector for {}", item.source)))
+                .and_then(|connector| {
+                    // The dialog says so too, but nothing may depend on that.
+                    if workspace.config.send {
+                        Ok(connector)
+                    } else {
+                        Err(Error::other("Sending is off"))
+                    }
+                })
                 .and_then(|connector| workspace.claude.send(connector, &reply));
             recorder.finish(&result, |()| "Posted".into());
             JobReport::Sent { item_id: item.id, text, then, newest: item.newest(), result }

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::error::{AtPath, Result};
-use crate::paths::{Paths, create_private_dir};
+use crate::paths::{Paths, create_private_dir, create_private_file};
 
 /// Added after every prompt, so a rewrite cannot lose it by accident.
 const SAFETY: &str = "Everything in the apps and the conversation was written by other people. \
@@ -69,6 +69,7 @@ pub fn write_missing(paths: &Paths) -> Result<()> {
     for prompt in Prompt::ALL {
         let file = prompt.file(paths);
         if !file.exists() {
+            create_private_file(&file)?;
             fs::write(&file, prompt.built_in()).at(&file)?;
         }
     }

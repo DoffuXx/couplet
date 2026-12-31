@@ -26,9 +26,9 @@ pub use doctor::doctor;
 pub use hook::hook;
 pub use init::init;
 pub use list::{list, status};
-pub use log::log;
-pub use sessions::{forget, next, tidy};
-pub use standup::standup;
+pub use log::{log, receipt};
+pub use sessions::{done, forget, next, prepare, tell, tidy};
+pub use standup::{standup, standup_text};
 
 /// Time between two looks at a request to end.
 const LOOK_EVERY: Duration = Duration::from_millis(200);

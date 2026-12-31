@@ -1,13 +1,12 @@
 //! What the keys do to items: put them away, take that back, open their sessions.
 
-use std::collections::BTreeSet;
-
 use jiff::Timestamp;
 
 use super::app::Side;
 use super::app::{App, Jump, Request, RunningCheck, Target, Work};
 use super::dialog::{
-    Dialog, FolderDialog, Purpose, SessionDialog, SessionField, SnoozeDialog, TextDialog, Then,
+    Confirm, Dialog, FolderDialog, Purpose, SessionDialog, SessionField, SnoozeDialog, TextDialog,
+    Then,
 };
 use super::keys::ItemAction;
 use super::line_editor::LineEditor;
@@ -18,10 +17,12 @@ use crate::clock;
 use crate::config::OpenIn;
 use crate::engine::Trigger;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Kind, LogKind, Message, State};
+use crate::inbox::{Item, Kind, LogKind, Message, Session, SessionStatus, State};
 use crate::session::{self, LaunchOptions, Opened};
 use crate::text;
 
+/// From more items than this, finishing asks first. It is what fits on a screen.
+const MANY: usize = 20;
 /// Longest title of a note. A longer one is kept whole below its title.
 const MAX_TITLE_CHARS: usize = 300;
 
@@ -43,6 +44,10 @@ impl App {
             // The cursor moves on with each mark, so this would reach an item that nobody meant.
             let count = self.marked.len();
             self.say(format!("{count} selected: d, z, m or b takes them. Esc, then try again"));
+            return Ok(());
+        }
+        if !self.marked.is_empty() && action == ItemAction::Finish && self.marked.len() > MANY {
+            self.dialog = Some(Dialog::Confirm(Confirm::Finish(self.marked.len())));
             return Ok(());
         }
         match action {
@@ -67,7 +72,8 @@ impl App {
             ItemAction::CopyDraft => {
                 self.copy(item.draft.as_ref().map(|draft| draft.text.as_str()), "reply")?;
             }
-            ItemAction::Finish => self.finish()?,
+            ItemAction::Finish => self.finish_chosen()?,
+            ItemAction::Forget => self.ask_forget(&item),
             ItemAction::Snooze => {
                 let is_snoozed = |item: &Item| matches!(item.state, State::Snoozed { .. });
                 let items = self.chosen();
@@ -123,7 +129,7 @@ impl App {
         let is_known = folder.is_some();
         let folder = folder.map_or_else(std::env::current_dir, Ok)?;
         let options = self.workspace.launch_options(item, folder);
-        if is_known || then == Then::ShowOptions {
+        if is_known {
             self.go_on(item, options, then)
         } else {
             self.ask_folder(item.id, options, then);
@@ -131,26 +137,47 @@ impl App {
         }
     }
 
-    /// Prepares every marked item. The ones whose folder nobody knows stay marked, because a
-    /// question for each would swallow the next key.
+    /// Prepares every marked item. For the ones whose folder nobody knows it asks once, for
+    /// all of them.
     fn prepare_marked(&mut self) -> Result<()> {
-        let (mut started, mut unknown) = (0, BTreeSet::new());
-        for item in self.chosen().into_iter().filter(|item| item.session.is_none()) {
-            if self.workspace.known_folder(&item)?.is_some() {
+        let (mut started, mut skipped, mut unknown) = (0, 0, Vec::new());
+        for item in self.take_chosen() {
+            if item.session.is_some() {
+                skipped += 1;
+            } else if self.workspace.known_folder(&item)?.is_some() {
                 self.start(&item, Then::Prepare)?;
                 started += 1;
             } else {
-                unknown.insert(item.id);
+                unknown.push(item);
             }
         }
-        let rest = match unknown.len() {
-            0 => String::new(),
-            1 => ". 1 needs a folder first: Esc, then b on it".into(),
-            count => format!(". {count} need a folder first: Esc, then b on each"),
-        };
-        self.marked = unknown;
-        self.say(format!("Claude prepares {started}{rest}"));
-        self.reload()
+        let had =
+            if skipped > 0 { format!(". {skipped} had a session already") } else { String::new() };
+        self.say(format!("Claude prepares {started}{had}"));
+        self.reload()?;
+        if let Some((first, rest)) = unknown.split_first() {
+            self.start(first, Then::Prepare)?;
+            if let Some(Dialog::Folder(dialog)) = &mut self.dialog {
+                dialog.others = rest.iter().map(|item| item.id).collect();
+            }
+        }
+        Ok(())
+    }
+
+    /// Prepares more items in the folder that was just chosen for one of them.
+    pub(super) fn prepare_in(&mut self, ids: &[i64], like: &Item, then: Then) -> Result<()> {
+        if ids.is_empty() || then != Then::Prepare {
+            return Ok(());
+        }
+        let Some(folder) = self.workspace.known_folder(like)? else { return Ok(()) };
+        for id in ids {
+            if let Some(item) = self.item_by_id(*id).filter(|it| it.session.is_none()).cloned() {
+                let options = self.workspace.launch_options(&item, folder.clone());
+                self.go_on(&item, options, then)?;
+            }
+        }
+        self.say(format!("Claude prepares {} there", ids.len() + 1));
+        Ok(())
     }
 
     /// Asks for the next line for Claude, when its session waits for one.
@@ -160,8 +187,12 @@ impl App {
         } else if item.session_asks_you() {
             "Claude asks for a permission. Press a, so you see what you allow"
         } else if item.session_is_your_turn() {
-            self.ask(Purpose::Tell(item.id), "");
-            return;
+            // Nobody should type a sentence to hear that it has nowhere to go.
+            if self.workspace.sessions().has_window(item) {
+                self.ask(Purpose::Tell(item.id), "");
+                return;
+            }
+            "It runs in the background. Press N or a to open it once, and T works from then on"
         } else {
             "Claude does not wait for you there now. Press a to look"
         };
@@ -197,10 +228,15 @@ impl App {
     /// Goes to the next session that waits for the person.
     pub(super) fn go_to_next_session(&mut self) -> Result<()> {
         if session::is_inside_tmux() {
-            if let Some(id) = self.workspace.open_next_session(self.last_visit)? {
+            let place =
+                if self.is_popup { OpenIn::Window } else { self.workspace.config.tmux.open };
+            if let Some(id) = self.workspace.open_next_session(self.last_visit, place)? {
                 self.last_visit = Some(id);
                 self.leave_popup();
-                return self.reload();
+                self.reload()?;
+                // The next key after coming back is most likely about it.
+                self.go_to(id);
+                return Ok(());
             }
         } else if let Some(item) = self
             .items
@@ -218,6 +254,7 @@ impl App {
     pub(super) fn ask_folder(&mut self, item_id: i64, options: LaunchOptions, then: Then) {
         self.dialog = Some(Dialog::Folder(FolderDialog {
             item_id,
+            others: Vec::new(),
             options,
             then,
             filter: LineEditor::default(),
@@ -303,6 +340,7 @@ impl App {
         edit: impl Fn(&mut Item),
     ) -> Result<()> {
         let mut steps_back = Vec::new();
+        let name = items.first().map(Item::short_name).unwrap_or_default();
         for item in items {
             let changed =
                 self.workspace.store.change_and_log(item.id, log.as_slice(), |item| edit(item))?;
@@ -318,14 +356,25 @@ impl App {
         }
         match (say, steps_back.len()) {
             (None, _) => {}
-            (Some(say), 1) => self.say(format!("{say}. Press u to undo")),
+            // With its name, so a key that was pressed twice is noticed.
+            (Some(say), 1) => self.say(format!("{say}: {name}. Press u to undo")),
             (Some(say), count) => self.say(format!("{say}, {count} items. Press u to undo")),
         }
         self.remember(Undo::Items(steps_back));
         self.reload()
     }
 
-    fn finish(&mut self) -> Result<()> {
+    /// Asks before an item is deleted. An open session would only write it again.
+    fn ask_forget(&mut self, item: &Item) {
+        let is_open = |session: &Session| session.status != SessionStatus::Closed;
+        self.dialog = Some(if item.session.as_ref().is_some_and(is_open) {
+            Dialog::Notice("Its session is still open. Close it first".into())
+        } else {
+            Dialog::Confirm(Confirm::Forget(item.id, item.short_name()))
+        });
+    }
+
+    pub(super) fn finish_chosen(&mut self) -> Result<()> {
         if self.chosen().iter().all(Item::is_done) {
             return self.open_again();
         }
@@ -459,9 +508,25 @@ impl App {
     // Everything else.
 
     pub(super) fn ask(&mut self, purpose: Purpose, text: &str) {
-        let kept = self.kept_words.remove(&purpose);
+        let kept = self.kept_words.remove(&purpose).or_else(|| self.saved_words(purpose));
         let text = if text.is_empty() { kept.unwrap_or_default() } else { text.into() };
         self.dialog = Some(Dialog::Text(TextDialog { purpose, editor: LineEditor::new(&text) }));
+    }
+
+    /// Words from a window that was closed while somebody typed.
+    fn saved_words(&self, purpose: Purpose) -> Option<String> {
+        self.workspace.store.setting(&purpose.key()).ok().flatten()
+    }
+
+    /// Keeps the words of a text field in the database. Empty ones remove what is there.
+    pub(super) fn save_words(&self, purpose: Purpose, words: &str) {
+        let store = &self.workspace.store;
+        // It is a safety net, so a busy database is no reason to interrupt anybody.
+        let _ = if words.trim().is_empty() {
+            store.drop_setting(&purpose.key())
+        } else {
+            store.remember(&purpose.key(), words)
+        };
     }
 
     fn copy(&mut self, text: Option<&str>, what: &str) -> Result<()> {

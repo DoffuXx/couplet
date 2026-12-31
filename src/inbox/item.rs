@@ -513,15 +513,14 @@ impl Item {
         self.note = "Could not confirm that your reply was posted".into();
     }
 
-    /// The most useful line under its title: what Claude asks, why it came back, what Claude
-    /// said last, why it matters, or where it is from.
+    /// The most useful line under its title: what Claude asks or said last, why it came back,
+    /// why it matters, or where it is from.
     pub fn headline(&self) -> &str {
         let words = self.session.as_ref().map_or("", |session| last_sentence(&session.last_words));
         let is_ready = self.state == State::Open && self.session_is_your_turn();
         [
-            if self.session_asks_you() { words } else { "" },
+            if self.session_asks_you() || is_ready { words } else { "" },
             &self.note,
-            if is_ready { words } else { "" },
             &self.triage.why,
             &self.triage.next_step,
             &self.place,
@@ -533,12 +532,38 @@ impl Item {
 
     /// Whether a reply leaves nothing to do but wait.
     ///
-    /// "I'm on it" does not finish work that was assigned, or code that is not written.
+    /// "I'm on it" does not finish work that was assigned, or code that is not written or not
+    /// merged.
     pub fn is_settled_by_reply(&self) -> bool {
         let is_conversation = matches!(self.kind, Kind::Mention | Kind::Reply | Kind::Direct);
         let has_code_to_write =
             self.triage.coding && self.triage.steps.iter().any(|step| !step.done);
-        is_conversation && !has_code_to_write
+        let is_unmerged = self.pull_requests.iter().any(|pull| {
+            !matches!(pull.state, PullState::Unknown | PullState::Merged | PullState::Closed)
+        });
+        is_conversation && !has_code_to_write && !is_unmerged
+    }
+
+    /// Whom a reply is for: the person that it names first, else who asked. A task that is
+    /// handed over waits for the one who has it now.
+    pub fn addressee(&self, reply: &str) -> &str {
+        let named = self.people.iter().filter(|person| !person.name.is_empty());
+        named
+            .filter_map(|person| Some((reply.find(&person.name)?, person.name.as_str())))
+            .min()
+            .map_or(self.from.as_str(), |(_, name)| name)
+    }
+
+    /// Ticks the step that was to answer, once that is done.
+    pub fn tick_answer(&mut self) {
+        const WORDS: [&str; 3] = ["answer", "reply", "respond"];
+        let is_answer = |step: &&mut Step| {
+            let first = step.text.split_whitespace().next().unwrap_or_default().to_lowercase();
+            !step.done && WORDS.contains(&first.as_str())
+        };
+        if let Some(step) = self.triage.steps.iter_mut().find(is_answer) {
+            step.done = true;
+        }
     }
 
     /// The newest message somebody else wrote.
@@ -693,6 +718,26 @@ mod tests {
         assert_eq!(last_sentence(words), "May I edit product.html?");
         assert_eq!(last_sentence("Done\n"), "Done");
         assert_eq!(last_sentence(""), "");
+    }
+
+    #[test]
+    fn a_reply_is_for_whom_it_names() {
+        let mut task = item(1, "", "Header");
+        task.from = "Aisha Bello".into();
+        let person = |name: &str| Person { name: name.into(), id: String::new() };
+        task.people = vec![person("Aisha Bello"), person("Tomasz Nowak")];
+        assert_eq!(task.addressee("The voucher wins"), "Aisha Bello");
+        assert_eq!(task.addressee("@Tomasz Nowak can you take this?"), "Tomasz Nowak");
+        assert_eq!(task.addressee("Aisha Bello, ask Tomasz Nowak"), "Aisha Bello");
+        let step = |text: &str| Step { text: text.into(), done: false };
+        task.triage.steps = vec![step("Find it"), step("Answer with an example")];
+        task.tick_answer();
+        assert!(!task.triage.steps[0].done && task.triage.steps[1].done);
+        assert!(task.is_settled_by_reply());
+        let url = String::new();
+        task.pull_requests =
+            vec![PullRequest { url, state: PullState::Approved, ..PullRequest::default() }];
+        assert!(!task.is_settled_by_reply(), "somebody has to merge it");
     }
 
     #[test]

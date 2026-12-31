@@ -193,6 +193,8 @@ impl App {
         }
         if self.selected.is_some() {
             self.side = Side::Details;
+            // The step of last time can be done by now.
+            self.step_at = None;
         }
         Ok(())
     }
@@ -244,7 +246,9 @@ impl App {
             State::Done { .. } => Tab::Done,
         };
         let side = self.side;
-        if self.tab != tab || self.search.is_some() {
+        let is_listed = (0..self.rows.len()).any(|row| self.target(row) == Some(Target::Item(id)));
+        // Whoever works through a search or the news wants to stay there.
+        if !is_listed && (self.tab != tab || self.search.is_some() || self.view.since.is_some()) {
             self.show(tab);
         }
         self.select(Some(Target::Item(id)));

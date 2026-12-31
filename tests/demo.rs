@@ -174,11 +174,12 @@ fn a_reply_is_sent_once_and_only_after_the_question() {
     terminal.sees("Send this to");
     terminal.press(&["Enter", "s"]);
     terminal.sees("on the way");
-    terminal.sees("Sent");
+    terminal.sees("It is in Waiting now");
     terminal.press(&["Escape", "Escape", "2"]);
     terminal.sees("Sticky header");
-    terminal.press(&["s"]);
-    terminal.sees("No reply yet");
+    // What is typed after a refused key may not act on the inbox.
+    terminal.press(&["s", "d", "d"]);
+    terminal.sees("You answered already");
 }
 
 #[test]
@@ -207,17 +208,58 @@ fn a_command_is_found_by_its_words() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
     terminal.press(&[":", "t", "h", "e", "m", "e", "Enter"]);
     terminal.sees("Background");
-    terminal.press(&["Escape", ":", "q", "Enter"]);
+    terminal.press(&["Escape", ":", "p", "r", "i", "v", "a", "c", "y", "Enter"]);
+    terminal.sees("To your apps");
+    // One Ctrl+C too many, after a session, closes nothing.
+    terminal.press(&["Escape", "C-c"]);
+    terminal.sees("again to quit");
+    terminal.press(&["C-c"]);
     terminal.ends();
 }
 
 #[test]
 fn an_item_comes_back_when_the_person_says() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
-    terminal.press(&["/", "v", "o", "u", "c", "h", "Enter", "z", "5"]);
-    terminal.press(&["2", "d", "Enter"]);
+    terminal.press(&["/", "v", "o", "u", "c", "h", "Enter"]);
+    terminal.press(&["z", "2", "d"]);
     terminal.sees("Back ");
+    // Every letter went into the field, and nothing happens before Enter.
+    terminal.sees("Later 1");
+    terminal.press(&["Enter"]);
     terminal.sees("Later 2");
+    terminal.sees("Inbox 6");
+}
+
+#[test]
+fn many_are_only_finished_after_a_question_and_undo_stays_in_the_search() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "h", "e", "a", "d", "e", "r", "Enter", "d"]);
+    terminal.sees("Done: ");
+    terminal.press(&["u"]);
+    terminal.sees("Undone");
+    terminal.sees(" found");
+}
+
+#[test]
+fn an_item_is_deleted_after_a_question() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "v", "o", "u", "c", "h", "Enter", ":", "f", "o", "r", "g", "e", "t"]);
+    terminal.press(&["Enter"]);
+    terminal.sees("for good?");
+    terminal.press(&["Enter", "y"]);
+    terminal.sees("Deleted");
+    terminal.sees("Inbox 6");
+    terminal.press(&["Escape", ":", "s", "t", "a", "n", "d", "u", "p", "Enter"]);
+    terminal.sees("copy it with links");
+}
+
+#[test]
+fn selected_items_are_prepared_with_one_question() {
+    let Some(terminal) = Terminal::open(150, 40) else { return };
+    terminal.press(&["/", "t", "o", "m", "a", "s", "z", "Enter", "V", "b"]);
+    terminal.sees("Which folder is this work in?");
+    terminal.press(&["Enter"]);
+    terminal.sees("Sessions 4");
 }
 
 #[test]

@@ -92,8 +92,8 @@ impl Workspace {
     /// Goes to the session that waits for the person: those that ask before those that are
     /// ready, and the one after it when one of them is in front already. From the inbox, `last`
     /// is the one that this key went to before, so pressing it again visits all of them. A
-    /// session that was prepared in the background gets a window. Returns where it went.
-    pub fn open_next_session(&self, last: Option<i64>) -> Result<Option<i64>> {
+    /// session that was prepared in the background opens in `place`. Returns where it went.
+    pub fn open_next_session(&self, last: Option<i64>, place: OpenIn) -> Result<Option<i64>> {
         let items = self.store.items()?;
         let mut waiting: Vec<_> = items.iter().filter(|item| item.session_waits()).collect();
         waiting.sort_by_key(|item| (!item.session_asks_you(), item.id));
@@ -109,8 +109,7 @@ impl Workspace {
         let Some(folder) = self.known_folder(item)? else {
             return Ok(None);
         };
-        let options =
-            LaunchOptions { open_in: OpenIn::Window, ..self.launch_options(item, folder) };
+        let options = LaunchOptions { open_in: place, ..self.launch_options(item, folder) };
         self.sessions().open(item, &options)?;
         Ok(Some(item.id))
     }

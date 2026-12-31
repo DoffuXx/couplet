@@ -15,7 +15,7 @@ use super::{plugin, tmux};
 use crate::claude::Claude;
 use crate::config::{OpenIn, SessionMode};
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Session, SessionStatus, Store};
+use crate::inbox::{ActivityKind, Item, Session, SessionStatus, Store};
 use crate::paths::Paths;
 use crate::process::output_within;
 use crate::text;
@@ -101,6 +101,12 @@ impl Sessions<'_> {
         Ok(Opened::InTmux)
     }
 
+    /// Whether the session of an item has a pane, so that words can go there.
+    pub fn has_window(self, item: &Item) -> bool {
+        tmux::is_inside_tmux()
+            && tmux::has_pane(&tmux::Tag::new(self.paths, item.id)).unwrap_or(false)
+    }
+
     /// Hands a line to an open session, without going there.
     ///
     /// Only when Claude finished its turn. A question for a permission has choices, and there
@@ -111,6 +117,10 @@ impl Sessions<'_> {
         }
         let tag = tmux::Tag::new(self.paths, item.id);
         if tmux::is_inside_tmux() && tmux::type_into(&tag, line)? {
+            let words =
+                if text::has_secret(line) { "something that looks like a password" } else { line };
+            let words = format!("You: {}", text::truncate(&text::single_line(words), 200));
+            self.store.add_activity(ActivityKind::Session, &item.short_name(), &words)?;
             return Ok(());
         }
         Err(Error::other("Its session has no window here. Press a to open it, then type there"))

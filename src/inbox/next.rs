@@ -14,7 +14,7 @@ impl Item {
         if self.session_asks_you() {
             return "Answer Claude in its session".into();
         }
-        if matches!(self.state, State::Waiting { .. }) {
+        if matches!(self.state, State::Waiting { .. } | State::Done { .. }) {
             // "Answer Aisha" would be wrong right after the person did that.
             return String::new();
         }
@@ -25,8 +25,10 @@ impl Item {
             return step;
         }
         let steps = &self.triage.steps;
+        // Claude named its step before the person wrote, so it can be what they just did.
+        let is_answered = self.messages.last().is_some_and(|message| message.mine);
         match steps.iter().find(|step| !step.done) {
-            Some(step) if steps.iter().any(|step| step.done) => step.text.clone(),
+            Some(step) if is_answered || steps.iter().any(|step| step.done) => step.text.clone(),
             None if !steps.is_empty() => "Every step is done. Finish it, or tell them".into(),
             _ => self.triage.next_step.clone(),
         }
@@ -87,5 +89,7 @@ mod tests {
         assert_eq!(item.next_step(), "Tell Sam that #8 is merged");
         item.state = State::Waiting { since: Timestamp::UNIX_EPOCH };
         assert_eq!(item.next_step(), "", "it is their turn");
+        item.state = State::Done { at: Timestamp::UNIX_EPOCH };
+        assert_eq!(item.next_step(), "", "nothing is left");
     }
 }

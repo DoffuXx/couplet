@@ -26,6 +26,20 @@ pub struct View {
     pub is_reversed: bool,
 }
 
+impl View {
+    /// The order of a tab in words. In Waiting, the longest wait is on top already, and in
+    /// Later what comes back first.
+    pub fn order_in(self, tab: Tab) -> &'static str {
+        match (tab, self.is_reversed) {
+            (Tab::Later, false) => "What comes back first is on top",
+            (Tab::Later, true) => "What comes back last is on top",
+            (Tab::Waiting, true) => "Newest first",
+            (_, true) | (Tab::Waiting, false) => "Oldest first",
+            (_, false) => "Newest first",
+        }
+    }
+}
+
 /// The entries of a tab, with section titles.
 pub fn rows(
     items: &[Item],
@@ -212,6 +226,9 @@ mod tests {
         assert_eq!(list(news), [Row::Section("Today"), Row::Item(1)]);
         let oldest = View { since: None, is_reversed: true };
         assert_eq!(list(oldest), [Row::Section("Today"), Row::Item(0), Row::Item(1)]);
+        assert_eq!(oldest.order_in(Tab::Inbox), "Oldest first");
+        assert_eq!(oldest.order_in(Tab::Waiting), "Newest first");
+        assert_eq!(View::default().order_in(Tab::Waiting), "Oldest first");
     }
 
     #[test]

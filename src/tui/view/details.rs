@@ -18,10 +18,14 @@ use crate::tui::theme::Theme;
 
 /// Longer lines are hard to read, however wide the terminal is.
 const MAX_WIDTH: usize = 100;
+/// The most columns that the page can use, with its border and its margins.
+pub const WIDEST: u16 = 105;
+/// With fewer lines than this, the next step has to be among the first.
+const SHORT: u16 = 14;
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let width = usize::from(area.width).saturating_sub(3).min(MAX_WIDTH);
-    let page = Page::new(app, width);
+    let page = Page::new(app, width, area.height < SHORT);
     let (lines, reply_at, step_at) = match (app.item(), app.other()) {
         (Some(item), _) => page.item(item),
         (None, Some(other)) => (page.other(other), None, None),
@@ -52,14 +56,16 @@ struct Page<'a> {
     app: &'a App,
     theme: Theme,
     width: usize,
+    /// Only a few lines fit.
+    is_short: bool,
     lines: Vec<Line<'static>>,
     /// The line of the chosen step.
     step_at: Option<usize>,
 }
 
 impl<'a> Page<'a> {
-    fn new(app: &'a App, width: usize) -> Self {
-        Self { app, theme: app.theme, width, lines: Vec::new(), step_at: None }
+    fn new(app: &'a App, width: usize, is_short: bool) -> Self {
+        Self { app, theme: app.theme, width, is_short, lines: Vec::new(), step_at: None }
     }
 
     /// The page of an item, and the lines where its reply and the chosen step start.
@@ -68,8 +74,15 @@ impl<'a> Page<'a> {
         self.lines.push(Line::styled("─".repeat(self.width), self.theme.rule()));
         self.warning(item);
         self.ask(item);
+        // A question of Claude is the next step, so it may not hide below the breakdown.
+        let is_asking = item.session_asks_you();
+        if is_asking {
+            self.session(item);
+        }
         self.steps(item);
-        self.session(item);
+        if !is_asking {
+            self.session(item);
+        }
         let reply_at = self.lines.len();
         self.reply(item);
         self.links(item);
@@ -84,6 +97,9 @@ impl<'a> Page<'a> {
             first.push(Span::styled(format!("{} ", item.reference), theme.muted()));
         }
         self.text(&item.title, first, theme.strong());
+        if self.is_short {
+            self.next(&item.next_step());
+        }
 
         let source = self.app.workspace.connector_of(item);
         let (tag, tag_style) = self.app.tag(item);
@@ -172,10 +188,16 @@ impl<'a> Page<'a> {
         // The breakdown marks its first open step already. Saying it twice helps nobody.
         let marked = triage.steps.iter().find(|step| !step.done);
         let next = item.next_step();
-        if !next.is_empty() && marked.is_none_or(|step| step.text != next) {
+        if !self.is_short && marked.is_none_or(|step| step.text != next) {
             self.blank();
+            self.next(&next);
+        }
+    }
+
+    fn next(&mut self, step: &str) {
+        if !step.is_empty() {
             let label = Span::styled("Next  ", self.theme.accent());
-            self.text(&next, vec![label], self.theme.strong());
+            self.text(step, vec![label], self.theme.strong());
         }
     }
 

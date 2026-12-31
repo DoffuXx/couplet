@@ -82,7 +82,16 @@ impl CheckReport {
         match self.finished.as_slice() {
             [] => {}
             [item] => parts.push(format!("{} was finished elsewhere", item.short_name())),
-            many => parts.push(format!("{} were finished elsewhere", many.len())),
+            [first, second] => parts.push(format!(
+                "{} and {} were finished elsewhere",
+                first.short_name(),
+                second.short_name()
+            )),
+            many => parts.push(format!(
+                "{} and {} more were finished elsewhere, see Done",
+                many[0].short_name(),
+                many.len() - 1
+            )),
         }
         if parts.is_empty() { "Nothing new".into() } else { parts.join(". ") }
     }

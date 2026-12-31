@@ -52,10 +52,13 @@ pub fn log(workspace: &Workspace, args: &LogArgs) -> Result<()> {
 }
 
 /// A posted reply with everything that tells where it went.
-fn receipt(reply: &SentReply) -> String {
+pub fn receipt(reply: &SentReply) -> String {
     let at = reply.at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S");
     let link = if reply.url.is_empty() { String::new() } else { format!("  {}", reply.url) };
-    let text = reply.text.replace('\n', "\n    ");
+    let text = match reply.text.as_str() {
+        "" => "(you deleted the words)".into(),
+        text => text.replace('\n', "\n    "),
+    };
     format!("{at}  {}  {}{link}\n    {text}", reply.target, reply.address)
 }
 

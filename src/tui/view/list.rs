@@ -33,6 +33,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect, is_tall: bool) {
         let is_searching = !search.text().trim().is_empty();
         let found = if is_searching { format!("{} found ", app.rows.len()) } else { String::new() };
         lines.push(between(spans, vec![Span::styled(found, app.theme.faint())], width));
+    } else if let Some(since) = app.view.since {
+        // Without this, the items that are not listed would seem to be gone.
+        let since = format!(" Only what is new since {}", clock::moment(since, &app.now));
+        let keys =
+            vec![Span::styled(". ", app.theme.accent()), Span::styled("all ", app.theme.muted())];
+        let left = vec![Span::styled(clip(&since, width.saturating_sub(8)), app.theme.accent())];
+        lines.push(between(left, keys, width));
     } else if app.rows.is_empty() {
         frame.render_widget(Paragraph::new(empty(app, width)), area);
         return;
@@ -162,7 +169,7 @@ fn item_lines(app: &App, item: &Item, is_selected: bool, width: usize) -> [Line<
         None if !item.triage.warning.is_empty() => {
             (icons::before(theme.icons.warning) + &item.triage.warning, theme.bad())
         }
-        None if item.note.is_empty() || item.session_asks_you() => {
+        None if item.note.is_empty() || item.session_waits() => {
             (item.headline().to_owned(), theme.muted())
         }
         None => (item.note.clone(), theme.text()),
@@ -244,7 +251,9 @@ fn empty(app: &App, width: usize) -> Vec<Line<'static>> {
             ("Reading your apps", "The first items show up as soon as Claude has read them.")
         }
         (Tab::Inbox, Some(failure)) => ("Your apps could not be read", failure.as_str()),
-        (Tab::Inbox, None) if app.last_check.is_none() => ("Welcome", welcome.as_str()),
+        (Tab::Inbox, None) if app.last_check.is_none() && app.items.is_empty() => {
+            ("Welcome", welcome.as_str())
+        }
         (Tab::Inbox, None) => {
             ("All clear", "Nothing needs you. Press r to check again, or n to add a note.")
         }

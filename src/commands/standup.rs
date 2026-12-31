@@ -16,17 +16,22 @@ const MAX_NEXT: usize = 5;
 
 /// Prints the standup as Markdown, ready to paste.
 pub fn standup(workspace: &Workspace, args: &StandupArgs) -> Result<()> {
+    write!(io::stdout(), "{}", standup_text(workspace, args.days, args.links)?)?;
+    Ok(())
+}
+
+/// The standup. Without a number of days, it goes back to the last working day.
+pub fn standup_text(workspace: &Workspace, days: Option<u16>, has_links: bool) -> Result<String> {
     let now = ZonedDateTime::now();
-    let days = args.days.unwrap_or_else(|| days_back(now.date().weekday()));
+    let days = days.unwrap_or_else(|| days_back(now.date().weekday()));
     let since = now
         .date()
         .saturating_sub(i64::from(days).days())
         .to_zoned_datetime(now.time_zone().clone())
         .map_or(Timestamp::UNIX_EPOCH, |midnight| midnight.timestamp());
     let log = workspace.store.log_since(since)?;
-    let text = render(&log, &workspace.store.items()?, args.links);
-    write!(io::stdout(), "{}", if text.is_empty() { "Nothing to tell yet\n" } else { &text })?;
-    Ok(())
+    let text = render(&log, &workspace.store.items()?, has_links);
+    Ok(if text.is_empty() { "Nothing to tell yet\n".into() } else { text })
 }
 
 /// Back to the last working day. On Monday that is Friday.

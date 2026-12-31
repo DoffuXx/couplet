@@ -4,7 +4,10 @@ use ratatui::text::{Line, Span};
 
 use super::wrap;
 use crate::clock;
+use crate::commands;
+use crate::connector::Connector;
 use crate::inbox::SessionStatus;
+use crate::text::join_words;
 use crate::tui::app::App;
 use crate::tui::keys;
 use crate::tui::theme::Theme;
@@ -73,6 +76,88 @@ fn marks(app: &App, lines: &mut Vec<Line<'static>>) {
         let (symbol, style) = theme.session(status);
         mark(symbol, style, text);
     }
+}
+
+/// What was done and what is next, as `couplet standup` prints it.
+pub fn standup(app: &App, width: usize) -> Vec<Line<'static>> {
+    let text = commands::standup_text(&app.workspace, None, false)
+        .unwrap_or_else(|error| error.to_string());
+    let line = |line: &str| match line.strip_prefix("**").and_then(|it| it.strip_suffix("**")) {
+        Some(title) => vec![Line::styled(title.to_owned(), app.theme.section())],
+        None => wrap(line, width, Vec::new(), app.theme.text()),
+    };
+    text.lines().flat_map(line).collect()
+}
+
+/// Replies that the page shows.
+const MAX_SENT: usize = 100;
+
+/// Every reply that was posted, as `couplet log --sent` prints it.
+pub fn sent(app: &App, width: usize) -> Vec<Line<'static>> {
+    let sent = app.workspace.store.sent(MAX_SENT).unwrap_or_default();
+    if sent.is_empty() {
+        return vec![Line::styled("Nothing was sent yet", app.theme.muted())];
+    }
+    let mut lines = Vec::new();
+    for reply in &sent {
+        lines.extend(wrap(&commands::receipt(reply), width, Vec::new(), app.theme.text()));
+        lines.push(Line::default());
+    }
+    lines
+}
+
+/// What leaves this machine. The README says the same with more words.
+pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let labels: Vec<_> = app.workspace.connectors.iter().map(|it| it.label.as_str()).collect();
+    let tools = |connector: &Connector| {
+        let posts = connector.reply.as_ref().map_or("nothing", |reply| reply.tool.as_str());
+        let reads: Vec<_> = connector.read.iter().map(|read| read.tool.as_str()).collect();
+        format!("{}: reads with {}. Posts with {posts}", connector.label, reads.join(", "))
+    };
+    let mut parts = vec![(
+        "To Claude, through your own account",
+        vec![
+            format!("When you check: what your connectors find in {}", join_words(&labels)),
+            "When you press w: the conversation of that item and your rough words".into(),
+            "When you open or prepare a session, or press T: that item, and what Claude reads there"
+                .into(),
+        ],
+    )];
+    parts.push((
+        "To your apps",
+        vec![if app.workspace.config.send {
+            "Only a reply, after you pressed Enter under its exact words. `:sent` lists them".into()
+        } else {
+            "Nothing. Sending is off in the settings".into()
+        }],
+    ));
+    parts.push(("What each app allows", app.workspace.connectors.iter().map(tools).collect()));
+    parts.push((
+        "Only on this machine",
+        vec![
+            format!("Items, replies and the log: {}", app.workspace.paths.database().display()),
+            "Only your user can open it. It is not encrypted, so an encrypted disk helps".into(),
+            "`:forget` deletes one item. Its Claude session stays in Claude Code".into(),
+            "There is no server of Couplet and there are no statistics".into(),
+        ],
+    ));
+    let mut lines = Vec::new();
+    for (title, facts) in parts {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        lines.push(Line::styled(title, theme.section()));
+        for fact in facts {
+            lines.extend(wrap(
+                &fact,
+                width,
+                vec![Span::styled("· ", theme.accent())],
+                theme.text(),
+            ));
+        }
+    }
+    lines
 }
 
 /// The connectors, and what checks used.

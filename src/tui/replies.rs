@@ -66,6 +66,11 @@ impl App {
         Ok(())
     }
 
+    /// Closes the box that said why a key did nothing, once the reason is gone.
+    fn close_notice(&mut self) {
+        self.dialog.take_if(|dialog| matches!(dialog, Dialog::Notice(_)));
+    }
+
     pub(super) fn finish_draft(
         &mut self,
         item_id: i64,
@@ -74,6 +79,7 @@ impl App {
         result: Result<String>,
     ) -> Result<()> {
         self.busy.remove(&item_id);
+        self.close_notice();
         if result.is_err() {
             // The words go back into the field, so nobody has to type them again.
             if self.dialog.is_none() {
@@ -124,13 +130,22 @@ impl App {
 
     /// Shows the exact reply once more.
     pub(super) fn confirm_send(&mut self, item: &Item) -> Result<()> {
-        // Nobody types after this key, so a line at the bottom is enough.
-        if let Some(reason) = self.no_reply_reason(item) {
-            self.say(reason);
+        let reason = self.no_reply_reason(item);
+        if self.busy.get(&item.id) == Some(&Work::Sending) {
+            // The line that says how it went must not be covered.
+            self.say(reason.unwrap_or_default());
+        } else if let Some(reason) = reason {
+            self.dialog = Some(Dialog::Notice(reason));
+        } else if !self.workspace.config.send {
+            let reason = "Sending is off in config.toml. y copies the reply";
+            self.dialog = Some(Dialog::Notice(reason.into()));
         } else if let Some(dialog) = self.send_dialog(item)? {
             self.dialog = Some(Dialog::Send(Box::new(dialog)));
         } else {
-            self.say("No reply yet. Press w and say what you mean, or e to write it");
+            let is_answered = item.messages.last().is_some_and(|message| message.mine);
+            let start = if is_answered { "You answered already" } else { "No reply yet" };
+            let reason = format!("{start}. Press w and say what you mean, or e to write it");
+            self.dialog = Some(Dialog::Notice(reason));
         }
         Ok(())
     }
@@ -269,7 +284,13 @@ impl App {
             self.remember(Undo::Sent(item.name().to_owned()));
             let and =
                 if item.has_news_since(newest) { ". Meanwhile somebody wrote again" } else { "" };
-            self.say(format!("Sent to {target}{and}"));
+            let now = match item.state {
+                State::Open => "It stays in the inbox",
+                State::Waiting { .. } => "It is in Waiting now",
+                State::Snoozed { .. } => "It is in Later",
+                State::Done { .. } => "It is in Done now",
+            };
+            self.say(format!("Sent to {target}. {now}{and}"));
         }
         self.reload()
     }
@@ -296,10 +317,11 @@ fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now:
         item.state = State::Open;
         return;
     }
-    item.note = match item.from.as_str() {
+    item.note = match item.addressee(text) {
         "" => "You replied".into(),
-        from => format!("You replied to {from}"),
+        name => format!("You replied to {name}"),
     };
+    item.tick_answer();
     item.state = match then {
         SendChoice::Wait => State::Waiting { since: now },
         SendChoice::Finish => State::Done { at: now },
@@ -399,6 +421,7 @@ mod tests {
             plain_mentions: plain.iter().map(ToString::to_string).collect(),
             broadcasts: broadcasts.iter().map(ToString::to_string).collect(),
             is_for_everyone,
+            is_in_thread: false,
         };
         assert!(warnings(&item, &reply(&[], &[], false), "ok").is_empty());
         message.at = at(20);

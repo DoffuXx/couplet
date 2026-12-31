@@ -11,10 +11,13 @@ Six people with different days used the app in three rounds. This is what they a
 - `T` tells Claude the next thing without leaving the inbox.
 - `.` lists only what is new since you were away, and `O` puts the oldest first.
 - The details say what a session left uncommitted, such as "3 files, +40 -2".
-- `z` takes a time of your own: `17:30`, `fri`, `thu 14:00`, `3d`.
-- `V` selects the whole list, and `b` prepares everything that is selected.
+- `z` takes a time of your own. Type it right away: `17:30`, `3d`, `fri 14`, `next week`, `15 jan`.
+- `V` selects the whole list, and `b` prepares everything that is selected. It asks for a missing folder once.
+- `:standup` shows the daily update and copies it, `:sent` lists what you posted, `:privacy` says what leaves this machine.
 - `couplet log --sent` prints every reply that was posted, word for word.
-- `couplet forget` deletes an item and everything about it.
+- `:forget` or `couplet forget` deletes an item and everything about it. Of a reply that was posted, time and place stay.
+- `couplet done`, `couplet prepare` and `couplet tell` do what `d`, `b` and `T` do, for scripts.
+- `send = false` in the settings turns off posting replies.
 - `couplet standup` says the status of each item, once. `--links` adds links, `--days 0` is only today.
 - A reply that seems to hold a password gets a warning, and so does an answer to a suspicious message.
 
@@ -25,11 +28,21 @@ Six people with different days used the app in three rounds. This is what they a
 - A session that is ready shows Claude's last words in the list.
 - The send dialog shows the last message, and `w` shows what you answer.
 - With items selected, keys for a single item say so and do nothing.
+- The send dialog says when a reply goes into a thread, and the message after it where the item is now.
+- A reply that hands the work to somebody else waits for that person. One about a pull request that is not merged keeps
+  the item in the inbox.
+- Finishing more than 20 items asks first, and the message names what was finished.
+- The list says when it shows only what is new.
+- A question of Claude stands above the breakdown, and in a short window the next step comes first.
+- Ctrl+C quits when you press it twice.
+- In `couplet status`, each item counts once.
 - Without `$EDITOR`, replies open in nano when it is there.
 - The help starts with five keys and what the marks mean.
 
 ### Fixed
 
+- `u` stays in the search that you work through.
+- Words that you were typing are still there after a lost connection.
 - After "no place for a reply", the words you type no longer act on the inbox.
 - `couplet next` reaches sessions that were prepared with `b`, and skips finished items.
 - `couplet --continue` and `--resume WEB-142` leave no second inbox in your shell.

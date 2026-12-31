@@ -52,6 +52,8 @@ pub struct Config {
     pub check: CheckConfig,
     /// Where sessions open.
     pub tmux: TmuxConfig,
+    /// Whether replies can be posted from here at all.
+    pub send: bool,
     /// Desktop notifications.
     pub notify: bool,
     /// Keys of the person's own, and the names of what they do.
@@ -272,6 +274,7 @@ impl Default for Config {
             claude: ClaudeConfig::default(),
             check: CheckConfig::default(),
             tmux: TmuxConfig::default(),
+            send: true,
             notify: true,
             keys: BTreeMap::new(),
             webhook: None,

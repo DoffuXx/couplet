@@ -187,7 +187,12 @@ impl Theme {
 
     /// The one accent: what is selected, and what a key does.
     pub fn accent(self) -> Style {
-        Style::new().fg(self.colors.orange)
+        let style = Style::new().fg(self.colors.orange);
+        // The colours of a terminal can be anything, such as yellow on white.
+        match self.colors.background {
+            Some(_) => style,
+            None => style.add_modifier(Modifier::BOLD),
+        }
     }
 
     /// Section titles.

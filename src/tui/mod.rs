@@ -126,7 +126,10 @@ fn fulfil(screen: &mut Screen, app: &mut App, request: Request) -> Result<()> {
     let result = match request {
         Request::Session(id, options) => {
             let result = screen.lend(|| session::run_in_pane(workspace.sessions(), id, options))?;
-            result.and_then(|()| app.reload())
+            result.and_then(|()| {
+                app.say("Back in the inbox. a opens the session again");
+                app.reload()
+            })
         }
         Request::Edit(id) => match workspace.store.item(id) {
             Ok(Some(item)) => {

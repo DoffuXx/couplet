@@ -4,16 +4,20 @@
 //! below puts it back.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use jiff::civil::Time;
+use jiff::{Timestamp, ZonedDateTime};
 
 use super::app::{App, Request};
 use super::dialog::{
-    CommandsDialog, Dialog, FolderDialog, Menu, Page, Purpose, SendChoice, SendDialog,
+    CommandsDialog, Confirm, Dialog, FolderDialog, Menu, Page, Purpose, SendChoice, SendDialog,
     SessionDialog, SessionField, SnoozeDialog, TextDialog, Then,
 };
 use super::keys::commands;
 use super::line_editor::LineEditor;
+use super::screen;
 use super::settings::SettingsDialog;
 use crate::clock::{self, Snooze};
+use crate::commands::standup_text;
 use crate::engine::Trigger;
 use crate::error::Result;
 
@@ -30,8 +34,21 @@ pub(super) fn step_while_typing(key: KeyEvent) -> Option<isize> {
     }
 }
 
-/// Lines that one key press scrolls.
+/// Lines that an arrow key scrolls.
 const SCROLL: u16 = 3;
+
+/// The moment that is typed for an item to come back: the number of a choice, or a time.
+pub(super) fn snooze_until(
+    text: &str,
+    now: &ZonedDateTime,
+    morning: Time,
+) -> Result<Timestamp, &'static str> {
+    let number = text.trim().parse::<usize>().ok();
+    match number.and_then(|number| Snooze::ALL.get(number.checked_sub(1)?)) {
+        Some(choice) => Ok(choice.until(now, morning)),
+        None => clock::parse_moment(text, now, morning),
+    }
+}
 
 impl App {
     pub(super) fn handle_dialog(&mut self, dialog: Dialog, key: KeyEvent) -> Result<()> {
@@ -46,6 +63,11 @@ impl App {
         match dialog {
             Dialog::Page { page: Page::Help, .. } if key.code == KeyCode::Char('/') => {
                 self.dialog = Some(Dialog::Commands(CommandsDialog::default()));
+                Ok(())
+            }
+            Dialog::Page { page: Page::Standup, .. } if key.code == KeyCode::Char('y') => {
+                screen::copy(&standup_text(&self.workspace, None, true)?)?;
+                self.say("Copied, with links");
                 Ok(())
             }
             // Whoever watches a check may have seen enough.
@@ -79,6 +101,14 @@ impl App {
                 }
                 Ok(())
             }
+            Dialog::Confirm(what) => match key.code {
+                KeyCode::Char('y') => self.do_confirmed(&what),
+                KeyCode::Char('n') => Ok(()),
+                _ => {
+                    self.dialog = Some(Dialog::Confirm(what));
+                    Ok(())
+                }
+            },
         }
     }
 
@@ -109,11 +139,14 @@ impl App {
         let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
         // No line may be skipped, however few fit.
         let step = SCROLL.min(self.sizes.dialog_page).max(1);
+        let page = self.sizes.dialog_page.saturating_sub(1).max(1);
         match key.code {
-            KeyCode::PageDown | KeyCode::Down | KeyCode::Char('j' | ' ') => Some(scroll + step),
-            KeyCode::Char('d' | 'f') if is_control => Some(scroll + step),
-            KeyCode::PageUp | KeyCode::Up | KeyCode::Char('k') => Some(scroll.saturating_sub(step)),
-            KeyCode::Char('u' | 'b') if is_control => Some(scroll.saturating_sub(step)),
+            KeyCode::Char('d' | 'f') if is_control => Some(scroll + page),
+            KeyCode::Char('u' | 'b') if is_control => Some(scroll.saturating_sub(page)),
+            KeyCode::PageDown | KeyCode::Char(' ') => Some(scroll + page),
+            KeyCode::PageUp => Some(scroll.saturating_sub(page)),
+            KeyCode::Down | KeyCode::Char('j') => Some(scroll + step),
+            KeyCode::Up | KeyCode::Char('k') => Some(scroll.saturating_sub(step)),
             _ => None,
         }
         .map(|scroll| scroll.min(self.sizes.dialog_scroll_end))
@@ -145,29 +178,31 @@ impl App {
     }
 
     fn handle_snooze(&mut self, mut dialog: SnoozeDialog, key: KeyEvent) -> Result<()> {
+        let morning = self.workspace.config.morning;
         if let Some(typed) = &mut dialog.typed {
             if key.code != KeyCode::Enter {
                 typed.handle(key);
-            } else if let Some(until) =
-                clock::parse_moment(typed.text(), &self.now, self.workspace.config.morning)
-            {
+            } else if let Ok(until) = snooze_until(typed.text(), &self.now, morning) {
                 return self.snooze(dialog.items, until);
             }
             self.dialog = Some(Dialog::Snooze(dialog));
             return Ok(());
         }
-        match Menu::read(key, dialog.choice, Snooze::ALL.len() + 1) {
-            Some(Menu::Take(choice)) if choice == Snooze::ALL.len() => {
-                (dialog.choice, dialog.typed) = (choice, Some(LineEditor::default()));
+        match (key.code, Menu::read(key, dialog.choice, Snooze::ALL.len() + 1)) {
+            (KeyCode::Enter, _) if dialog.choice < Snooze::ALL.len() => {
+                let until = Snooze::ALL[dialog.choice].until(&self.now, morning);
+                return self.snooze(dialog.items, until);
             }
-            Some(Menu::Take(choice)) => {
-                return self.snooze(
-                    dialog.items,
-                    Snooze::ALL[choice].until(&self.now, self.workspace.config.morning),
-                );
+            (_, Some(Menu::Mark(choice))) => dialog.choice = choice,
+            // Whoever types `3d` or `fri` means a time. If the 3 took a choice, the d would
+            // finish the next item.
+            (KeyCode::Char(first), _) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                let is_field = first.to_digit(10) == u32::try_from(Snooze::ALL.len() + 1).ok();
+                let start = if is_field { String::new() } else { first.to_string() };
+                dialog.typed = Some(LineEditor::new(&start));
             }
-            Some(Menu::Mark(choice)) => dialog.choice = choice,
-            None => {}
+            (KeyCode::Enter, _) => dialog.typed = Some(LineEditor::default()),
+            _ => {}
         }
         self.dialog = Some(Dialog::Snooze(dialog));
         Ok(())
@@ -234,7 +269,8 @@ impl App {
                     options.mode = dialog.options.mode;
                     options.open_in = dialog.options.open_in;
                     options.remote_control = dialog.options.remote_control;
-                    return self.go_on(&item, options, dialog.then);
+                    self.go_on(&item, options, dialog.then)?;
+                    return self.prepare_in(&dialog.others, &item, dialog.then);
                 }
             }
             _ => {
@@ -247,11 +283,25 @@ impl App {
         Ok(())
     }
 
+    fn do_confirmed(&mut self, what: &Confirm) -> Result<()> {
+        match what {
+            Confirm::Finish(_) => self.finish_chosen(),
+            Confirm::Forget(id, name) => {
+                if let Some(item) = self.workspace.store.item(*id)? {
+                    self.workspace.store.forget(&item)?;
+                    self.say(format!("Deleted {name}"));
+                }
+                self.reload()
+            }
+        }
+    }
+
     /// Esc closes a text field, but a sentence is too much to type twice.
     fn keep_words(&mut self, dialog: &TextDialog) {
         let words = dialog.editor.text().trim();
         if !words.is_empty() {
             self.kept_words.insert(dialog.purpose, words.to_owned());
+            self.save_words(dialog.purpose, words);
             let key = match dialog.purpose {
                 Purpose::Note => "n",
                 Purpose::Wish(_) => "w",
@@ -268,6 +318,7 @@ impl App {
             self.dialog = Some(Dialog::Text(dialog));
             return Ok(());
         }
+        self.save_words(dialog.purpose, "");
         match (dialog.editor.text().trim(), dialog.purpose) {
             ("", _) => Ok(()),
             (title, Purpose::Note) => self.add_note(title),

@@ -42,6 +42,17 @@ pub enum Dialog {
     Commands(CommandsDialog),
     /// Why a key did nothing. It takes the keys that were meant for a text field.
     Notice(String),
+    /// Something that is asked about once more, because it is hard to take back.
+    Confirm(Confirm),
+}
+
+/// What [`Dialog::Confirm`] asks about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirm {
+    /// Finish this many items at once.
+    Finish(usize),
+    /// Delete an item, with its number and its name, and everything about it.
+    Forget(i64, String),
 }
 
 /// The commands to choose from.
@@ -64,6 +75,12 @@ pub enum Page {
     ChangeLog,
     /// What Claude does, step by step.
     Activity,
+    /// What was done and what is next, to paste somewhere.
+    Standup,
+    /// Every reply that was posted.
+    Sent,
+    /// What leaves this machine, and what stays.
+    Privacy,
 }
 
 impl Page {
@@ -134,12 +151,12 @@ impl SendChoice {
 
     /// The place of the choice that fits most likely.
     ///
-    /// Work that is left keeps the item open. A question waits for its answer. Anything
-    /// else was an answer, and that settles it.
+    /// Work that is left keeps the item open. A question waits for its answer, and so does
+    /// work that is handed to somebody else. Anything else was an answer, and that settles it.
     pub fn likely(item: &Item, reply: &str) -> usize {
         let likely = if !item.is_settled_by_reply() {
             Self::Keep
-        } else if reply.contains(['?', '？', '؟']) {
+        } else if reply.contains(['?', '？', '؟']) || item.addressee(reply) != item.from {
             Self::Wait
         } else {
             Self::Finish
@@ -204,7 +221,10 @@ impl SessionDialog {
         let options = &mut self.options;
         match self.field {
             SessionField::Folder => {}
-            SessionField::Worktree => options.worktree = !options.worktree,
+            // Only git can make one.
+            SessionField::Worktree => {
+                options.worktree = !options.worktree && options.folder.join(".git").exists();
+            }
             SessionField::Mode => options.mode = cycle(&SessionMode::ALL, options.mode, step),
             SessionField::OpenIn => options.open_in = cycle(&OpenIn::ALL, options.open_in, step),
             SessionField::RemoteControl => options.remote_control = !options.remote_control,
@@ -217,6 +237,8 @@ impl SessionDialog {
 pub struct FolderDialog {
     /// The item.
     pub item_id: i64,
+    /// More items that the same folder is for.
+    pub others: Vec<i64>,
     /// Everything else about the session.
     pub options: LaunchOptions,
     /// What happens once the folder is chosen.
@@ -286,6 +308,19 @@ pub enum Purpose {
     NewApp,
     /// The next line for the session of this item.
     Tell(i64),
+}
+
+impl Purpose {
+    /// Name in the database of the words that were typed for it. An item's number comes last,
+    /// so [`Store::forget`](crate::inbox::Store::forget) finds it.
+    pub fn key(self) -> String {
+        match self {
+            Self::Wish(id) => format!("words:wish:{id}"),
+            Self::Tell(id) => format!("words:tell:{id}"),
+            Self::Note => "words:note".into(),
+            Self::NewApp => "words:app".into(),
+        }
+    }
 }
 
 /// What a key means in a numbered list of choices.

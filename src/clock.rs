@@ -1,6 +1,6 @@
 //! Ages, snooze times and clock ranges.
 
-use jiff::civil::{Time, Weekday};
+use jiff::civil::{Date, Time, Weekday};
 use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 
 /// Shortest readable age: `now`, `5m`, `3h`, `2d`, `4w`.
@@ -65,7 +65,7 @@ impl Snooze {
 
     /// When the item comes back.
     pub fn until(self, now: &ZonedDateTime, morning: Time) -> Timestamp {
-        let on = |date: jiff::civil::Date| {
+        let on = |date: Date| {
             date.to_datetime(morning).to_zoned_datetime(now.time_zone().clone()).map_or_else(
                 |_| now.timestamp() + SignedDuration::from_hours(24),
                 |z| z.timestamp(),
@@ -86,62 +86,116 @@ impl Snooze {
     }
 }
 
-/// Reads a moment that somebody typed: `45m`, `2h`, `3d`, `17:30`, `fri`, `fri 14:00`,
-/// `tomorrow 8:00` or `2026-03-14`. A day without a time means its morning.
-///
-/// Nothing when it is no moment, or one that is over.
-pub fn parse_moment(text: &str, now: &ZonedDateTime, morning: Time) -> Option<Timestamp> {
-    let text = text.trim().to_lowercase();
-    if let Some((at, unit)) = text.char_indices().next_back()
-        && let Ok(count) = text[..at].trim().parse::<i64>()
-        && count > 0
-    {
-        return match unit {
-            'm' => now.checked_add(count.minutes()).ok(),
-            'h' => now.checked_add(count.hours()).ok(),
-            'd' => now
-                .date()
-                .checked_add(count.days())
-                .ok()?
-                .to_datetime(morning)
-                .to_zoned_datetime(now.time_zone().clone())
-                .ok(),
-            _ => None,
-        }
-        .map(|at| at.timestamp());
-    }
-    let read_time = |text: &str| {
-        let (hour, minute) = text.split_once(':')?;
-        Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
-    };
-    let (day, time) = match text.split_once(' ') {
-        Some((day, time)) => (day, Some(read_time(time.trim())?)),
-        None => (text.as_str(), None),
-    };
+/// Reads a moment that somebody typed: `45m`, `2h`, `3d`, `1 week`, `17:30`, `fri`, `fri 14`,
+/// `tomorrow 8:00`, `next week`, `15 jan` or `2026-03-14`. A day without a time means its
+/// morning. When it is no moment to come back at, it says why.
+pub fn parse_moment(
+    text: &str,
+    now: &ZonedDateTime,
+    morning: Time,
+) -> Result<Timestamp, &'static str> {
+    let at = read_moment(&text.trim().to_lowercase(), now, morning)
+        .ok_or("I can't read that. Try 3d, fri, 14:00 or 15 jan")?;
+    if at > now.timestamp() { Ok(at) } else { Err("That is over already") }
+}
+
+/// The moment, which can be over.
+fn read_moment(text: &str, now: &ZonedDateTime, morning: Time) -> Option<Timestamp> {
     let today = now.date();
-    let on = |date: jiff::civil::Date, time: Time| {
-        let at = date.to_datetime(time).to_zoned_datetime(now.time_zone().clone()).ok()?;
-        (at.timestamp() > now.timestamp()).then(|| at.timestamp())
+    let on = |date: Date, time: Time| {
+        date.to_datetime(time)
+            .to_zoned_datetime(now.time_zone().clone())
+            .ok()
+            .map(|at| at.timestamp())
     };
-    if time.is_none()
-        && let Some(time) = read_time(day)
-    {
-        // A time that is over today means tomorrow.
-        return on(today, time).or_else(|| on(today.tomorrow().ok()?, time));
+    if let Some((count, unit)) = read_amount(text) {
+        let days = match unit {
+            "m" | "min" | "minutes" => {
+                return Some(now.checked_add(count.minutes()).ok()?.timestamp());
+            }
+            "h" | "hour" | "hours" => {
+                return Some(now.checked_add(count.hours()).ok()?.timestamp());
+            }
+            "d" | "day" | "days" => count,
+            "w" | "week" | "weeks" => count.checked_mul(7)?,
+            _ => return None,
+        };
+        return on(today.checked_add(days.days()).ok()?, morning);
     }
-    let date = match day {
-        "today" => today,
-        "tomorrow" => today.tomorrow().ok()?,
-        _ if let Some(weekday) = read_weekday(day) => {
-            let days = match today.weekday().until(weekday) {
-                0 => 7,
-                days => days,
-            };
-            today.checked_add(i64::from(days).days()).ok()?
-        }
-        _ => day.parse().ok()?,
+    if text == "next week" {
+        return Some(Snooze::Monday.until(now, morning));
+    }
+    if let Some(time) = read_time(text).filter(|_| text.contains([':', '.'])) {
+        // A time that is over today means tomorrow.
+        let at = on(today, time)?;
+        return if at > now.timestamp() { Some(at) } else { on(today.tomorrow().ok()?, time) };
+    }
+    if let Some(date) = read_date(text, today) {
+        return on(date, morning);
+    }
+    let (day, time) = text.rsplit_once(' ')?;
+    on(read_date(day.trim(), today)?, read_time(time)?)
+}
+
+/// Reads `3d` or `2 weeks`.
+fn read_amount(text: &str) -> Option<(i64, &str)> {
+    let end = text.find(|c: char| !c.is_ascii_digit())?;
+    let count = text[..end].parse().ok().filter(|count| *count > 0)?;
+    let unit = text[end..].trim();
+    ["m", "min", "minutes", "h", "hour", "hours", "d", "day", "days", "w", "week", "weeks"]
+        .contains(&unit)
+        .then_some((count, unit))
+}
+
+/// Reads `17:30`, `17.30` or, after a day, `17`.
+fn read_time(text: &str) -> Option<Time> {
+    let (hour, minute) = text.split_once([':', '.']).unwrap_or((text, "0"));
+    Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
+}
+
+/// Reads `today`, `tomorrow`, `fri`, `15 jan`, `jan 15` or `2026-01-15`.
+fn read_date(text: &str, today: Date) -> Option<Date> {
+    match text {
+        "today" => return Some(today),
+        "tomorrow" | "tom" => return today.tomorrow().ok(),
+        _ => {}
+    }
+    if let Some(weekday) = read_weekday(text) {
+        let days = match today.weekday().until(weekday) {
+            0 => 7,
+            days => days,
+        };
+        return today.checked_add(i64::from(days).days()).ok();
+    }
+    let Some((one, other)) = text.split_once(' ') else {
+        return text.parse().ok();
     };
-    on(date, time.unwrap_or(morning))
+    let (day, month) =
+        if let Ok(day) = one.parse() { (day, other) } else { (other.parse().ok()?, one) };
+    let month = read_month(month.trim())?;
+    let date = Date::new(today.year(), month, day).ok()?;
+    // A date that is over means the one next year.
+    if date < today { Date::new(today.year().checked_add(1)?, month, day).ok() } else { Some(date) }
+}
+
+/// Reads `jan` or `january`.
+fn read_month(text: &str) -> Option<i8> {
+    const NAMES: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let place = NAMES.iter().position(|name| text.len() >= 3 && name.starts_with(text))?;
+    i8::try_from(place + 1).ok()
 }
 
 /// Reads `fri` or `friday`.
@@ -238,7 +292,7 @@ mod tests {
     fn a_typed_moment_is_understood() {
         // A Wednesday.
         let now = at("2026-03-04T12:00[UTC]");
-        let read = |text: &str| parse_moment(text, &now, MORNING).map(|at| moment(at, &now));
+        let read = |text: &str| parse_moment(text, &now, MORNING).map(|at| moment(at, &now)).ok();
         for (text, expected) in [
             ("45m", "today 12:45"),
             ("2h", "today 14:00"),
@@ -250,13 +304,33 @@ mod tests {
             ("wednesday", "Mar 11 09:00"),
             ("tomorrow 8:15", "tomorrow 08:15"),
             ("2026-03-14 10:00", "Mar 14 10:00"),
+            ("14.30", "today 14:30"),
+            ("tomorrow 8", "tomorrow 08:00"),
+            ("1w", "Mar 11 09:00"),
+            ("2 weeks", "Mar 18 09:00"),
+            ("next week", "Mon 09:00"),
+            ("15 mar", "Mar 15 09:00"),
+            ("april 2 14", "Apr 2 14:00"),
+            ("3 mar", "Mar 3 09:00"),
         ] {
             assert_eq!(read(text).as_deref(), Some(expected), "{text}");
         }
-        for wrong in ["", "soon", "today 9:00", "fri 25:00", "0m", "-2h", "2025-01-01", "fr", "é"]
-        {
+        for wrong in [
+            "",
+            "soon",
+            "today 9:00",
+            "fri 25:00",
+            "0m",
+            "-2h",
+            "2025-01-01",
+            "fr",
+            "é",
+            "5",
+            "31 feb",
+        ] {
             assert_eq!(read(wrong), None, "{wrong}");
         }
+        assert_eq!(parse_moment("today 9:00", &now, MORNING), Err("That is over already"));
     }
 
     #[test]

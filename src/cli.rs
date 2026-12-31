@@ -80,7 +80,13 @@ pub enum Command {
     /// Remove the worktrees of finished items, after a question
     Tidy,
     /// Delete an item with its messages, replies and log, after a question
-    Forget(ForgetArgs),
+    Forget(ItemArgs),
+    /// Mark an item as done, the same as `d`
+    Done(ItemArgs),
+    /// Let Claude prepare an item in the background, the same as `b`
+    Prepare(ItemArgs),
+    /// Tell the open session of an item the next thing, the same as `T`
+    Tell(TellArgs),
     /// Runs the session of one item inside its pane
     #[command(hide = true)]
     Pane(PaneArgs),
@@ -132,12 +138,22 @@ pub struct LogArgs {
     pub lines: usize,
 }
 
-/// Flags of `couplet forget`.
+/// What commands about one item need.
 #[derive(Debug, Args)]
-pub struct ForgetArgs {
+pub struct ItemArgs {
     /// The item: its name such as WEB-142, or words of its title.
     #[arg(required = true)]
     pub item: Vec<String>,
+}
+
+/// What `couplet tell` needs.
+#[derive(Debug, Args)]
+pub struct TellArgs {
+    /// The item: its name such as WEB-142, or words of its title in quotes.
+    pub item: String,
+    /// What Claude should do next.
+    #[arg(required = true)]
+    pub words: Vec<String>,
 }
 
 /// Flags of `couplet standup`.

@@ -42,6 +42,9 @@ pub enum Action {
     MarkAll,
     News,
     Order,
+    Standup,
+    Sent,
+    Privacy,
     Quit,
     /// Something that needs a selected item.
     Item(ItemAction),
@@ -69,6 +72,7 @@ pub enum ItemAction {
     OpenPull,
     CopyLink,
     NextRelated,
+    Forget,
 }
 
 /// A key press.
@@ -143,7 +147,7 @@ const fn bind(
 
 use Action::Item;
 use ItemAction::{
-    CopyDraft, CopyLink, Edit, Finish, LookCloser, Mark, NextRelated, OpenLink, OpenPull,
+    CopyDraft, CopyLink, Edit, Finish, Forget, LookCloser, Mark, NextRelated, OpenLink, OpenPull,
     OpenSession, Prepare, Send, SessionOptions, Snooze, Tell, Tick, Untick, Wait, Wish,
 };
 use Key::{Char, Code, Ctrl};
@@ -183,6 +187,7 @@ pub const GROUPS: [Group; 5] = [
             bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Select it, then d, z, m or b takes all of them"),
             bind("mark-all", &[Char('V')], "V", Action::MarkAll, "Select the whole list, or nothing. Good after a search"),
             bind("undo", &[Char('u')], "u", Action::Undo, "Undo"),
+            bind("forget", &[], "", Item(Forget), "Delete it here for good, after a question"),
         ],
     },
     Group {
@@ -227,11 +232,29 @@ pub const GROUPS: [Group; 5] = [
             bind("settings", &[Char(',')], ",", Action::Settings, "Theme, icons and other settings"),
             bind("apps", &[Char('I')], "I", Action::Apps, "Add apps, turn them off, edit prompts"),
             bind("change-log", &[Char('c')], "c", Action::ChangeLog, "What changed in Couplet"),
+            bind("standup", &[], "", Action::Standup, "What you did and what is next, to paste for your team"),
+            bind("sent", &[], "", Action::Sent, "Every reply that was posted from here, word for word"),
+            bind("privacy", &[], "", Action::Privacy, "What leaves this machine, and what stays"),
             bind("commands", &[Char(':'), Ctrl('p')], ": ^p", Action::Commands, "Find a command by its words, and run it"),
             bind("help", &[Char('?')], "?", Action::Help, "This help"),
             bind("quit", &[Char('q')], "q", Action::Quit, "Quit. Sessions keep running"),
         ],
     },
+];
+
+/// Other words that people type for a command.
+const ALSO: [(&str, &str); 11] = [
+    ("later", "snooze postpone remind"),
+    ("done", "finish close archive complete"),
+    ("their-turn", "wait hand over delegate"),
+    ("session-options", "worktree git copy phone model"),
+    ("session", "resume start"),
+    ("tell", "queue prompt"),
+    ("check", "refresh sync update reload"),
+    ("search", "find filter"),
+    ("forget", "remove erase privacy"),
+    ("sent", "history posted log"),
+    ("standup", "report daily summary end of day"),
 ];
 
 fn bindings() -> impl Iterator<Item = &'static Binding> {
@@ -245,10 +268,17 @@ pub fn commands(typed: &str) -> Vec<&'static Binding> {
     let mut found: Vec<_> = bindings()
         // Moving is for the hands. In a list of commands it would only be in the way.
         .filter(|binding| !matches!(binding.action, Action::Commands | Action::Up | Action::Down))
+        // A line that another one speaks for, such as `}` for `{`.
+        .filter(|binding| {
+            use Action::{NextTab, PageUp, PreviousSection, ScrollUp};
+            !matches!(binding.action, NextTab | PageUp | PreviousSection | ScrollUp)
+        })
         .filter_map(|binding| {
             let is_key =
                 !words.is_empty() && binding.shown.split(' ').any(|key| key == typed.trim());
-            let all = format!("{} {}", binding.name, binding.help).to_lowercase();
+            let also = ALSO.iter().find(|(name, _)| *name == binding.name);
+            let also = also.map_or("", |(_, words)| words);
+            let all = format!("{} {} {also}", binding.name, binding.help).to_lowercase();
             let is_match = is_key || words.iter().all(|word| all.contains(word));
             let is_name = words.first().is_some_and(|word| binding.name.starts_with(word.as_str()));
             is_match.then_some((!is_key, !is_name, binding))
@@ -263,6 +293,15 @@ impl Binding {
     /// What it does.
     pub fn action(&self) -> Action {
         self.action
+    }
+
+    /// Its first key, as people read it. Empty when it has none.
+    pub fn key(&self) -> String {
+        match (self.shown.split(' ').next(), self.keys.first()) {
+            (Some(shown), _) if !shown.is_empty() => shown.to_owned(),
+            (_, Some(Char(sign))) => sign.to_string(),
+            _ => String::new(),
+        }
     }
 }
 
@@ -339,6 +378,8 @@ mod tests {
         let first = |typed: &str| commands(typed).first().map(|binding| binding.name);
         assert_eq!(first("q"), Some("quit"));
         assert_eq!(first("theme"), Some("settings"));
+        assert_eq!(first("snooze"), Some("later"));
+        assert_eq!(first("worktree"), Some("session-options"));
         assert_eq!(first("their"), Some("their-turn"));
         assert_eq!(first("folder mode"), Some("session-options"));
         assert_eq!(first("nonsense"), None);

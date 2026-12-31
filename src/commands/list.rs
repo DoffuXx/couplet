@@ -50,12 +50,13 @@ fn summary(items: &[Item]) -> String {
         let count = items.iter().filter(is_counted).count();
         (count > 0).then(|| format!("{mark}{count}"))
     };
-    let needs_me = |item: &&Item| item.state == State::Open && item.needs_me;
+    // Each item counts once, so the numbers add up.
+    let is_left = |item: &&Item| item.needs_action() && !item.session_waits();
     [
         count("◆", &|item| item.session_asks_you() && !item.is_done()),
         count("●", &|item| item.session_is_your_turn() && !item.is_done()),
-        count("!", &|item| needs_me(item) && item.triage.urgency == Urgency::Now),
-        count("", &|item| needs_me(item) && item.triage.urgency != Urgency::Now),
+        count("!", &|item| is_left(item) && item.triage.urgency == Urgency::Now),
+        count("", &|item| is_left(item) && item.triage.urgency != Urgency::Now),
     ]
     .into_iter()
     .flatten()

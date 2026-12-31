@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{Hint, activity, hints, pages, rule, wrap};
 use crate::clock::{self, Snooze};
@@ -17,9 +17,10 @@ use crate::text::{clip, clip_start};
 use crate::tui::app::App;
 use crate::tui::apps::{AppsDialog, AppsRow};
 use crate::tui::dialog::{
-    CommandsDialog, Dialog, FolderDialog, Page, Purpose, SendChoice, SendDialog, SessionDialog,
-    SessionField, SnoozeDialog, TextDialog,
+    CommandsDialog, Confirm, Dialog, FolderDialog, Page, Purpose, SendChoice, SendDialog,
+    SessionDialog, SessionField, SnoozeDialog, TextDialog,
 };
+use crate::tui::dialog_keys::snooze_until;
 use crate::tui::keys;
 use crate::tui::line_editor::LineEditor;
 use crate::tui::settings::{SettingsDialog, SettingsField};
@@ -63,29 +64,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     };
     let theme = app.theme;
     let mut sheet = match dialog {
-        Dialog::Page { page, scroll } => {
-            let (title, text) = match page {
-                Page::Help => ("Keys", pages::help(app, room)),
-                Page::Sources => ("Sources and usage", pages::sources(app, room)),
-                Page::ChangeLog => ("What changed in Couplet", pages::change_log(theme, room)),
-                Page::Activity => ("What Claude is doing", activity::log(app, room)),
-            };
-            let is_log = *page == Page::Activity;
-            let mut hints = vec![("j k", "scroll"), ("Esc", "close")];
-            if *page == Page::Help {
-                hints.push(("/", "find a command"));
-            }
-            if is_log {
-                hints.push(("r", if app.check.is_some() { "stop the check" } else { "check" }));
-            }
-            Sheet {
-                title: title.into(),
-                text,
-                pinned: if is_log { activity::progress(app, room) } else { Vec::new() },
-                hints,
-                scroll: *scroll,
-            }
-        }
+        Dialog::Page { page, scroll } => read_only(app, *page, *scroll, room),
         Dialog::Settings(dialog) => settings(app, dialog, room, usize::from(area.height)),
         Dialog::Apps(dialog) => apps(app, dialog, room, usize::from(area.height)),
         Dialog::Snooze(dialog) => snooze(app, dialog, room),
@@ -95,6 +74,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Dialog::Text(dialog) => text(app, dialog, room, usize::from(area.height)),
         Dialog::Commands(dialog) => commands(theme, dialog, room, usize::from(area.height)),
         Dialog::Notice(text) => notice(theme, text, room),
+        Dialog::Confirm(what) => confirm(theme, what, room),
     };
 
     // The dialog covers the place where problems are told.
@@ -156,6 +136,38 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     frame.render_widget(last, at(height - 1, 1));
     app.sizes.dialog_scroll_end = end;
     app.sizes.dialog_page = if is_readable { shown } else { 0 };
+}
+
+/// A page that is only there to be read.
+fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
+    let theme = app.theme;
+    let (title, text) = match page {
+        Page::Help => ("Keys", pages::help(app, room)),
+        Page::Sources => ("Sources and usage", pages::sources(app, room)),
+        Page::ChangeLog => ("What changed in Couplet", pages::change_log(theme, room)),
+        Page::Activity => ("What Claude is doing", activity::log(app, room)),
+        Page::Standup => ("What you did and what is next", pages::standup(app, room)),
+        Page::Sent => ("Replies that were posted", pages::sent(app, room)),
+        Page::Privacy => ("What leaves this machine", pages::privacy(app, room)),
+    };
+    let is_log = page == Page::Activity;
+    let mut hints = vec![("Space", "next page"), ("j k", "scroll"), ("Esc", "close")];
+    if page == Page::Standup {
+        hints.insert(0, ("y", "copy it with links"));
+    }
+    if page == Page::Help {
+        hints.push(("/", "find a command"));
+    }
+    if is_log {
+        hints.push(("r", if app.check.is_some() { "stop the check" } else { "check" }));
+    }
+    Sheet {
+        title: title.into(),
+        text,
+        pinned: if is_log { activity::progress(app, room) } else { Vec::new() },
+        hints,
+        scroll,
+    }
 }
 
 fn apps(app: &App, dialog: &AppsDialog, width: usize, height: usize) -> Sheet {
@@ -264,10 +276,34 @@ fn choice(theme: Theme, is_marked: bool, name: &str, value: &str) -> Line<'stati
 /// Why a key did nothing.
 fn notice(theme: Theme, text: &str, width: usize) -> Sheet {
     Sheet {
-        title: "Nothing to write here".into(),
+        title: "That did not work".into(),
         text: wrap(text, width, Vec::new(), theme.text()),
         pinned: Vec::new(),
         hints: vec![("Esc", "close")],
+        scroll: 0,
+    }
+}
+
+/// A question before something that is hard to take back.
+fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
+    let (title, text, does) = match what {
+        Confirm::Finish(count) => (
+            format!("Finish all {count}?"),
+            "They move to Done. u brings them back while this window is open.",
+            "finish them",
+        ),
+        Confirm::Forget(_, name) => (
+            format!("Delete {name} for good?"),
+            "Its messages, its reply and its log go. Of what you posted, only time and place stay. \
+             Its Claude session stays in Claude Code, and a check can bring back what is open.",
+            "delete it",
+        ),
+    };
+    Sheet {
+        title,
+        text: wrap(text, width, Vec::new(), theme.text()),
+        pinned: Vec::new(),
+        hints: vec![("y", does), ("n", "cancel"), ("Esc", "cancel")],
         scroll: 0,
     }
 }
@@ -281,7 +317,7 @@ fn commands(theme: Theme, dialog: &CommandsDialog, width: usize, height: usize) 
     let start = (dialog.choice + 1).saturating_sub(count);
     for (index, binding) in found.iter().enumerate().skip(start).take(count) {
         let is_marked = index == dialog.choice;
-        let key = binding.shown.split(' ').next().unwrap_or_default();
+        let key = binding.key();
         lines.push(Line::from(vec![
             Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
             Span::styled(format!("{key:<6}"), theme.accent()),
@@ -309,12 +345,12 @@ fn snooze(app: &App, dialog: &SnoozeDialog, width: usize) -> Sheet {
         many => format!("When should these {} come back?", many.len()),
     };
     if let Some(typed) = &dialog.typed {
-        let mut lines = field(app.theme, typed, width, "17:30, fri, thu 14:00, 2h, 3d");
-        let until = clock::parse_moment(typed.text(), &app.now, app.workspace.config.morning);
+        let mut lines = field(app.theme, typed, width, "17:30, fri, thu 14:00, 3d, 15 jan");
+        let until = snooze_until(typed.text(), &app.now, app.workspace.config.morning);
         let says = match until {
-            Some(until) => format!("  Back {}", clock::moment(until, &app.now)),
-            None if typed.text().trim().is_empty() => String::new(),
-            None => "  Not a moment in the future yet".into(),
+            Ok(until) => format!("  Back {}", clock::moment(until, &app.now)),
+            Err(_) if typed.text().trim().is_empty() => String::new(),
+            Err(reason) => format!("  {reason}"),
         };
         lines.push(Line::styled(says, app.theme.muted()));
         return Sheet {
@@ -342,7 +378,7 @@ fn snooze(app: &App, dialog: &SnoozeDialog, width: usize) -> Sheet {
         title: clip(&title, width),
         text: Vec::new(),
         pinned: lines,
-        hints: vec![("1 to 5", "pick"), ("Enter", "take it"), ("Esc", "cancel")],
+        hints: vec![("Enter", "take it"), ("1 to 5", "or type a time like 3d"), ("Esc", "cancel")],
         scroll: 0,
     }
 }
@@ -370,6 +406,7 @@ fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet
         .map(|person| format!("{} ({})", person.name, person.id))
         .collect();
     let notifies = match (names.as_slice(), reply.notifies.len()) {
+        ([], _) if !reply.broadcasts.is_empty() => "Mentions everybody there".to_owned(),
         ([], _) => "Mentions nobody".to_owned(),
         (names, all) if all > names.len() => {
             format!("Mentions {} and {} more", names.join(", "), all - names.len())
@@ -378,17 +415,20 @@ fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet
     };
     // The last look at who gets a notification, so it may not look like small print.
     let style = if names.is_empty() { theme.muted() } else { theme.accent() };
-    pinned.extend(wrap(&notifies, width, Vec::new(), style));
+    let place = if reply.is_in_thread { "In the thread, not to the whole channel. " } else { "" };
+    pinned.extend(wrap(&format!("{place}{notifies}"), width, Vec::new(), style));
     // Facts are good to know, but the reply has to be readable. Next to them it needs the
     // address, the choices, five lines around it all, and two lines for itself.
     let room = height.saturating_sub(pinned.len() + SendChoice::ALL.len() + 9);
-    for fact in dialog.facts.iter().take(room) {
+    for fact in dialog.facts.iter().take(room.max(1)) {
         pinned.push(Line::styled(clip(fact, width), theme.muted()));
     }
-    // The title first: when the line is cut, the ID is what nobody misses.
-    let about = format!("{} · {}", dialog.title, dialog.address);
-    pinned.push(Line::styled(clip(&about, width), theme.faint()));
-    pinned.push(Line::default());
+    if room > 0 {
+        // The title first: when the line is cut, the ID is what nobody misses.
+        let about = format!("{} · {}", dialog.title, dialog.address);
+        pinned.push(Line::styled(clip(&about, width), theme.faint()));
+        pinned.push(Line::default());
+    }
     let choices = SendChoice::ALL.iter().enumerate();
     pinned.extend(choices.map(|(index, it)| option(theme, index, dialog.choice, it.label())));
     let does = match SendChoice::ALL.get(dialog.choice) {
@@ -486,7 +526,10 @@ fn folder(theme: Theme, dialog: &FolderDialog, width: usize, height: usize) -> S
         lines.push(Line::styled("  No folder like that. Type a full path", theme.muted()));
     }
     Sheet {
-        title: "Which folder is this work in?".into(),
+        title: match dialog.others.len() {
+            0 => "Which folder is this work in?".into(),
+            count => format!("Which folder is this work in? One for all {}", count + 1),
+        },
         text: Vec::new(),
         pinned: lines,
         hints: vec![("↑↓", "pick"), ("Enter", "use it"), ("Esc", "cancel")],
@@ -552,6 +595,9 @@ fn shown_path(folder: &Path, width: usize) -> String {
     clip_start(&path.display().to_string(), width)
 }
 
+/// Where the next letter goes.
+const CURSOR: char = '▏';
+
 /// A text field that grows with its text.
 fn field(theme: Theme, editor: &LineEditor, width: usize, empty: &str) -> Vec<Line<'static>> {
     let (before, after) = editor.split();
@@ -563,24 +609,33 @@ fn field(theme: Theme, editor: &LineEditor, width: usize, empty: &str) -> Vec<Li
             Span::styled(empty.to_owned(), theme.faint()),
         ])];
     }
-    // Wrapped by columns and not by words, so the cursor never jumps.
     let room = width.saturating_sub(2).max(8);
+    let text = format!("{before}{CURSOR}{after}");
     let mut lines = vec![vec![mark]];
     let mut used = 0;
-    let mut push = |text: String, style| {
-        let width = text.width();
-        if used + width > room {
+    // The cursor counts as a letter of its word, so it stays with it. A word that is longer
+    // than a line breaks anywhere.
+    for word in text.split_inclusive(' ') {
+        if used > 0 && used + word.trim_end().width() > room {
             lines.push(vec!["  ".into()]);
             used = 0;
         }
-        used += width;
-        if let Some(line) = lines.last_mut() {
-            line.push(Span::styled(text, style));
+        for c in word.chars() {
+            let columns = c.width().unwrap_or(0);
+            if used + columns > room {
+                lines.push(vec!["  ".into()]);
+                used = 0;
+                if c == ' ' {
+                    continue;
+                }
+            }
+            used += columns;
+            let style = if c == CURSOR { theme.accent() } else { theme.text() };
+            if let Some(line) = lines.last_mut() {
+                line.push(Span::styled(c.to_string(), style));
+            }
         }
-    };
-    before.chars().for_each(|c| push(c.into(), theme.text()));
-    push("▏".into(), theme.accent());
-    after.chars().for_each(|c| push(c.into(), theme.text()));
+    }
     lines.into_iter().map(Line::from).collect()
 }
 

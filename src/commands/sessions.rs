@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use jiff::Timestamp;
+
+use crate::config::OpenIn;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Session, SessionStatus, State, find};
+use crate::inbox::{Item, LogKind, Session, SessionStatus, State, find};
 use crate::process::output_within;
 use crate::session;
 use crate::text;
@@ -20,9 +23,48 @@ pub fn next(workspace: &Workspace) -> Result<()> {
     if !session::is_inside_tmux() {
         return Err(Error::other("Going to a session needs tmux"));
     }
-    if workspace.open_next_session(None)?.is_none() {
+    // From a tmux key, a pane would squeeze whatever is in front.
+    if workspace.open_next_session(None, OpenIn::Window)?.is_none() {
         println!("No session waits for you");
     }
+    Ok(())
+}
+
+/// Finishes an item, the same as `d`.
+pub fn done(workspace: &Workspace, name: &str) -> Result<()> {
+    let items = workspace.store.items()?;
+    let item = find(&items, name)?;
+    if item.is_done() {
+        println!("{} was done already", item.short_name());
+        return Ok(());
+    }
+    workspace.store.change_and_log(item.id, &[LogKind::Done], |item| {
+        item.state = State::Done { at: Timestamp::now() };
+        item.note.clear();
+    })?;
+    println!("✓ Done: {}", item.short_name());
+    Ok(())
+}
+
+/// Lets Claude prepare an item in the background, the same as `b`.
+pub fn prepare(workspace: &Workspace, name: &str) -> Result<()> {
+    let items = workspace.store.items()?;
+    let item = find(&items, name)?;
+    let folder = workspace.known_folder(item)?.ok_or_else(|| {
+        Error::other("Nobody knows its folder yet. Press b on it in the inbox once")
+    })?;
+    let options = workspace.launch_options(item, folder);
+    workspace.sessions().prepare(item, &options)?;
+    println!("Claude prepares {} in the background", item.short_name());
+    Ok(())
+}
+
+/// Hands a line to the open session of an item, the same as `T`.
+pub fn tell(workspace: &Workspace, name: &str, line: &str) -> Result<()> {
+    let items = workspace.store.items()?;
+    let item = find(&items, name)?;
+    workspace.sessions().tell(item, &text::single_line(line))?;
+    println!("Told Claude in {}", item.short_name());
     Ok(())
 }
 
@@ -32,6 +74,7 @@ pub fn forget(workspace: &Workspace, name: &str) -> Result<()> {
     let item = find(&items, name)?;
     println!("{}", format!("{} {}", item.reference, item.title).trim());
     println!("  {} messages, the reply, and what the log says about it", item.messages.len());
+    println!("  Of replies that were posted, only time and place stay");
     if item.session.as_ref().is_some_and(|session| session.status != SessionStatus::Closed) {
         return Err(Error::other("Its session is still open. Close it first"));
     }

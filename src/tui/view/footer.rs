@@ -84,7 +84,9 @@ fn keys(app: &App, width: usize) -> Line<'static> {
         keys.extend([("Enter", "keep the list"), ("Esc", "clear")]);
     } else if !app.marked.is_empty() {
         spans.push(Span::styled(format!("{} marked   ", app.marked.len()), theme.strong()));
-        keys.extend([("d", "done"), ("z", "later"), ("m", "their turn"), ("Esc", "unmark")]);
+        let prepare = if is_narrow { "Claude" } else { "Claude prepares" };
+        keys.extend([("d", "done"), ("z", "later"), ("m", "their turn"), ("b", prepare)]);
+        keys.push(("Esc", "unmark"));
     } else {
         if !app.sizes.is_split && app.selected.is_some() {
             let is_reading = app.side == Side::Details;
@@ -104,8 +106,8 @@ fn keys(app: &App, width: usize) -> Line<'static> {
         }
     }
 
-    // Help always fits, so there is always a way to find out more.
-    let help = hints(theme, &[("?", "help")], width);
+    // These always fit, so there is always a way to find out more, and one to leave.
+    let help = hints(theme, &[("?", "help"), ("q", "quit")], width);
     let taken: usize = spans.iter().chain(&help).map(Span::width).sum();
     let help = if app.is_typing_search { Vec::new() } else { help };
     spans.extend(hints(theme, &keys, width.saturating_sub(taken)));
@@ -115,8 +117,7 @@ fn keys(app: &App, width: usize) -> Line<'static> {
 
 /// The keys that are not about an item.
 fn app_keys(app: &App) -> Vec<Hint> {
-    let check = app.check.is_none().then_some(("r", "check"));
-    check.into_iter().chain([("q", "quit")]).collect()
+    app.check.is_none().then_some(("r", "check")).into_iter().collect()
 }
 
 /// The keys that an item is opened for.

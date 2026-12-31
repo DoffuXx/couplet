@@ -6,6 +6,9 @@ follow_up_days = 3
 # When "tomorrow morning" is.
 morning = "09:00"
 
+# false turns off posting replies, for everybody who uses this file. They can still be copied.
+send = true
+
 # Desktop notifications. On Linux they need notify-send.
 notify = true
 

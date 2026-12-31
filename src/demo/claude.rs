@@ -321,7 +321,8 @@ fn talk(id: &str, name: &str, first: &str) -> Result<()> {
         print!("\n> ");
         io::stdout().flush()?;
         let mut line = String::new();
-        if io::stdin().lock().read_line(&mut line)? == 0 || line.trim() == "exit" {
+        if io::stdin().lock().read_line(&mut line)? == 0 || ["exit", "/exit"].contains(&line.trim())
+        {
             break;
         }
         report("UserPromptSubmit", "")?;

@@ -59,6 +59,8 @@ pub struct OutgoingReply {
     pub broadcasts: Vec<String>,
     /// It lands in a channel and not in a thread or a direct conversation.
     pub is_for_everyone: bool,
+    /// It lands in a thread of a channel.
+    pub is_in_thread: bool,
 }
 
 impl ReplyRules {
@@ -87,7 +89,7 @@ impl ReplyRules {
         plain_mentions.retain(|name| !broadcasts.contains(&format!("@{name}")));
 
         let mut arguments = Map::new();
-        let mut is_outside_thread = false;
+        let (mut is_outside_thread, mut has_thread) = (false, false);
         for (name, template) in &self.arguments {
             let value = match template {
                 Value::String(template) => {
@@ -95,6 +97,8 @@ impl ReplyRules {
                         is_outside_thread = true;
                         continue;
                     };
+                    // Only the place of a thread can be missing.
+                    has_thread |= template.contains("?}");
                     Value::String(value)
                 }
                 fixed => fixed.clone(),
@@ -111,6 +115,7 @@ impl ReplyRules {
             plain_mentions,
             broadcasts,
             is_for_everyone: is_outside_thread && !is_direct,
+            is_in_thread: has_thread && !is_direct,
         })
     }
 
