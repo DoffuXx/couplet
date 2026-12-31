@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use jiff::ZonedDateTime;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -69,7 +70,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Dialog::Settings(dialog) => settings(app, dialog, room, usize::from(area.height)),
         Dialog::Apps(dialog) => apps(app, dialog, room, usize::from(area.height)),
         Dialog::Snooze(dialog) => snooze(app, dialog, room),
-        Dialog::Send(dialog) => send(theme, dialog, room, usize::from(area.height)),
+        Dialog::Send(dialog) => send(theme, &app.now, dialog, room, usize::from(area.height)),
         Dialog::Session(dialog) => session(theme, dialog, room),
         Dialog::Folder(dialog) => {
             let name = app.item_by_id(dialog.item_id).map(Item::short_name).unwrap_or_default();
@@ -142,6 +143,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     app.sizes.dialog_page = if is_readable { shown } else { 0 };
 }
 
+/// The keys that lead to this many numbered items.
+fn places(count: usize) -> Option<Hint> {
+    let keys = ["1", "1 2", "1 to 3", "1 to 4", "1 to 5"];
+    Some((*keys.get(count.checked_sub(1)?)?, "go there"))
+}
+
 /// A page that is only there to be read.
 fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
     let theme = app.theme;
@@ -151,6 +158,7 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         Page::ChangeLog => ("What changed in Couplet", pages::change_log(theme, room)),
         Page::Activity => ("What Claude is doing", activity::log(app, room)),
         Page::Brief => ("Your day", pages::brief(app, room)),
+        Page::Style => ("This is how you write", pages::style(app, room)),
         Page::Standup => ("What you did and what is next", pages::standup(app, room)),
         Page::Sent => ("Replies that were posted", pages::sent(app, room)),
         Page::Privacy => ("What leaves this machine", pages::privacy(app, room)),
@@ -158,10 +166,10 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
     let is_log = page == Page::Activity;
     let mut hints = vec![("Space", "next page"), ("j k", "scroll"), ("Esc", "close")];
     if page == Page::Brief {
-        let keys = ["", "1", "1 2", "1 to 3", "1 to 4", "1 to 5"];
-        if let Some(keys) = keys.get(app.brief.asks.len()).filter(|keys| !keys.is_empty()) {
-            hints.insert(0, (keys, "go there"));
-        }
+        hints.splice(0..0, places(app.brief.asks.len()));
+    }
+    if page == Page::Style && app.style.is_some() {
+        hints = vec![("Enter", "keep it"), ("Esc", "not now")];
     }
     if page == Page::Standup {
         hints.insert(0, ("y", "copy it with links"));
@@ -297,11 +305,25 @@ fn notice(theme: Theme, text: &str, width: usize) -> Sheet {
 
 /// A question before something that is hard to take back.
 fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
-    let (title, text, does) = match what {
+    let (title, text, does): (String, &str, _) = match what {
         Confirm::Finish(count) => (
             format!("Finish all {count}?"),
             "They move to Done. u brings them back while this window is open.",
             "finish them",
+        ),
+        Confirm::Mute(count) => (
+            format!("Mute all {count}?"),
+            "They move to Done, and nothing brings them back by itself. u does, while this window is \
+             open.",
+            "mute them",
+        ),
+        Confirm::LearnStyle(count, apps) => (
+            format!("Let Claude read {count} messages that you wrote?"),
+            &*format!(
+                "They are from {apps}, and go to Claude through your own account. It answers with a \
+                 few rules on how you write. You see them before they are kept."
+            ),
+            "let it read them",
         ),
         Confirm::OpenAgain(count) => (
             format!("Open all {count} again?"),
@@ -311,7 +333,7 @@ fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
         Confirm::Forget(_, name) => (
             format!("Delete {name} for good?"),
             "Its messages, its reply and its log go. Of what you posted, only time and place stay. \
-             Its Claude session stays in Claude Code, and a check can bring back what is open.",
+             Its Claude session stays in Claude Code. A check can bring back what is open in its app. `:mute` keeps it away.",
             "delete it",
         ),
     };
@@ -399,7 +421,13 @@ fn snooze(app: &App, dialog: &SnoozeDialog, width: usize) -> Sheet {
     }
 }
 
-fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet {
+fn send(
+    theme: Theme,
+    now: &ZonedDateTime,
+    dialog: &SendDialog,
+    width: usize,
+    height: usize,
+) -> Sheet {
     let reply = &dialog.reply;
     let mut lines = Vec::new();
     for line in wrap(&reply.preview, width.saturating_sub(2), Vec::new(), theme.text()) {
@@ -438,7 +466,7 @@ fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet
     pinned.extend(wrap(&format!("{place}{notifies}"), width, Vec::new(), style));
     // Facts are good to know, but the reply has to be readable. Next to them it needs the
     // address, the choices, five lines around it all, and two lines for itself.
-    let room = height.saturating_sub(pinned.len() + SendChoice::ALL.len() + 9);
+    let room = height.saturating_sub(pinned.len() + dialog.choices().len() + 9);
     for fact in dialog.facts.iter().take(room.max(usize::from(pinned.len() < 3))) {
         pinned.push(Line::styled(clip(fact, width), theme.muted()));
     }
@@ -448,9 +476,10 @@ fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet
         pinned.push(Line::styled(clip(&about, width), theme.faint()));
         pinned.push(Line::default());
     }
-    let choices = SendChoice::ALL.iter().enumerate();
-    pinned.extend(choices.map(|(index, it)| option(theme, index, dialog.choice, it.label())));
-    let does = match SendChoice::ALL.get(dialog.choice) {
+    let choices = dialog.choices();
+    let labels = choices.iter().map(|choice| choice.label(now)).enumerate();
+    pinned.extend(labels.map(|(index, label)| option(theme, index, dialog.choice, &label)));
+    let does = match choices.get(dialog.choice) {
         Some(SendChoice::Edit) => "edit",
         _ => "send",
     };
@@ -458,7 +487,11 @@ fn send(theme: Theme, dialog: &SendDialog, width: usize, height: usize) -> Sheet
         title: format!("Send this to {}?", dialog.target),
         text: lines,
         pinned,
-        hints: vec![("Enter", does), ("Esc", "don't send"), ("1 to 4", "choose")],
+        hints: vec![
+            ("Enter", does),
+            ("Esc", "don't send"),
+            (if choices.len() > 4 { "1 to 5" } else { "1 to 4" }, "choose"),
+        ],
         scroll: dialog.scroll,
     }
 }
@@ -591,6 +624,14 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
             "such as: messages from Sam can't wait",
             "tell Claude",
         ),
+        Purpose::Ask => {
+            let empty = match &app.asked {
+                None => "such as: what did I promise Aisha?",
+                Some(asked) if asked.answer.is_none() => "Esc goes on working, the answer waits",
+                Some(_) => "ask on, or something else",
+            };
+            ("Ask about your inbox".into(), empty, "ask Claude")
+        }
         Purpose::Tell(id) => {
             let name = app.item_by_id(id).map(Item::short_name).unwrap_or_default();
             (
@@ -619,7 +660,11 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
             .item_by_id(id)
             .and_then(|item| item.session.as_ref())
             .map(|session| session.last_words.as_str()),
-        Purpose::Note | Purpose::NewApp | Purpose::HandOver(_) | Purpose::Remember => None,
+        Purpose::Note
+        | Purpose::NewApp
+        | Purpose::HandOver(_)
+        | Purpose::Remember
+        | Purpose::Ask => None,
     };
     let quote = |text| wrap(text, width, vec!["│ ".into()], app.theme.muted());
     let does = match dialog.purpose {
@@ -633,6 +678,9 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         }
         _ => does,
     };
+    if dialog.purpose == Purpose::Ask {
+        return asking(app, dialog, width, title, lines);
+    }
     let mut quote = quoted.filter(|text| !text.is_empty()).map(quote).unwrap_or_default();
     quote.truncate(MAX_QUOTE.min(height.saturating_sub(lines.len() + 5)));
     Sheet {
@@ -642,6 +690,29 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         hints: vec![("Enter", does), ("Esc", "cancel")],
         scroll: 0,
     }
+}
+
+/// The field for a question, below the last answer.
+fn asking(
+    app: &App,
+    dialog: &TextDialog,
+    width: usize,
+    title: String,
+    pinned: Vec<Line<'static>>,
+) -> Sheet {
+    let is_empty = dialog.editor.text().is_empty();
+    let mut hints = vec![("Enter", "ask Claude"), ("Esc", "close")];
+    match &app.asked {
+        Some(asked) if asked.answer.is_none() => hints.insert(0, ("^x", "stop it")),
+        Some(asked) => {
+            if is_empty && !asked.items.is_empty() {
+                hints[0] = ("1 Enter", "go to number 1");
+            }
+            hints.push(("↑↓", "scroll"));
+        }
+        None => {}
+    }
+    Sheet { title, text: pages::answer(app, width), pinned, hints, scroll: dialog.scroll }
 }
 
 /// What the words in a text field would do, or the quick replies to choose from.

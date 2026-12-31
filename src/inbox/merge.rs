@@ -41,7 +41,7 @@ pub enum Change {
 /// and "done" survive, unless somebody wrote something new.
 pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
     let Some(known) = known else {
-        let state = turn(&found).unwrap_or(State::Open);
+        let state = turn(&found).unwrap_or_else(|| found.state.clone());
         let newest = found.newest();
         if let Some(draft) = &mut found.draft {
             draft.knows_until = newest;
@@ -88,6 +88,17 @@ pub fn merge(known: Option<Item>, mut found: Item) -> (Item, Change) {
         own_urgency: known.own_urgency.filter(|_| !has_news),
         ..known.clone()
     };
+
+    // It is still kept up to date, so it is true once the person wants it back.
+    if known.is_muted {
+        if has_news && let Some(message) = item.last_from_others() {
+            let text = text::truncate(&text::single_line(&message.text), 120);
+            item.note = format!("Muted. {}: {text}", message.from);
+        }
+        item.unread = false;
+        let is_same = item == Item { seen_at: item.seen_at, unread: false, ..known };
+        return (item, if is_same { Change::Unchanged } else { Change::Updated });
+    }
 
     // Somebody may have written, and the person answered already in the other app.
     let reply = if has_replied { turn(&item) } else { None };
@@ -236,6 +247,13 @@ mod tests {
     }
 
     #[test]
+    fn a_new_item_can_be_put_away_already() {
+        let until = time(99);
+        let (item, _) = merge(None, Item { state: State::Snoozed { until }, ..found(&[]) });
+        assert_eq!(item.state, State::Snoozed { until });
+    }
+
+    #[test]
     fn a_new_question_opens() {
         let (item, change) = merge(None, found(&[message("sam", 1)]));
         assert_eq!((item.state, change), (State::Open, Change::New));
@@ -354,6 +372,18 @@ mod tests {
         };
         let (item, change) = merged(known.clone(), &[message("sam", 1)]);
         assert_eq!((item, change), (known, Change::Unchanged));
+    }
+
+    #[test]
+    fn a_muted_item_stays_away_whatever_is_written() {
+        let mut known = found(&[message("sam", 1)]);
+        (known.is_muted, known.state) = (true, State::Done { at: time(3) });
+        let (item, change) = merged(known, &[message("sam", 5)]);
+        assert_eq!(
+            (item.state, item.unread, change),
+            (State::Done { at: time(3) }, false, Change::Updated)
+        );
+        assert_eq!(item.messages.len(), 2, "it still knows what was written");
     }
 
     #[test]

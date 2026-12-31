@@ -65,6 +65,26 @@ fn status(app: &App, width: usize) -> Option<Line<'static>> {
             Span::styled(text, theme.text()),
         ]));
     }
+    let is_asking = app.asked.as_ref().is_some_and(|asked| asked.answer.is_none());
+    if is_asking || app.is_learning_style {
+        let text = if is_asking {
+            "Claude looks through your inbox…"
+        } else {
+            "Claude looks at how you write…"
+        };
+        return Some(Line::from(vec![
+            Span::styled(format!(" {} ", spinner()), theme.accent()),
+            Span::styled(text, theme.text()),
+        ]));
+    }
+    if app.asked.as_ref().is_some_and(|asked| asked.is_new) {
+        return Some(Line::from(vec![
+            Span::styled(" · ", theme.accent()),
+            Span::styled("Claude answered your question. ", theme.text()),
+            Span::styled("Q", theme.accent()),
+            Span::styled(" shows it", theme.text()),
+        ]));
+    }
     let problem = app.sources.iter().find_map(|source| source.problem.as_ref())?;
     Some(Line::from(vec![
         Span::styled(" ! ", theme.warn()),

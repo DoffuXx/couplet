@@ -20,12 +20,23 @@ pub enum Prompt {
     Draft,
     /// What the person told about themselves. It goes with checks and drafts.
     AboutMe,
+    /// How the person writes. It goes with everything that is written for them.
+    MyStyle,
+    /// How a question about the inbox is answered.
+    Ask,
 }
 
 impl Prompt {
     /// Every prompt.
-    pub const ALL: [Self; 5] =
-        [Self::Check, Self::Finished, Self::Recheck, Self::Draft, Self::AboutMe];
+    pub const ALL: [Self; 7] = [
+        Self::Check,
+        Self::Finished,
+        Self::Recheck,
+        Self::Draft,
+        Self::AboutMe,
+        Self::MyStyle,
+        Self::Ask,
+    ];
 
     /// The name of its file, without `.md`.
     pub fn name(self) -> &'static str {
@@ -35,6 +46,8 @@ impl Prompt {
             Self::Recheck => "recheck",
             Self::Draft => "draft",
             Self::AboutMe => "about-me",
+            Self::MyStyle => "my-style",
+            Self::Ask => "ask",
         }
     }
 
@@ -46,6 +59,8 @@ impl Prompt {
             Self::Recheck => include_str!("../../prompts/recheck.md"),
             Self::Draft => include_str!("../../prompts/draft.md"),
             Self::AboutMe => include_str!("../../prompts/about-me.md"),
+            Self::MyStyle => include_str!("../../prompts/my-style.md"),
+            Self::Ask => include_str!("../../prompts/ask.md"),
         }
     }
 
@@ -92,7 +107,23 @@ pub fn remember(paths: &Paths, line: &str) -> Result<()> {
         text.push('\n');
     }
     let _ = writeln!(text, "- {line}");
-    let file = Prompt::AboutMe.file(paths);
+    save(paths, Prompt::AboutMe, &text)
+}
+
+/// Keeps how the person writes, and returns the text from before.
+pub fn keep_style(paths: &Paths, lines: &[String]) -> Result<String> {
+    let before = Prompt::MyStyle.text(paths)?;
+    let mut text = Prompt::MyStyle.built_in().to_owned();
+    for line in lines {
+        let _ = writeln!(text, "- {line}");
+    }
+    save(paths, Prompt::MyStyle, &text)?;
+    Ok(before)
+}
+
+/// Writes the file of a prompt.
+pub fn save(paths: &Paths, prompt: Prompt, text: &str) -> Result<()> {
+    let file = prompt.file(paths);
     create_private_dir(&paths.prompts_dir())?;
     create_private_file(&file)?;
     fs::write(&file, text).at(&file)
@@ -103,8 +134,7 @@ pub fn unremember(paths: &Paths, line: &str) -> Result<bool> {
     let text = Prompt::AboutMe.text(paths)?;
     let told = format!("- {line}\n");
     let Some((before, after)) = text.rsplit_once(&told) else { return Ok(false) };
-    let file = Prompt::AboutMe.file(paths);
-    fs::write(&file, format!("{before}{after}")).at(&file)?;
+    save(paths, Prompt::AboutMe, &format!("{before}{after}"))?;
     Ok(true)
 }
 

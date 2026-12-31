@@ -65,6 +65,7 @@ pub fn items_of_now(workspace: &Workspace) -> Result<Vec<Item>> {
 fn reason_to_wake(item: &Item, follow_up_days: u16, now: Timestamp) -> Option<String> {
     match item.state {
         State::Snoozed { until } if until <= now => Some(match item.kind {
+            _ if item.follow_up_at.is_some() => format!("It is time. {}", item.note),
             Kind::Note => "You wanted to be reminded now".into(),
             _ => "Snooze is over".into(),
         }),

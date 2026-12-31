@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 
 use super::apps::AppsDialog;
 use super::line_editor::LineEditor;
 use super::settings::SettingsDialog;
+use crate::clock;
 use crate::config::{OpenIn, SessionMode};
 use crate::connector::OutgoingReply;
 use crate::inbox::Item;
@@ -64,6 +65,10 @@ impl Dialog {
 pub enum Confirm {
     /// Finish this many items at once.
     Finish(usize),
+    /// Mute this many items at once.
+    Mute(usize),
+    /// Let Claude read this many messages that the person wrote, from these apps.
+    LearnStyle(usize, String),
     /// Bring this many finished items back at once.
     OpenAgain(usize),
     /// Delete an item, with its number and its name, and everything about it.
@@ -92,6 +97,8 @@ pub enum Page {
     Activity,
     /// What needs the person today.
     Brief,
+    /// How the person writes, before it is kept.
+    Style,
     /// What was done and what is next, to paste somewhere.
     Standup,
     /// Every reply that was posted.
@@ -140,12 +147,22 @@ pub struct SendDialog {
     pub warnings: Vec<String>,
     /// What is true about the work, whatever the reply says.
     pub facts: Vec<String>,
-    /// The choice that is marked, counted in [`SendChoice::ALL`].
+    /// When to remind the person of what they wrote. Then there is one more choice.
+    pub remind_at: Option<Timestamp>,
+    /// The choice that is marked, counted in [`SendDialog::choices`].
     pub choice: usize,
     /// The width that the text was wrapped to. With another one, reading starts again.
     pub width: usize,
     /// First line of the text that is shown.
     pub scroll: u16,
+}
+
+impl SendDialog {
+    /// Every choice, in the order of the dialog.
+    pub fn choices(&self) -> Vec<SendChoice> {
+        let promise = self.remind_at.map(SendChoice::Remind);
+        SendChoice::ALL.into_iter().chain(promise).collect()
+    }
 }
 
 /// What happens in [`SendDialog`].
@@ -159,10 +176,12 @@ pub enum SendChoice {
     Finish,
     /// Do not send it yet.
     Edit,
+    /// Send it. The item comes back a little before the time that the reply names.
+    Remind(Timestamp),
 }
 
 impl SendChoice {
-    /// Every choice, in the order of the dialog.
+    /// Every choice that is always there, in the order of the dialog.
     pub const ALL: [Self; 4] = [Self::Wait, Self::Keep, Self::Finish, Self::Edit];
 
     /// The place of the only choice that sends nothing.
@@ -190,12 +209,13 @@ impl SendChoice {
     }
 
     /// The choice in words.
-    pub fn label(self) -> &'static str {
+    pub fn label(self, now: &ZonedDateTime) -> String {
         match self {
-            Self::Wait => "Send, and it's their turn",
-            Self::Keep => "Send, and I still have work here",
-            Self::Finish => "Send, and I'm done with it",
-            Self::Edit => "Edit it first",
+            Self::Wait => "Send, and it's their turn".into(),
+            Self::Keep => "Send, and I still have work here".into(),
+            Self::Finish => "Send, and I'm done with it".into(),
+            Self::Edit => "Edit it first".into(),
+            Self::Remind(at) => format!("Send, and remind me {}", clock::moment(at, now)),
         }
     }
 }
@@ -320,6 +340,8 @@ pub struct TextDialog {
     pub purpose: Purpose,
     /// The text.
     pub editor: LineEditor,
+    /// First line of the answer that is shown. Only for [`Purpose::Ask`].
+    pub scroll: u16,
     /// The items that it is for, as they were when it opened. Only for [`Purpose::HandOver`].
     pub items: Vec<Item>,
 }
@@ -339,6 +361,8 @@ pub enum Purpose {
     HandOver(i64),
     /// Something about the person that Claude should know.
     Remember,
+    /// A question about the inbox.
+    Ask,
 }
 
 impl Purpose {
@@ -352,6 +376,7 @@ impl Purpose {
             Self::NewApp => "words:app".into(),
             Self::HandOver(id) => format!("words:hand-over:{id}"),
             Self::Remember => "words:remember".into(),
+            Self::Ask => "words:ask".into(),
         }
     }
 }

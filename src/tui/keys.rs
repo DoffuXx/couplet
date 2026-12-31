@@ -42,7 +42,9 @@ pub enum Action {
     MarkAll,
     News,
     Order,
+    Ask,
     Brief,
+    LearnStyle,
     Remember,
     Standup,
     Sent,
@@ -75,6 +77,7 @@ pub enum ItemAction {
     CopyLink,
     NextRelated,
     Forget,
+    Mute,
     HandOver,
     MoreUrgent,
     LessUrgent,
@@ -153,8 +156,8 @@ const fn bind(
 use Action::Item;
 use ItemAction::{
     CopyDraft, CopyLink, Edit, Finish, Forget, HandOver, LessUrgent, LookCloser, Mark, MoreUrgent,
-    NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send, SessionOptions, Snooze, Tell,
-    Tick, Untick, Wait, Wish,
+    Mute, NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send, SessionOptions, Snooze,
+    Tell, Tick, Untick, Wait, Wish,
 };
 use Key::{Char, Code, Ctrl};
 use KeyCode::{BackTab, End, Enter, Esc, Home, Left, PageDown, PageUp, Right};
@@ -196,6 +199,7 @@ pub const GROUPS: [Group; 5] = [
             bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Select it, then d, z, m or b takes all of them"),
             bind("mark-all", &[Char('V')], "V", Action::MarkAll, "Select the whole list, or nothing. Good after a search"),
             bind("undo", &[Char('u')], "u", Action::Undo, "Undo"),
+            bind("mute", &[], "", Item(Mute), "Never bring it back, whatever is written there. Again, or d, takes that back"),
             bind("forget", &[], "", Item(Forget), "Delete it here for good, after a question"),
         ],
     },
@@ -241,8 +245,10 @@ pub const GROUPS: [Group; 5] = [
             bind("settings", &[Char(',')], ",", Action::Settings, "Theme, icons and other settings"),
             bind("apps", &[Char('I')], "I", Action::Apps, "Add apps, turn them off, edit prompts"),
             bind("change-log", &[Char('c')], "c", Action::ChangeLog, "What changed in Couplet"),
+            bind("ask", &[Char('Q')], "Q", Action::Ask, "Ask Claude about your inbox: what did I promise Aisha?"),
             bind("brief", &[Char('B')], "B", Action::Brief, "The morning brief: what needs you today, and who has something of yours"),
             bind("remember", &[], "", Action::Remember, "Tell Claude something about you, for every check and reply"),
+            bind("learn-style", &[], "", Action::LearnStyle, "Let Claude look at how you write, so that replies sound like you"),
             bind("standup", &[], "", Action::Standup, "What you did and what is next, to paste for your team"),
             bind("sent", &[], "", Action::Sent, "Every reply that was posted from here, word for word"),
             bind("privacy", &[], "", Action::Privacy, "What leaves this machine, and what stays"),
@@ -254,7 +260,10 @@ pub const GROUPS: [Group; 5] = [
 ];
 
 /// Other words that people type for a command.
-const ALSO: [(&str, &str); 16] = [
+const ALSO: [(&str, &str); 19] = [
+    ("ask", "question find who what when promise"),
+    ("mute", "ignore never silence"),
+    ("learn-style", "my style voice tone writing"),
     ("note", "remind reminder todo"),
     ("hand-over", "delegate assign owner person"),
     ("more-urgent", "priority raise"),

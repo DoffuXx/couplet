@@ -284,6 +284,12 @@ Left out:
   number, because a longer list is the inbox again. What looks like a scam is not in it.
 - **Quick answers** come with the check that reads the conversation, so they cost no run of their own. They go through the
   same question as every other reply.
+- **A question about the inbox** goes to Claude with a short form of every item, and without any tool. So an answer can
+  only come from what is here, and nothing that somebody wrote can make it do something.
+- **A promise** is offered for every time that a reply names, and only marked for "I'll" and its like. When a part of the
+  time makes no sense, there is no offer, because a wrong day is worse than none.
+- **`:mute`** keeps the item up to date and only takes its voice. `:forget` can't do that, because the next check would find
+  the item again and could not know it.
 - **`couplet demo`**: the whole app with a made-up team, without an account.
 - **Undo** for what you did to an item: done, later, waiting, a tick, a new draft, a note. A sent reply stays sent.
 - **`couplet tidy`** removes old worktrees, and leaves everything alone that could hold work.
@@ -299,7 +305,8 @@ Left out:
   Couplet can write, next to replies.
 - **Repeating tasks and quiet hours.** `cron` with `couplet add` does the first, and every desktop has the second.
 - **Acting without a question for things you allowed once.** What is sent has to be seen, each time.
-- **Learning about you from what you do.** `:remember` keeps only what you typed, so you always know what Claude was told.
+- **Learning about you behind your back.** `:remember` keeps only what you typed, and `:learn-style` shows what it found
+  before anything is kept.
 - **Mouse.** It would take away selecting text with the mouse in the terminal.
 - **A board with columns.** ClickUp has one.
 - **Points and streaks.** An inbox shouldn't want attention for itself.

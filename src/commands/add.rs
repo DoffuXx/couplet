@@ -47,6 +47,7 @@ const MAX_TEXT_CHARS: usize = 4000;
 /// Adds what the flags or stdin say.
 pub fn add(workspace: &Workspace, args: AddArgs) -> Result<()> {
     let now = Timestamp::now();
+    let mut until = None;
     let items = if args.json {
         if io::stdin().is_terminal() {
             let text = "--json reads from stdin, such as: my-script | couplet add --json";
@@ -60,13 +61,16 @@ pub fn add(workspace: &Workspace, args: AddArgs) -> Result<()> {
         let url = args.url.unwrap_or_default();
         let reminder =
             clock::read_reminder(&title, &ZonedDateTime::now(), workspace.config.morning);
-        let (title, until) = match reminder {
-            Reminder::At(title, until) => (title.to_owned(), Some(until)),
+        let title = match reminder {
+            Reminder::At(title, at) => {
+                until = Some(at);
+                title.to_owned()
+            }
             Reminder::Unclear(why) => {
                 eprintln!("Added without a reminder. {why}");
-                (title, None)
+                title
             }
-            Reminder::None => (title, None),
+            Reminder::None => title,
         };
         let mut item = NewItem { id, title, url, ..NewItem::default() }.into_item(now)?;
         if let Some(until) = until {
@@ -104,7 +108,10 @@ pub fn add(workspace: &Workspace, args: AddArgs) -> Result<()> {
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{count} {what}"))
         .collect();
-    println!("{}", if counts.is_empty() { "0 added".into() } else { counts.join(", ") });
+    let back =
+        until.map(|at| format!(". It comes back {}", clock::moment(at, &ZonedDateTime::now())));
+    let counts = if counts.is_empty() { "0 added".into() } else { counts.join(", ") };
+    println!("{counts}{}", back.unwrap_or_default());
     Ok(())
 }
 

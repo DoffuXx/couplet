@@ -9,7 +9,9 @@ use crate::clock;
 use crate::connector::{Connector, OutgoingReply};
 use crate::engine;
 use crate::error::{Error, Result};
-use crate::inbox::{Draft, DraftOrigin, Item, LogKind, Message, SENT_FROM_HERE, SentReply, State};
+use crate::inbox::{
+    Draft, DraftOrigin, Item, LogKind, Message, SENT_FROM_HERE, SentReply, State, promise,
+};
 use crate::text;
 
 impl App {
@@ -202,8 +204,15 @@ impl App {
             || text::has_secret(&draft.text)
             || item.draft_is_stale()
             || item.may_be_sent;
-        let choice =
-            if is_risky { SendChoice::EDIT } else { SendChoice::likely(item, &draft.text) };
+        let morning = self.workspace.config.morning;
+        let promise = promise(&draft.text, &self.now, morning);
+        let likely = SendChoice::likely(item, &draft.text);
+        let choice = match promise {
+            _ if is_risky => SendChoice::EDIT,
+            // Any other time is only offered.
+            Some(promise) if promise.is_mine => SendChoice::ALL.len(),
+            _ => likely,
+        };
         Ok(Some(SendDialog {
             item_id: item.id,
             target: target(connector, item),
@@ -215,6 +224,7 @@ impl App {
             newest: item.newest(),
             address: address(connector, item),
             reply,
+            remind_at: promise.map(|promise| promise.remind_at),
             choice,
             width: 0,
             scroll: 0,
@@ -248,7 +258,7 @@ impl App {
             old.alert
         };
         *old = SendDialog {
-            choice: old.choice,
+            choice: old.choice.min(new.choices().len() - 1),
             alert,
             width: old.width,
             scroll: if is_same { old.scroll } else { 0 },
@@ -335,7 +345,9 @@ impl App {
             let now = match item.state {
                 State::Open => "It stays in the inbox",
                 State::Waiting { .. } => "It is in Waiting now",
-                State::Snoozed { .. } => "It is in Later",
+                State::Snoozed { until } => {
+                    &format!("It comes back {}", clock::moment(until, &self.now))
+                }
                 State::Done { .. } => "It is in Done now",
             };
             self.say(format!("Sent to {target}. {now}{and}"));
@@ -370,7 +382,7 @@ fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now:
         name => format!("You replied to {name}"),
     };
     // Whoever still has work here may only have said that they will answer.
-    if then != SendChoice::Keep {
+    if !matches!(then, SendChoice::Keep | SendChoice::Remind(_)) {
         item.tick_answer();
     }
     item.triage.replies.clear();
@@ -384,10 +396,16 @@ fn settle(item: &mut Item, text: &str, then: SendChoice, newest: Timestamp, now:
         SendChoice::Wait => State::Waiting { since: now },
         SendChoice::Finish => State::Done { at: now },
         SendChoice::Keep | SendChoice::Edit => State::Open,
+        SendChoice::Remind(until) => State::Snoozed { until },
     };
     // The day to ask again belongs to whoever has it.
     if item.handed_to() != had_it.as_deref() {
         item.follow_up_at = None;
+    }
+    if let SendChoice::Remind(at) = then {
+        item.follow_up_at = Some(at);
+        // Their own words say best what it is about.
+        item.note = format!("You wrote: {}", text::truncate(&text::single_line(text), QUOTE_CHARS));
     }
 }
 

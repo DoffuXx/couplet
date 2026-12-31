@@ -2,11 +2,12 @@
 
 use ratatui::text::{Line, Span};
 
-use super::wrap;
+use super::{spinner, wrap};
 use crate::clock;
 use crate::commands;
 use crate::connector::{Connector, ReadTool};
 use crate::inbox::SessionStatus;
+use crate::text::clip;
 use crate::text::join_words;
 use crate::tui::app::App;
 use crate::tui::keys;
@@ -76,6 +77,55 @@ fn marks(app: &App, lines: &mut Vec<Line<'static>>) {
         let (symbol, style) = theme.session(status);
         mark(symbol, style, text);
     }
+}
+
+/// A question about the inbox, and what Claude says.
+pub fn answer(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let Some(asked) = &app.asked else { return Vec::new() };
+    // One line, so that a small window has room for the answer.
+    let question = clip(&asked.question, width.saturating_sub(2));
+    let mut lines = vec![Line::styled(format!("│ {question}"), theme.muted())];
+    let Some(answer) = &asked.answer else {
+        let text = format!(" {} ", spinner());
+        lines.push(Line::from(vec![
+            Span::styled(text, theme.accent()),
+            Span::styled("Claude looks through your inbox", theme.muted()),
+        ]));
+        return lines;
+    };
+    for line in answer.lines() {
+        lines.extend(wrap(line, width, Vec::new(), theme.text()));
+    }
+    lines.push(Line::default());
+    for (index, id) in asked.items.iter().enumerate() {
+        if let Some(item) = app.item_by_id(*id) {
+            let number = Span::styled(format!("{}  ", index + 1), theme.accent());
+            let name = format!("{} {}", item.reference, item.title);
+            lines.extend(wrap(name.trim_start(), width, vec![number], theme.text()));
+        }
+    }
+    let text = "From what is in this inbox. Claude can be wrong, so look before you rely on it";
+    lines.extend(wrap(text, width, Vec::new(), theme.faint()));
+    lines
+}
+
+/// How the person writes, before it is kept.
+pub fn style(app: &App, width: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if app.style.is_none() {
+        let text = "Claude looks at messages that you wrote in your apps. Nothing is kept before \
+                    you say so. Esc goes on working, and the result waits here";
+        return wrap(text, width, Vec::new(), app.theme.muted());
+    }
+    for rule in app.style.iter().flatten() {
+        lines.extend(wrap(rule, width, vec!["· ".into()], app.theme.text()));
+    }
+    lines.push(Line::default());
+    let text = "Replies follow this once you keep it. It changes how they sound, never what they \
+                say. I, then my-style, changes it later";
+    lines.extend(wrap(text, width, Vec::new(), app.theme.muted()));
+    lines
 }
 
 /// The morning brief, as `couplet brief` prints it.
@@ -161,7 +211,9 @@ pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
         vec![
             format!("When you check: what your connectors find in {}", join_words(&labels)),
             "When you press w: the conversation of that item and your rough words".into(),
-            "With each of these: what you told it with `:remember`".into(),
+            "When you press Q: a short form of every item, and your question".into(),
+            "When you run `:learn-style`: up to 60 messages that you wrote in your apps".into(),
+            "With each of these: what you told it with `:remember`, and how you write".into(),
             "When you open or prepare a session, or press T: that item, and what Claude reads there"
                 .into(),
         ],

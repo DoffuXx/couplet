@@ -241,6 +241,7 @@ fn to_recheck(
     let mut items = workspace.store.items()?;
     items.retain(|item| {
         is_wanted(item)
+            && !item.is_muted
             && workspace.connector_of(item).is_some()
             && !is_broken(item)
             && last_look(item).is_none_or(|at| now.duration_since(at) > fresh)
@@ -375,6 +376,7 @@ fn was_over(item: &Item, finished: &[String]) -> bool {
 /// finished while it was open in its app is not opened again.
 fn is_open_again(known: &Item, status: &str, finished: &[String]) -> bool {
     known.is_done()
+        && !known.is_muted
         && was_over(known, finished)
         && known.has_new_status(status)
         && !is_finished(status, finished)

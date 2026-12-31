@@ -20,7 +20,7 @@ use crate::clock::{self, Reminder};
 use crate::config::OpenIn;
 use crate::engine::Trigger;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Kind, LogKind, Message, Session, SessionStatus, State, Urgency};
+use crate::inbox::{Item, Kind, LogKind, Message, Session, SessionStatus, State};
 use crate::session::{self, LaunchOptions, Opened};
 use crate::text;
 
@@ -77,6 +77,10 @@ impl App {
             self.say(format!("{count} selected: d, z, m, M or b takes them. Esc, then try again"));
             return Ok(());
         }
+        if action == ItemAction::Mute && self.marked.len() > MANY {
+            self.dialog = Some(Dialog::Confirm(Confirm::Mute(self.marked.len())));
+            return Ok(());
+        }
         if !self.marked.is_empty() && action == ItemAction::Finish && self.marked.len() > MANY {
             let count = self.marked.len();
             let is_back = self.chosen().iter().all(Item::is_done);
@@ -126,6 +130,7 @@ impl App {
                     dialog.items = items;
                 }
             }
+            ItemAction::Mute => self.mute()?,
             ItemAction::MoreUrgent => self.shift_urgency(true)?,
             ItemAction::LessUrgent => self.shift_urgency(false)?,
             ItemAction::Mark => {
@@ -411,6 +416,7 @@ impl App {
                 steps: item.triage.steps,
                 waits_on: item.waits_on,
                 follow_up_at: item.follow_up_at,
+                is_muted: item.is_muted,
                 urgency: item.triage.urgency,
                 own_urgency: item.own_urgency,
                 needs_me: item.needs_me,
@@ -488,6 +494,7 @@ impl App {
         self.change(chosen, Some("Back in the inbox"), None, |item| {
             // The next check would only finish it again.
             item.stays_open |= item.is_done();
+            item.is_muted = false;
             item.is_over_in_app = false;
             item.state = State::Open;
             item.note.clear();
@@ -501,6 +508,19 @@ impl App {
         let chosen = self.take_chosen();
         self.change(chosen, Some("Their turn now"), None, |item| {
             item.wait_for("", None, Timestamp::now());
+        })
+    }
+
+    /// Puts items away for good. They are still updated, so they are true when they come back.
+    pub(super) fn mute(&mut self) -> Result<()> {
+        if self.chosen().iter().all(|item| item.is_muted) {
+            return self.open_again();
+        }
+        let chosen = self.take_chosen();
+        self.change(chosen, Some("Muted for good"), None, |item| {
+            item.state = State::Done { at: Timestamp::now() };
+            item.is_muted = true;
+            item.note = "You muted it".into();
         })
     }
 
@@ -520,11 +540,7 @@ impl App {
             [item] => {
                 let mut shifted = item.clone();
                 shifted.shift_urgency(is_more);
-                let label = match shifted.triage.urgency {
-                    Urgency::Now => "Now",
-                    Urgency::Today => "Today",
-                    Urgency::Later => "Can wait",
-                };
+                let label = shifted.triage.urgency.label();
                 let stays =
                     if item.session_waits() { ", but Claude waits for you in it" } else { "" };
                 format!("{}: {label}{stays}. Press u to undo", item.short_name())
@@ -623,6 +639,7 @@ impl App {
         let say = format!("Back {}", clock::moment(until, &self.now));
         self.change(items, Some(&say), None, |item| {
             item.state = State::Snoozed { until };
+            item.follow_up_at = None;
             item.note.clear();
         })
     }
@@ -738,6 +755,7 @@ impl App {
         self.dialog = Some(Dialog::Text(TextDialog {
             purpose,
             editor: LineEditor::new(&text),
+            scroll: 0,
             items: Vec::new(),
         }));
     }
@@ -784,8 +802,11 @@ impl App {
 
 /// Whether a key works on all marked items, or on none.
 fn is_for_many(action: ItemAction) -> bool {
-    use ItemAction::{Finish, HandOver, LessUrgent, Mark, MoreUrgent, Prepare, Snooze, Wait};
-    matches!(action, Finish | HandOver | LessUrgent | Mark | MoreUrgent | Prepare | Snooze | Wait)
+    use ItemAction::{Finish, HandOver, LessUrgent, Mark, MoreUrgent, Mute, Prepare, Snooze, Wait};
+    matches!(
+        action,
+        Finish | HandOver | LessUrgent | Mark | MoreUrgent | Mute | Prepare | Snooze | Wait
+    )
 }
 
 fn link_of(item: &Item) -> Option<&str> {

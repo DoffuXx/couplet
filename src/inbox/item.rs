@@ -81,6 +81,9 @@ pub struct Item {
     /// The person took it back after it was finished, so only news can finish it again.
     #[serde(default)]
     pub stays_open: bool,
+    /// The person never wants to hear of it again, whatever is written there.
+    #[serde(default)]
+    pub is_muted: bool,
     /// Who has it while it waits. Empty for whoever asked.
     #[serde(default)]
     pub waits_on: String,
@@ -198,6 +201,17 @@ pub enum Urgency {
     Today,
     /// Can wait.
     Later,
+}
+
+impl Urgency {
+    /// The name of its section in the inbox.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Now => "Now",
+            Self::Today => "Today",
+            Self::Later => "Can wait",
+        }
+    }
 }
 
 /// One line of the breakdown.
@@ -487,6 +501,7 @@ impl Item {
             is_over_in_app: false,
             arrived_at: None,
             stays_open: false,
+            is_muted: false,
             waits_on: String::new(),
             follow_up_at: None,
             came_back_at: None,
@@ -802,6 +817,7 @@ mod tests {
             "arrived_at",
             "stays_open",
             "waits_on",
+            "is_muted",
             "follow_up_at",
             "came_back_at",
             "own_urgency",

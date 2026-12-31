@@ -44,6 +44,13 @@
       "coding": true,
       "messages": [
         {
+          "from": "You",
+          "at": "-205m",
+          "text": "is it only on phones, or on tablets too?",
+          "mine": true,
+          "asks_me": false
+        },
+        {
           "from": "Mina Park",
           "at": "-190m",
           "text": "Desktop is fine for me, I tested Firefox and Safari.",
@@ -149,6 +156,13 @@
       "draft": "@Tomasz Nowak before I start: when only some products in the cart have a member price, does the voucher count for the rest?",
       "coding": true,
       "messages": [
+        {
+          "from": "You",
+          "at": "-1560m",
+          "text": "what do customers ask for most?",
+          "mine": true,
+          "asks_me": false
+        },
         {
           "from": "Tomasz Nowak",
           "at": "-1500m",
@@ -269,6 +283,13 @@
       "coding": true,
       "messages": [
         {
+          "from": "You",
+          "at": "-2960m",
+          "text": "which phone do you test on?",
+          "mine": true,
+          "asks_me": false
+        },
+        {
           "from": "Mina Park",
           "at": "-2900m",
           "text": "It takes 4 seconds until the first photo shows on my old phone. The rest of the page is quick.",
@@ -349,6 +370,13 @@
       "draft": "",
       "coding": false,
       "messages": [
+        {
+          "from": "You",
+          "at": "-420m",
+          "text": "can we take the hours from the settings, please?",
+          "mine": true,
+          "asks_me": false
+        },
         {
           "from": "Mina Park",
           "at": "-310m",

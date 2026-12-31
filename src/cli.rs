@@ -69,6 +69,12 @@ pub enum Command {
     Add(AddArgs),
     /// Print the counts for a status line, such as `◆1 ●2 !2 5`
     Status,
+    /// Ask Claude about your inbox, such as: couplet ask what did I promise Aisha
+    Ask {
+        /// The question.
+        #[arg(required = true)]
+        question: Vec<String>,
+    },
     /// Print the morning brief: what needs you today, what comes back, who has something of yours
     Brief,
     /// Print what you did, what waits and what is next

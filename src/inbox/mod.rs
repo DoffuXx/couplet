@@ -6,6 +6,7 @@ mod item;
 mod merge;
 mod morning;
 mod next;
+mod promise;
 mod store;
 
 pub use activity::{Activity, ActivityKind};
@@ -16,4 +17,5 @@ pub use item::{
 };
 pub use merge::{Change, SENT_FROM_HERE};
 pub use morning::{Morning, morning};
-pub use store::{CheckRecord, LogEntry, LogKind, SentReply, SourceRecord, Store, Usage};
+pub use promise::promise;
+pub use store::{ASKED, CheckRecord, LogEntry, LogKind, SentReply, SourceRecord, Store, Usage};

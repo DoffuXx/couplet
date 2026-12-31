@@ -73,6 +73,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Some(Command::List(args)) => commands::list(&workspace, &args)?,
                 Some(Command::Add(args)) => commands::add(&workspace, args)?,
                 Some(Command::Status) => commands::status(&workspace)?,
+                Some(Command::Ask { question }) => commands::ask(&workspace, &question.join(" "))?,
                 Some(Command::Brief) => commands::brief(&workspace)?,
                 Some(Command::Standup(args)) => commands::standup(&workspace, &args)?,
                 Some(Command::Log(args)) => commands::log(&workspace, &args)?,

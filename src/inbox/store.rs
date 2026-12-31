@@ -15,6 +15,9 @@ use super::merge::{Change, merge};
 use crate::error::{Error, Result};
 use crate::paths::create_private_file;
 
+/// How the log line of a question about the inbox starts.
+pub const ASKED: &str = "Asked about ";
+
 /// Finished items that are still listed.
 const DONE_LIMIT: i64 = 200;
 
@@ -298,6 +301,13 @@ impl Store {
         transaction.execute(
             "DELETE FROM activity WHERE app = ?1 OR instr(text, ?1) > 0",
             [item.short_name()],
+        )?;
+        // A question about the inbox can hold words of any item.
+        transaction.execute("DELETE FROM settings WHERE key = 'words:ask'", [])?;
+        transaction.execute(
+            "UPDATE activity SET text = ?1 || 'your inbox (you deleted the words)'
+             WHERE text LIKE ?1 || '%'",
+            [ASKED],
         )?;
         transaction.commit()?;
         // Older versions of the item can still be in the free parts of the file and in the log
@@ -664,7 +674,11 @@ mod tests {
             };
             store.record_sent(&reply).expect("record");
         }
+        let asked = format!("{ASKED}2 items: what about the budget?");
+        store.add_activity(super::super::ActivityKind::Start, "", &asked).expect("activity");
         store.forget(&item).expect("forget");
+        let activity = store.activity(10).expect("activity");
+        assert!(activity.iter().all(|(_, it)| !it.text.contains("budget")), "{activity:?}");
         assert_eq!(store.items().expect("items").len(), 1);
         assert_eq!(store.log_since(Timestamp::UNIX_EPOCH).expect("log").len(), 1);
         let sent = store.sent(10).expect("sent");

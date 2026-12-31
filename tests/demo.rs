@@ -793,3 +793,61 @@ fn what_claude_was_told_can_be_taken_back() {
     terminal.press(&["u"]);
     terminal.sees("Claude forgot it");
 }
+
+#[test]
+fn a_promise_comes_back_at_its_time() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w", "Down", "Enter"]);
+    terminal.sees("❯ 5. Send, and remind me");
+    terminal.press(&["Enter"]);
+    terminal.sees("It comes back");
+    terminal.press(&["Escape", "3"]);
+    terminal.sees("Later 2");
+}
+
+#[test]
+fn a_question_about_the_inbox_leads_to_its_items() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["Q", "v", "o", "u", "c", "h", "e", "r", "s", "Enter"]);
+    terminal.sees("Claude looks through your inbox");
+    terminal.sees("These fit your question");
+    // Letters go into the next question and never to the inbox.
+    terminal.press(&["1", "Space", "d", "u"]);
+    terminal.sees("1 du");
+    terminal.press(&["C-u", "1", "Enter"]);
+    terminal.misses("Ask about your inbox");
+    terminal.sees("Inbox 7");
+    // The answer is still there for the next item.
+    terminal.press(&["Q"]);
+    terminal.sees("These fit your question");
+}
+
+#[test]
+fn a_muted_item_stays_away_after_a_check() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "h", "e", "a", "d", "e", "r", "Enter"]);
+    terminal.press(&[":", "m", "u", "t", "e", "Enter"]);
+    terminal.sees("Muted for good");
+    terminal.press(&["Escape", "r"]);
+    terminal.sees("Finished elsewhere");
+    terminal.press(&["4"]);
+    terminal.sees("Muted. Sam Rivera");
+    terminal.press(&["1", "u"]);
+    terminal.sees("Undone: Sticky header");
+}
+
+#[test]
+fn a_style_is_kept_only_after_a_look() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&[":", "l", "e", "a", "r", "n", "Enter"]);
+    terminal.sees("Let Claude read 5 messages that you wrote?");
+    terminal.press(&["y"]);
+    terminal.sees("Asks with a real question");
+    terminal.press(&["Enter"]);
+    terminal.sees("Replies sound like you from now on");
+    let file = terminal.home().join("prompts/my-style.md");
+    assert!(fs::read_to_string(&file).expect("the style").contains("- No greeting"));
+    terminal.press(&["u"]);
+    terminal.sees("Replies are written as before");
+    assert!(!fs::read_to_string(&file).expect("the style").contains("- No greeting"));
+}

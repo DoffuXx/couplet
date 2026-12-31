@@ -85,6 +85,17 @@ impl App {
                 }
                 Ok(())
             }
+            Dialog::Page { page: Page::Style, scroll } => {
+                if key.code == KeyCode::Enter {
+                    if self.style.is_some() && self.sizes.dialog_page > 0 {
+                        return self.keep_style();
+                    }
+                    self.dialog = Some(dialog);
+                    return Ok(());
+                }
+                self.scroll_page(Page::Style, scroll, key);
+                Ok(())
+            }
             Dialog::Page { page: Page::Standup, .. } if key.code == KeyCode::Char('y') => {
                 screen::copy(&standup_text(&self.workspace, None, true)?)?;
                 self.say("Copied, with links");
@@ -96,14 +107,7 @@ impl App {
                 self.check(Trigger::Person)
             }
             Dialog::Page { page, scroll } => {
-                let end = self.sizes.dialog_scroll_end;
-                let scroll = self.jumped(key).or_else(|| self.scrolled(scroll.min(end), key));
-                if let Some(scroll) = scroll {
-                    // At its end, the log goes on by itself.
-                    let is_following = page == Page::Activity && scroll == end;
-                    let scroll = if is_following { Page::END } else { scroll };
-                    self.dialog = Some(Dialog::Page { page, scroll });
-                }
+                self.scroll_page(page, scroll, key);
                 Ok(())
             }
             Dialog::Settings(dialog) => self.handle_settings(dialog, key),
@@ -112,6 +116,9 @@ impl App {
             Dialog::Send(dialog) => self.handle_send(dialog, key),
             Dialog::Session(dialog) => self.handle_session(dialog, key),
             Dialog::Folder(dialog) => self.handle_folder(dialog, key),
+            Dialog::Text(dialog) if dialog.purpose == Purpose::Ask => {
+                self.handle_asking(dialog, key)
+            }
             Dialog::Text(dialog) => self.handle_text(dialog, key),
             Dialog::Commands(dialog) => self.handle_commands(dialog, key),
             Dialog::Notice { text, keys } => {
@@ -130,6 +137,57 @@ impl App {
                     Ok(())
                 }
             },
+        }
+    }
+
+    /// A question about the inbox. Letters are for the next one, so the field stays until Esc.
+    fn handle_asking(&mut self, mut dialog: TextDialog, key: KeyEvent) -> Result<()> {
+        let is_empty = dialog.editor.text().trim().is_empty();
+        let end = self.sizes.dialog_scroll_end;
+        let page = self.sizes.dialog_page.saturating_sub(1).max(1);
+        let mut result = Ok(());
+        match key.code {
+            KeyCode::Enter if is_empty => {}
+            // A number alone is an item. "2 days ago" is the start of a question.
+            KeyCode::Enter if let Some(id) = self.answer_item(dialog.editor.text()) => {
+                self.go_to(id);
+                (self.side, self.step_at) = (Side::Details, None);
+                self.save_words(Purpose::Ask, "");
+                return Ok(());
+            }
+            KeyCode::Enter => {
+                result = self.ask_claude(dialog.editor.text().trim());
+                if result.is_ok() {
+                    self.save_words(Purpose::Ask, "");
+                    (dialog.editor, dialog.scroll) = (LineEditor::default(), 0);
+                }
+            }
+            KeyCode::Up => dialog.scroll = dialog.scroll.min(end).saturating_sub(1),
+            KeyCode::Down => dialog.scroll = (dialog.scroll + 1).min(end),
+            KeyCode::PageUp => dialog.scroll = dialog.scroll.min(end).saturating_sub(page),
+            KeyCode::PageDown => dialog.scroll = (dialog.scroll + page).min(end),
+            KeyCode::Char('x') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(question) = self.stop_asking() {
+                    dialog.editor = LineEditor::new(&question);
+                }
+            }
+            _ => {
+                dialog.editor.handle(key);
+            }
+        }
+        self.dialog = Some(Dialog::Text(dialog));
+        result
+    }
+
+    /// Scrolls a page. Any other key closes it.
+    fn scroll_page(&mut self, page: Page, scroll: u16, key: KeyEvent) {
+        let end = self.sizes.dialog_scroll_end;
+        let scroll = self.jumped(key).or_else(|| self.scrolled(scroll.min(end), key));
+        if let Some(scroll) = scroll {
+            // At its end, the log goes on by itself.
+            let is_following = page == Page::Activity && scroll == end;
+            let scroll = if is_following { Page::END } else { scroll };
+            self.dialog = Some(Dialog::Page { page, scroll });
         }
     }
 
@@ -231,11 +289,12 @@ impl App {
 
     fn handle_send(&mut self, mut dialog: Box<SendDialog>, key: KeyEvent) -> Result<()> {
         dialog.alert = None;
-        match Menu::read(key, dialog.choice, SendChoice::ALL.len()) {
+        let choices = dialog.choices();
+        match Menu::read(key, dialog.choice, choices.len()) {
             // Only Enter sends. A number is too easy to press by accident.
             Some(Menu::Take(choice)) if key.code != KeyCode::Enter => dialog.choice = choice,
             Some(Menu::Mark(choice)) => dialog.choice = choice,
-            Some(Menu::Take(choice)) => match SendChoice::ALL[choice] {
+            Some(Menu::Take(choice)) => match choices[choice] {
                 SendChoice::Edit => {
                     self.request = Some(Request::EditToSend(dialog.item_id));
                     return Ok(());
@@ -308,10 +367,16 @@ impl App {
     fn do_confirmed(&mut self, what: &Confirm) -> Result<()> {
         match what {
             Confirm::Finish(_) | Confirm::OpenAgain(_) => self.finish_chosen(),
+            Confirm::Mute(_) => self.mute(),
+            Confirm::LearnStyle(..) => self.learn_style(),
             Confirm::Forget(id, name) => {
                 if let Some(item) = self.workspace.store.item(*id)? {
                     self.workspace.store.forget(&item)?;
                     self.undo.retain(|step| !step.is_about(item.id));
+                    // A question or its answer can hold words of any item.
+                    self.asked = None;
+                    self.kept_words.remove(&Purpose::Ask);
+                    self.save_words(Purpose::Ask, "");
                     self.kept_words.remove(&Purpose::Wish(item.id));
                     self.kept_words.remove(&Purpose::Tell(item.id));
                     self.remember(Undo::Forgotten(name.clone()));
@@ -339,6 +404,7 @@ impl App {
                 Purpose::Tell(_) => "T, then Up",
                 Purpose::HandOver(_) => "M",
                 Purpose::Remember => ":remember",
+                Purpose::Ask => "Q",
             };
             self.say(format!("{key} brings your words back"));
         }
@@ -386,7 +452,7 @@ impl App {
         }
         self.save_words(dialog.purpose, "");
         match (dialog.editor.text().trim(), dialog.purpose) {
-            ("", _) | (_, Purpose::HandOver(_)) => Ok(()),
+            ("", _) | (_, Purpose::HandOver(_) | Purpose::Ask) => Ok(()),
             (words, Purpose::Remember) => self.remember_about_me(words),
             (title, Purpose::Note) => self.add_note(title),
             (name, Purpose::NewApp) => self.new_app(name),

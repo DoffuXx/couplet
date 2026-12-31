@@ -234,6 +234,11 @@ fn read_date(text: &str, today: Date) -> Option<Date> {
     if date < today { Date::new(today.year().checked_add(1)?, month, day).ok() } else { Some(date) }
 }
 
+/// Whether a word names a month: `jan` or `january`.
+pub fn is_month(text: &str) -> bool {
+    read_month(text).is_some()
+}
+
 /// Reads `jan` or `january`.
 fn read_month(text: &str) -> Option<i8> {
     const NAMES: [&str; 12] = [

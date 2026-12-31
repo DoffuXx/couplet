@@ -15,6 +15,11 @@ Six test personas each lived a working day with the demo, in several rounds. Thi
 - `+` and `-` make an item more or less urgent. Checks keep that until there is news.
 - `n` reminds you: `Call the printer @fri 14:00` goes away and comes back then.
 - `:remember` tells Claude something about you, for every check and every reply. `u` takes it back.
+- `Q` asks Claude about your inbox, such as "what did I promise Aisha?", and leads to the items. `couplet ask` does the
+  same in the shell.
+- When a reply names a time, such as "by noon", the send dialog can remind you half an hour before.
+- `:learn-style` looks at how you write, so that replies sound like you. It asks first, and you read it before it is kept.
+- `:mute` puts an item away for good, whatever is written there.
 - `couplet add "Call the printer @fri 14:00"` reminds you too, and times such as `5pm` and `noon` are understood.
 - `:` or `Ctrl+p` finds a command by its words and runs it, such as `:theme`.
 - `N` goes to the next Claude session that waits for you.
@@ -57,6 +62,7 @@ Six test personas each lived a working day with the demo, in several rounds. Thi
 - When a check moves the selection before `w`, `M` or `T`, a box takes the words that you type next.
 - An item with news that is not on the screen yet stays, whatever key you press.
 - A text field that you emptied stays empty.
+- `u` brings items back also when a check changed something else about them.
 - `u` after `:forget` says that it can't be undone, and no longer undoes something older.
 - `u` stays in the search that you work through.
 - When a check, a sent reply or a tab key moves the selection, the next `d`, `z`, `m` or `s` only says which item it is.

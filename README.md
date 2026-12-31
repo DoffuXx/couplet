@@ -77,10 +77,11 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `A` | The same, but choose first: folder, mode, a separate git worktree. Once a session exists, it stays in its folder |
 | `b` | Let Claude prepare the item in the background |
 | `s` | Look at the reply once more: the exact words, where they go, whom they mention. A number chooses, `Enter` sends |
-| `w` | Say roughly what you mean, and Claude writes the reply. `↓` picks one of the short answers that a check prepared, and `Enter` shows it before it is sent |
+| `w` | Say roughly what you mean, and Claude writes the reply. `↓` picks one of the short answers that a check prepared, and `Enter` shows it before it is sent. When a reply names a time, such as "by noon", the dialog can remind you half an hour before |
 | `e` | Edit the reply in `$EDITOR` |
 | `B` | The morning brief: what needs you today, what comes back, and who has something of yours. It opens by itself the first time you are back on a day, and a number goes to the item |
 | `d` `z` `m` | Done, later, their turn. The same key on a finished, later or waiting item brings it back. After `z`, type a time of your own, such as `17:30`, `3d`, `fri 14` or `15 jan` |
+| `Q` | Ask Claude about your inbox: "what did I promise Aisha?" The answer names the items, and `1` `Enter` goes to the first. It stays until the next question, which can ask on |
 | `M` | Somebody else has it now. Name them, and when you want to ask again: `jonas fri`. Nobody is told. `w` then writes the reply for them, into the same conversation |
 | `+` `-` | More or less urgent. Checks keep that until there is news |
 | `n` | Add something yourself. With `@fri 14:00` or `@5pm` at the end, it goes away and comes back then |
@@ -96,7 +97,7 @@ Only `s` and then `Enter` post something. For the first reply, use a task or a c
 | `/` | A new search through everything, also what is done |
 | `,` | Settings: theme, icons, where sessions open |
 | `c` | What changed in Couplet |
-| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:remember`, `:standup`, `:sent`, `:privacy` and `:forget` |
+| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:remember`, `:learn-style`, `:mute`, `:standup`, `:sent`, `:privacy` and `:forget` |
 | `?` | All keys, and what the marks mean |
 
 **Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
@@ -119,7 +120,7 @@ Things that happen by themselves:
   brings it back, and it stays until there is news.
 - What you answered waits under **Waiting**, sorted by who has it, the longest wait first. It comes back when they
   reply, or after three days without one.
-- Something you finished comes back when there is news about it.
+- Something you finished comes back when there is news about it. `:mute` is for what should never come back.
 - A session tells the inbox what Claude is doing, such as "Edits header.css", and when it is ready or asks you
   something. Items where Claude asks you are on top.
 - When a pull request is approved, fails or is merged, the next step changes with it.
@@ -136,6 +137,7 @@ Outside the inbox:
 | `couplet log` | What Claude did for the inbox. With `-f` it goes on while a check runs |
 | `couplet add Call the printer` | Adds a note. `couplet add "Call the printer @fri 14:00"` reminds you then |
 | `couplet log --sent` | Every reply that was posted: when, where and the exact words |
+| `couplet ask what did I promise Aisha` | The same as `Q`, with the answer in the shell |
 | `couplet brief` | The morning brief, the same as `B`. Good for the end of a `.bashrc` |
 | `couplet standup` | One bullet for each item with its status: what is done, next and waiting. `--days 0` is only today, `--links` makes each title a link |
 | `couplet next` | Goes to the next session that waits for you, also to one that was prepared with `b` |
@@ -273,10 +275,10 @@ An own key is one more key for something the app does. The built-in ones stay.
 
 A key is a sign, `ctrl+` with a letter, or `f1` to `f12`. The names:
 `session`, `session-options`, `prepare`, `next-session`, `tell`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
-`later`, `their-turn`, `hand-over`, `more-urgent`, `less-urgent`, `mark`, `mark-all`, `undo`, `forget`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
+`later`, `their-turn`, `hand-over`, `more-urgent`, `less-urgent`, `mark`, `mark-all`, `undo`, `mute`, `forget`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
 `back`, `other-side`, `scroll-down`, `scroll-up`, `page-down`, `page-up`, `previous-tab`, `next-tab`, `inbox`,
 `waiting`, `put-away`, `finished`, `sessions`, `search`, `news`, `order`, `related`, `check`, `note`, `browser`, `pull-request`,
-`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `brief`, `remember`, `standup`, `sent`,
+`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `ask`, `brief`, `remember`, `learn-style`, `standup`, `sent`,
 `privacy`, `commands`, `help`, `quit`.
 
 ### A theme of your own
@@ -290,9 +292,13 @@ A file with the name of a built-in theme replaces that one.
 and every reply gets it from then on. The lines are in `about-me.md` next to the other prompts: `I` opens it, and a line
 that you delete there is forgotten. Only what you type gets there. Nothing that Claude reads can add a line.
 
+`:learn-style` makes replies sound like you. After a question, Claude looks at messages that you wrote in your apps, at least five and at
+most 60, and says in a few rules how you write. You read them first, and `Enter` keeps them in `my-style.md`. Replies that
+were posted from here don't count, because Claude may have written them.
+
 ## Your own prompts
 
-`I` lists the prompts for checks, for what counts as finished, for the second look, for drafts, and what you told Claude about you. `Enter` opens one in
+`I` lists the prompts for checks, for what counts as finished, for the second look, for drafts, for questions, and what Claude knows about you and how you write. `Enter` opens one in
 your editor. The files are Markdown in `~/.config/couplet/prompts/`, next to your settings, and `couplet init` writes them.
 Delete one to go back to the built-in text. A file
 there does not get the improvements of later versions. The form of the answer cannot be changed.

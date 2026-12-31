@@ -1,6 +1,7 @@
 //! Everything on the command line that is not the inbox itself.
 
 mod add;
+mod ask;
 mod brief;
 mod doctor;
 mod hook;
@@ -23,6 +24,7 @@ use crate::session::{self, PaneOptions};
 use crate::workspace::Workspace;
 
 pub use add::add;
+pub use ask::{ask, asked};
 pub use brief::brief;
 pub use doctor::doctor;
 pub use hook::hook;

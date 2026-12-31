@@ -108,6 +108,21 @@ pub struct Toast {
     until: Instant,
 }
 
+/// A question about the inbox.
+#[derive(Debug, Clone)]
+pub struct Asked {
+    /// When it was asked. It tells two questions apart.
+    pub at: Instant,
+    /// The question.
+    pub question: String,
+    /// The answer, once it is there.
+    pub answer: Option<String>,
+    /// The items that it is about.
+    pub items: Vec<i64>,
+    /// Nobody has seen the answer yet.
+    pub is_new: bool,
+}
+
 /// Something that needs the whole terminal, so the main loop has to do it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -254,6 +269,11 @@ pub struct App {
     pub(super) sizes: Sizes,
     /// Quits as soon as a session was opened, for a tmux popup.
     pub(super) is_popup: bool,
+    /// The last question about the inbox.
+    pub asked: Option<Asked>,
+    /// How the person writes, as Claude described it. It is not kept yet.
+    pub style: Option<Vec<String>>,
+    pub is_learning_style: bool,
     /// The brief as it was when it opened, so its numbers don't move while somebody reads.
     pub brief: Morning,
     pub(super) request: Option<Request>,
@@ -338,6 +358,9 @@ impl App {
             busy: BTreeMap::new(),
             sizes: Sizes::default(),
             is_popup,
+            asked: None,
+            style: None,
+            is_learning_style: false,
             brief: Morning::default(),
             request: None,
             closing: Closing::No,
@@ -702,6 +725,13 @@ impl App {
             Action::Activity => {
                 self.dialog = Some(Dialog::Page { page: Page::Activity, scroll: Page::END });
             }
+            Action::Ask => {
+                if let Some(asked) = &mut self.asked {
+                    asked.is_new = false;
+                }
+                self.ask(Purpose::Ask, "");
+            }
+            Action::LearnStyle => self.ask_learn_style(),
             Action::Brief => self.show_brief()?,
             Action::Remember => self.ask(Purpose::Remember, ""),
             Action::Standup => self.dialog = Some(Dialog::Page { page: Page::Standup, scroll: 0 }),
@@ -757,6 +787,8 @@ impl App {
             JobReport::Drafted { item_id, wish, newest, result } => {
                 self.finish_draft(item_id, &wish, newest, result)
             }
+            JobReport::Answered { asked_at, result } => self.finish_answer(asked_at, result),
+            JobReport::Learned(result) => self.finish_style(result),
             JobReport::Prepared { item_id, result } => {
                 self.busy.remove(&item_id);
                 result.and_then(|()| {
@@ -832,7 +864,8 @@ impl App {
 
     /// Whether something on the screen moves by itself.
     pub fn is_animated(&self) -> bool {
-        self.check.is_some() || !self.busy.is_empty()
+        let is_asking = self.asked.as_ref().is_some_and(|asked| asked.answer.is_none());
+        self.check.is_some() || !self.busy.is_empty() || is_asking || self.is_learning_style
     }
 
     /// A sign and a colour that say where an item came from. Always two columns wide.
