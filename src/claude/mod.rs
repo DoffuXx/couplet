@@ -40,7 +40,6 @@ pub use doing::{Doing, Progress, describe_work};
 pub use guard::{Policy, ToolCall};
 pub use prompts::{
     Prompt, keep_style, remember, save as save_prompt, unremember, words_of as prompt_text,
-    write_missing as write_prompts,
 };
 pub use recheck::{RecheckRequest, Verdict};
 pub use sessions::ListedSession;

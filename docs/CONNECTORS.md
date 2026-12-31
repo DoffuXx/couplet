@@ -3,8 +3,20 @@
 An app is one TOML file. It names a connector (an MCP server) that Claude Code can already use, the tools that may
 read with it, and what counts as work. No Rust is needed.
 
-The quick way is `couplet app linear`: Claude looks at the tools of the server and writes the file. This page is for
-those who write it themselves, and for changing what Claude wrote. Claude gets this page too.
+Slack, ClickUp, Circleback and Gmail have a file already: `couplet init` or `I` in the inbox turns them on and off. Gmail
+only reads, so a mail is answered in the browser (`o`).
+
+For any other app, Claude can write the file:
+
+```bash
+claude mcp list          # what Claude is connected to
+couplet app linear       # Claude looks at the tools of Linear, calls none, and writes connectors/linear.toml
+```
+
+You see which tools may read and which one may post before anything is turned on. The first check shows whether it finds
+the right things, and `I`, then `e`, changes the file.
+
+The rest of this page is for writing the file by hand, and for changing what Claude wrote. Claude gets this page too.
 
 ## 1. Connect it to Claude Code
 
@@ -119,3 +131,16 @@ read = [
 - In `recheck`, prefer one call that answers for many items. Without it, Claude reads each item by its `id`.
 - When something is finished is the same for every app, so it is not part of this file. See `prompts/finished.md`.
 - Press `f` during a check. It shows every call with its arguments, so you see what the instructions led to.
+
+## Add items from a script
+
+Anything that can print JSON can add items too:
+
+```bash
+echo '{"source": "ci", "id": "main", "title": "Build is red", "urgency": "now"}' | couplet add --json
+```
+
+`title` is required. `id`, `source`, `reference`, `place`, `from`, `why`, `text`, `url`, `urgency` (`now`, `today` or
+`later`), `at` and `steps` are optional. The same `source` and `id` update the item instead of adding a second one.
+An item you finished comes back when `text` is new or `at` is later than before, so give a script that reports the
+same thing again an `at`, such as `"2026-01-31T14:00:00Z"`.

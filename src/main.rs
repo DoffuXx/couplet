@@ -83,7 +83,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Doctor) => return commands::doctor(Paths::discover()?),
         Some(Command::Profile { action }) => commands::profile(action.as_ref())?,
         command => {
-            let workspace = Workspace::open(Paths::discover()?)?;
+            let paths = Paths::discover()?;
+            if command.is_none() && !cli.popup {
+                commands::first_start(&paths)?;
+            }
+            let workspace = Workspace::open(paths)?;
             match command {
                 None => tui::run(workspace, &start, cli.popup)?,
                 Some(Command::Check) => commands::check(&workspace)?,

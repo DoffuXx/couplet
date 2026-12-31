@@ -10,7 +10,9 @@ Couplet for other people's work, not only for whoever uses ClickUp, Slack and Ci
 - `couplet profile share` writes your apps, prompts and statuses into a folder for others, without anything about you.
   `couplet profile new NAME --from FOLDER` shows what it may do and asks first.
 - `couplet app linear` lets Claude write the file for any app that it is connected to. You see the tools before it is on.
-- `couplet init` turns on the apps that you have.
+- `couplet init` asks which apps to read, shows the tools that each one may use, and lets you change or keep each
+  prompt. The first start of `couplet` asks the same. `Enter` keeps what is suggested.
+- The documentation has a page for each subject, and is a website: https://doffuxx.github.io/couplet/
 - Items about the same thing stand together. `#` sorts the whole inbox by topic, and `:topic` changes the topic of an item.
 - `T` works before there is a session: your words start it.
 - `S` lists your Claude skills and uses one on the item.
@@ -21,8 +23,10 @@ Couplet for other people's work, not only for whoever uses ClickUp, Slack and Ci
 
 ### Changed
 
-- No app is on without a settings file. Run `couplet init` once if you never did. A settings file that names its apps
-  works as before.
+- No app is on until you choose it. Without a settings file, `couplet` asks when it starts. A settings file that names its
+  apps works as before.
+- `couplet init` doesn't copy the built-in prompts into your folder any more, because a copy missed later improvements.
+  Copies that you never changed are not used any more.
 - An app file has to send a reply to the item's own ID. Whatever else it adds is shown in the send dialog.
 - The first message asks Claude to read the task in its app, because the description is not in what it gets.
 

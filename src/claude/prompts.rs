@@ -74,37 +74,71 @@ impl Prompt {
         paths.prompts_dir().join(format!("{}.md", self.name()))
     }
 
-    /// The person's words, or the built-in ones when there is no file or it is empty.
-    fn text(self, paths: &Paths) -> Result<String> {
-        let file = self.file(paths);
-        if file.exists() {
-            let text = fs::read_to_string(&file).at(&file)?;
-            if !text.trim().is_empty() {
-                return Ok(text);
-            }
+    /// What it is for, in a few words.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Check => "what counts as work, and how to break it down",
+            Self::Finished => "when something is over",
+            Self::Recheck => "the second look at older items",
+            Self::Draft => "how a reply is written from your rough words",
+            Self::AboutMe => "who you are, and what can't wait",
+            Self::MyStyle => "how you write",
+            Self::Ask => "how questions about the inbox are answered",
+            Self::Session => "the first message of a session",
         }
-        Ok(self.built_in().to_owned())
     }
+
+    /// The person's own words, when they changed any.
+    pub fn own_text(self, paths: &Paths) -> Result<Option<String>> {
+        let file = self.file(paths);
+        if !file.exists() {
+            return Ok(None);
+        }
+        let text = fs::read_to_string(&file).at(&file)?;
+        let is_own =
+            !text.trim().is_empty() && text != self.built_in() && !OLD.contains(&hash(&text));
+        Ok(is_own.then_some(text))
+    }
+
+    /// The person's words, or the built-in ones.
+    fn text(self, paths: &Paths) -> Result<String> {
+        Ok(self.own_text(paths)?.unwrap_or_else(|| self.built_in().to_owned()))
+    }
+
+    /// Gives a file to edit, with the words that are in use.
+    pub fn start_edit(self, paths: &Paths) -> Result<PathBuf> {
+        if self.own_text(paths)?.is_none() {
+            save(paths, self, self.built_in())?;
+        }
+        Ok(self.file(paths))
+    }
+
+    /// Says whether the person has own words after the editor closed. A copy that says the
+    /// same as the built-in one would keep later improvements away, so it goes.
+    pub fn end_edit(self, paths: &Paths) -> Result<bool> {
+        let is_own = self.own_text(paths)?.is_some();
+        let file = self.file(paths);
+        if !is_own && file.exists() {
+            fs::remove_file(&file).at(&file)?;
+        }
+        Ok(is_own)
+    }
+}
+
+/// Built-in prompts of earlier versions. `couplet init` used to write a copy of each, and one
+/// that nobody changed is not somebody's own.
+const OLD: [u64; 2] = [0xa3ea_87ec_e647_761c, 0xd266_242e_8be0_e98c];
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// What a prompt says right now.
 pub fn words_of(paths: &Paths, prompt: Prompt) -> Result<String> {
     Ok(prompt.text(paths)?.trim().to_owned())
-}
-
-/// Puts every prompt that is not there yet next to the settings, ready to edit.
-// shortcut: an untouched copy still replaces the built-in one after an update. Compare
-// versions here once the built-in prompts change.
-pub fn write_missing(paths: &Paths) -> Result<()> {
-    create_private_dir(&paths.prompts_dir())?;
-    for prompt in Prompt::ALL {
-        let file = prompt.file(paths);
-        if !file.exists() {
-            create_private_file(&file)?;
-            fs::write(&file, prompt.built_in()).at(&file)?;
-        }
-    }
-    Ok(())
 }
 
 /// Adds a line to what Claude knows about the person. Only their own words get here.
@@ -175,15 +209,18 @@ mod tests {
     }
 
     #[test]
-    fn missing_prompts_are_written_and_none_is_overwritten() {
+    fn a_copy_that_nobody_changed_is_not_somebodys_own() {
         let dir = tempfile::tempdir().expect("a folder");
         let paths = Paths::inside(dir.path());
-        create_private_dir(&paths.prompts_dir()).expect("a folder");
-        fs::write(Prompt::Draft.file(&paths), "mine").expect("written");
-        write_missing(&paths).expect("written");
-        let read = |prompt: Prompt| fs::read_to_string(prompt.file(&paths)).expect("a file");
-        assert_eq!(read(Prompt::Draft), "mine");
-        assert_eq!(read(Prompt::Check), Prompt::Check.built_in());
+        let own = || Prompt::Check.own_text(&paths).expect("read");
+        assert_eq!(own(), None);
+        let file = Prompt::Check.start_edit(&paths).expect("a file");
+        assert_eq!(fs::read_to_string(&file).expect("read"), Prompt::Check.built_in());
+        assert!(!Prompt::Check.end_edit(&paths).expect("ended") && !file.exists());
+        fs::write(&file, "Mine").expect("written");
+        assert!(Prompt::Check.end_edit(&paths).expect("ended"));
+        assert_eq!(own().as_deref(), Some("Mine"));
+        assert_eq!(hash("a"), 0xaf63_dc4c_8601_ec8c);
     }
 
     #[test]

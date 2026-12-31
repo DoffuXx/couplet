@@ -935,3 +935,38 @@ fn every_profile_has_an_inbox_of_its_own() {
     assert!(list.contains("* desk") && list.contains("  (no profile)"), "{list}");
     assert!(run(home, &["profile", "new", "desk"]).contains("already"));
 }
+
+#[test]
+fn the_first_start_asks_for_apps_and_prompts() {
+    let Some(terminal) = Terminal::open(120, 50) else { return };
+    let app = env!("CARGO_BIN_EXE_couplet");
+    let home = terminal.dir.path().join("own");
+    let programs = terminal.dir.path().join("programs");
+    fs::create_dir(&programs).expect("a folder");
+    let claude = programs.join("claude");
+    fs::write(&claude, format!("#!/bin/sh\nexec '{app}' demo-claude -- \"$@\"\n")).expect("claude");
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).expect("executable");
+    // A shell can set its own `PATH` when it starts, so this one comes last.
+    let path = format!("PATH='{}':\"$PATH\"", programs.display());
+    let start = format!("exec env {path} COUPLET_HOME='{}' '{app}'", home.display());
+    let start = ["respawn-window", "-k", "-t", "demo:0", &start];
+    terminal.tmux(&start);
+
+    terminal.sees("1 of 2. Which apps should Couplet read?");
+    terminal.sees("[x] Slack");
+    terminal.press(&["?", "2", "Enter"]);
+    terminal.sees("posts with slack_send_message, each time after you agree");
+    terminal.press(&["3", "Enter"]);
+    terminal.sees("[ ] Circleback");
+    terminal.press(&["Enter"]);
+    terminal.sees("2 of 2. What should Claude be told?");
+    // The editor of this test writes other words.
+    terminal.press(&["8", "Enter"]);
+    terminal.sees("session    yours");
+    terminal.press(&["Enter"]);
+    terminal.sees("Press r and Claude reads");
+    let settings = fs::read_to_string(home.join("config.toml")).expect("settings");
+    assert!(settings.contains(r#"sources = ["clickup", "slack"]"#), "{settings}");
+    let prompts = fs::read_dir(home.join("prompts")).expect("a folder").count();
+    assert_eq!(prompts, 1, "a prompt that stays built in has no file");
+}

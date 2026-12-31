@@ -22,7 +22,8 @@ const LATER: &str = include_str!("../../demo/later.json");
 const PAUSE: Duration = Duration::from_millis(600);
 
 /// The servers that a real run would list.
-const SERVERS: [&str; 3] = ["claude.ai ClickUp", "claude.ai Slack", "claude.ai Circleback"];
+const SERVERS: [&str; 4] =
+    ["claude.ai ClickUp", "claude.ai Slack", "claude.ai Circleback", "claude.ai Linear"];
 
 /// Answers the way `claude` would.
 pub fn play(args: &[String]) -> Result<ExitCode> {
@@ -38,10 +39,7 @@ pub fn play(args: &[String]) -> Result<ExitCode> {
         ["--version", ..] => println!("2.1.999 (Couplet demo)"),
         ["agents", ..] => println!("{}", agents()?),
         ["auth", "status"] => println!("{}", json!({ "loggedIn": true })),
-        ["mcp", "list"] => SERVERS
-            .iter()
-            .chain([&"claude.ai Linear"])
-            .for_each(|name| println!("{name}: demo - ✔ Connected")),
+        ["mcp", "list"] => SERVERS.iter().for_each(|name| println!("{name}: demo - ✔ Connected")),
         ["plugin", "list"] => println!("[]"),
         ["--bg", prompt, ..] => background(prompt, value("--name"), value("--settings"))?,
         ["--work", id, ..] => work(id, args.get(2).map_or("", String::as_str))?,

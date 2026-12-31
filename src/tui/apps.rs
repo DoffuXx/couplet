@@ -48,7 +48,7 @@ impl App {
         rows.push(AppsRow::NewApp);
         rows.extend(Prompt::ALL.map(|it| AppsRow::Prompt {
             prompt: it,
-            is_own: fs::read_to_string(it.file(paths)).is_ok_and(|text| text != it.built_in()),
+            is_own: it.own_text(paths).is_ok_and(|text| text.is_some()),
         }));
         let choice = choice.min(rows.len() - 1);
         self.dialog = Some(Dialog::Apps(AppsDialog { rows, choice }));
@@ -142,7 +142,7 @@ impl App {
                 let start = Connector::built_in(name).unwrap_or(TEMPLATE);
                 Self::own_file(paths.connectors_dir().join(format!("{name}.toml")), start)
             }
-            Request::EditPrompt(prompt) => Self::own_file(prompt.file(paths), prompt.built_in()),
+            Request::EditPrompt(prompt) => Ok((prompt.start_edit(paths)?, false)),
             _ => Err(Error::other("Nothing to edit")),
         }
     }
@@ -180,13 +180,8 @@ impl App {
 
     /// Tells which words are in use after the editor closed.
     pub(super) fn edited_prompt(&mut self, prompt: Prompt) -> Result<()> {
-        let file = prompt.file(&self.workspace.paths);
-        let text = fs::read_to_string(&file).at(&file)?;
-        if text == prompt.built_in() || text.trim().is_empty() {
-            self.say(format!("The built-in {} prompt is in use", prompt.name()));
-        } else {
-            self.say(format!("Your {} prompt is in use", prompt.name()));
-        }
+        let whose = if prompt.end_edit(&self.workspace.paths)? { "Your" } else { "The built-in" };
+        self.say(format!("{whose} {} prompt is in use", prompt.name()));
         Ok(())
     }
 }

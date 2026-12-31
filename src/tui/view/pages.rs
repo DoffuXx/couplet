@@ -220,7 +220,7 @@ pub fn prompt(app: &App, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// What leaves this machine. The README says the same with more words.
+/// What leaves this machine. docs/SAFETY.md says the same with more words.
 pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
     let labels: Vec<_> = app.workspace.connectors.iter().map(|it| it.label.as_str()).collect();

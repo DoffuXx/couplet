@@ -173,7 +173,7 @@ pub struct AddArgs {
     /// A link that belongs to it.
     #[arg(long, value_name = "LINK")]
     pub url: Option<String>,
-    /// Read items as JSON from stdin. The README lists the fields.
+    /// Read items as JSON from stdin. docs/CONNECTORS.md lists the fields.
     #[arg(long, conflicts_with_all = ["title", "url"])]
     pub json: bool,
 }

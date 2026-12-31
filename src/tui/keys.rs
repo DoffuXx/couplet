@@ -425,10 +425,10 @@ mod tests {
     }
 
     #[test]
-    fn the_readme_lists_every_name() {
-        let readme = include_str!("../../README.md");
+    fn the_settings_page_lists_every_name() {
+        let page = include_str!("../../docs/SETTINGS.md");
         for binding in bindings() {
-            assert!(readme.contains(&format!("`{}`", binding.name)), "{} is missing", binding.name);
+            assert!(page.contains(&format!("`{}`", binding.name)), "{} is missing", binding.name);
         }
     }
 

@@ -154,7 +154,7 @@ For most work, no: the item says what is asked, what is left and what not to do.
 | Something for every session, such as "Always run the tests first" | `I`, then `session` |
 | Something about you, for every check and reply | `:remember` |
 | Rules of a project | `CLAUDE.md` in its folder, as always in Claude Code |
-| Another way to work for another job | [A profile](../README.md#profiles) with prompts of its own |
+| Another way to work for another job | [A profile](PROFILES.md) with prompts of its own |
 
 ## Where it is in the code
 

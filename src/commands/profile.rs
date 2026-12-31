@@ -225,8 +225,7 @@ fn share(paths: &Paths, folder: &Path) -> Result<()> {
         }
     }
     for prompt in Prompt::ALL.into_iter().filter(|prompt| !PRIVATE.contains(prompt)) {
-        let own = fs::read_to_string(prompt.file(paths)).unwrap_or_default();
-        if !own.trim().is_empty() && own != prompt.built_in() {
+        if let Some(own) = prompt.own_text(paths)? {
             files.push(prompt.file(&to));
             write(&files[files.len() - 1], &own)?;
         }

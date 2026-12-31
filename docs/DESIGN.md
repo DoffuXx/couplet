@@ -1,17 +1,10 @@
----
-title: Couplet
-tags: [clickup, slack, circleback, tui, tmux, claude]
-status: built
----
-
-# Couplet
+# Design
 
 A terminal inbox that reads Slack, ClickUp and Circleback, says what needs you, breaks it down, drafts the reply and
 opens each item as its own Claude Code session in tmux.
 
-!!! info "State"
-    Built, and tested with made-up data. It ran against the real `claude` binary with scripted answers. It has not
-    read a real Slack, ClickUp or Circleback account yet, because the machine it was built on isn't signed in to one.
+> **State:** Built, and tested with made-up data. It ran against the real `claude` binary with scripted answers. It has not
+> read a real Slack, ClickUp or Circleback account yet, because the machine it was built on isn't signed in to one.
 
 ## The idea in one minute
 
@@ -136,9 +129,8 @@ The webhook works like a doorbell. Couplet reads one line, `POST /<secret>`, and
 then read through the connector. That way a forged call can't put anything into the inbox. The worst it can do is
 start a check early, and `min_gap` and `max_per_day` limit that.
 
-!!! warning "No mention event"
-    ClickUp [webhooks](https://developer.clickup.com/docs/webhooks) cover comments and assignments. There is no "you
-    were mentioned" event. With a doorbell this doesn't matter, because the check looks for your mentions itself.
+> **No mention event:** ClickUp [webhooks](https://developer.clickup.com/docs/webhooks) cover comments and assignments. There is no "you
+> were mentioned" event. With a doorbell this doesn't matter, because the check looks for your mentions itself.
 
 Slack is left out here. It asks for an app of your own and a signed handshake, and that brings the keys back.
 

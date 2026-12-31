@@ -11,6 +11,7 @@ mod list;
 mod log;
 mod profile;
 mod sessions;
+mod setup;
 mod standup;
 
 use std::sync::atomic::Ordering;
@@ -31,7 +32,7 @@ pub use ask::{ask, asked};
 pub use brief::brief;
 pub use doctor::doctor;
 pub use hook::hook;
-pub use init::init;
+pub use init::{first_start, init};
 pub use list::{list, status};
 pub use log::{log, receipt};
 pub use profile::profile;

@@ -26,6 +26,8 @@ mod theme;
 mod undo;
 mod view;
 
+pub use editor::edit;
+
 use std::fs::File;
 use std::io::{IsTerminal, stdout};
 use std::sync::atomic::Ordering;

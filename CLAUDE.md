@@ -73,5 +73,5 @@ with `include_str!`, so rebuild after editing them. A new built-in connector or 
 in `connector/mod.rs` or `tui/theme.rs`.
 
 - `contrib/config.toml` is the file `couplet init` writes: a new setting goes there with its default.
-- Tests read the docs: every key action name must appear in `README.md` (`tui/keys.rs`), and the first two TOML
+- Tests read the docs: every key action name must appear in `docs/SETTINGS.md` (`tui/keys.rs`), and the first two TOML
   blocks of `docs/CONNECTORS.md` must parse as a connector.

@@ -82,7 +82,7 @@ finished = [
 # Where a session opens: "auto", "right", "below" or "window".
 open = "auto"
 
-# Keys of your own, next to the built-in ones. The README lists the names.
+# Keys of your own, next to the built-in ones. docs/SETTINGS.md lists the names.
 # [keys]
 # "ctrl+n" = "down"
 # "c" = "check"
@@ -93,7 +93,7 @@ open = "auto"
 # "Sam Rivera" = "purple"
 # "Checkout" = "yellow"
 
-# Lets ClickUp or Circleback ring a doorbell that starts a check. See the README.
+# Lets ClickUp or Circleback ring a doorbell that starts a check. See docs/DAILY.md.
 # [webhook]
 # listen = "127.0.0.1:8787"
 # secret = "make one with: openssl rand -hex 24"
