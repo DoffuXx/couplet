@@ -15,6 +15,7 @@ use super::dialog::{
 use super::keys::commands;
 use super::line_editor::LineEditor;
 use super::picks::skill_line;
+use super::reports::RecapKey;
 use super::screen;
 use super::settings::SettingsDialog;
 use super::undo::Undo;
@@ -111,6 +112,10 @@ impl App {
                 screen::copy(&standup_text(&self.workspace, None, true)?)?;
                 self.say("Copied, with links");
                 Ok(())
+            }
+            Dialog::Page { page: Page::Recap, .. } if let Some(does) = RecapKey::read(key) => {
+                self.dialog = Some(dialog);
+                self.turn_recap(does)
             }
             // Whoever watches a check may have seen enough.
             Dialog::Page { page: Page::Activity, .. } if key.code == KeyCode::Char('r') => {

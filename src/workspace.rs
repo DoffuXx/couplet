@@ -31,7 +31,7 @@ impl Workspace {
         let config = Config::load(&paths.config_file())?;
         create_private_dir(&paths.data_dir)?;
         let mut connectors = Connector::load_all(&config.check.sources, &paths.connectors_dir())?;
-        let store = Store::open(&paths.database())?;
+        let store = Store::open(&paths.database())?.with_journal(config.markdown_folder());
         use_server_names(&mut connectors, &store)?;
         let claude = Claude::new(config.claude.clone(), paths.clone());
         Ok(Self { paths, config, connectors, claude, store })
@@ -41,6 +41,7 @@ impl Workspace {
     pub fn for_thread(&self) -> Result<Self> {
         let mut connectors = self.connectors.clone();
         let store = Store::open(&self.paths.database())?;
+        let store = store.with_journal(self.config.markdown_folder());
         // Another check may have found one since.
         use_server_names(&mut connectors, &store)?;
         Ok(Self {

@@ -59,6 +59,8 @@ pub struct Config {
     pub send: bool,
     /// Desktop notifications.
     pub notify: bool,
+    /// A folder for one Markdown file for each item. Off when empty.
+    pub markdown: String,
     /// Keys of the person's own, and the names of what they do.
     pub keys: BTreeMap<String, String>,
     /// Colours that the person chose for people and topics. The others get one by their name.
@@ -282,6 +284,7 @@ impl Default for Config {
             tmux: TmuxConfig::default(),
             send: true,
             notify: true,
+            markdown: String::new(),
             keys: BTreeMap::new(),
             colors: BTreeMap::new(),
             webhook: None,
@@ -325,6 +328,11 @@ impl Default for CheckConfig {
 }
 
 impl Config {
+    /// Where the Markdown files go, when the person wants them.
+    pub fn markdown_folder(&self) -> Option<PathBuf> {
+        Some(self.markdown.trim()).filter(|it| !it.is_empty()).map(expand_home)
+    }
+
     /// The colour that the person chose for a name. `Sam` is enough for `Sam Rivera`.
     pub fn own_color(&self, name: &str) -> Option<Accent> {
         let is_named = |wanted: &str| {

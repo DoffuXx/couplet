@@ -10,6 +10,7 @@ use super::guard::Policy;
 use super::stream::{Cancel, Run, StreamEvent};
 use crate::connector::Connector;
 use crate::error::{Error, Result};
+use crate::inbox::RunKind;
 use crate::paths::create_private_dir;
 
 /// The tool that Claude Code offers for an answer with a schema.
@@ -17,6 +18,8 @@ const ANSWER_TOOL: &str = "StructuredOutput";
 
 /// What to read, and in which form to answer.
 pub(super) struct Reading<'a> {
+    /// What it is for, for the page about usage.
+    pub kind: RunKind,
     /// The apps. Only their read tools can be called.
     pub connectors: Vec<&'a Connector>,
     /// The system prompt.
@@ -70,6 +73,7 @@ impl Claude {
         let policy_file = Policy::Read { tools, tally: tally.clone() }.save(&folder)?;
 
         let run = Run {
+            kind: reading.kind,
             guard: Some(policy_file.command()?),
             prompt: reading.prompt,
             args: [

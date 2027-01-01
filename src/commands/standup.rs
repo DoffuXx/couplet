@@ -4,9 +4,10 @@ use std::fmt::Write as _;
 use std::io::{self, Write as _};
 
 use jiff::civil::Weekday;
-use jiff::{Timestamp, ToSpan, ZonedDateTime};
+use jiff::{ToSpan, ZonedDateTime};
 
 use crate::cli::StandupArgs;
+use crate::clock;
 use crate::engine::items_of_now;
 use crate::error::Result;
 use crate::inbox::{Item, LogEntry, LogKind, PullState, State, Urgency};
@@ -25,11 +26,8 @@ pub fn standup(workspace: &Workspace, args: &StandupArgs) -> Result<()> {
 pub fn standup_text(workspace: &Workspace, days: Option<u16>, has_links: bool) -> Result<String> {
     let now = ZonedDateTime::now();
     let days = days.unwrap_or_else(|| days_back(now.date().weekday()));
-    let since = now
-        .date()
-        .saturating_sub(i64::from(days).days())
-        .to_zoned_datetime(now.time_zone().clone())
-        .map_or(Timestamp::UNIX_EPOCH, |midnight| midnight.timestamp());
+    let first = now.date().saturating_sub(i64::from(days).days());
+    let since = clock::start_of(first, now.time_zone());
     let log = workspace.store.log_since(since)?;
     let text = render(&log, &items_of_now(workspace)?, has_links);
     Ok(if text.is_empty() { "Nothing to tell yet\n".into() } else { text })
@@ -55,6 +53,8 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
             LogKind::Replied => "replied",
             LogKind::Session => "worked on it",
             LogKind::Merged => "merged",
+            // Nothing that the person did.
+            LogKind::Arrived => continue,
         };
         match worked.iter_mut().find(|(known, _)| known.item_id == entry.item_id) {
             Some((_, kinds)) if kinds.contains(&what) => {}
@@ -142,6 +142,8 @@ fn label(reference: &str, title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
+
     use super::*;
     use crate::inbox::Kind;
 

@@ -8,6 +8,7 @@ use super::reading::Reading;
 use super::stream::Cancel;
 use crate::connector::Connector;
 use crate::error::{Error, Result};
+use crate::inbox::RunKind;
 
 /// Steps it may take. Loading the tools takes one or two.
 const MAX_TURNS: &str = "12";
@@ -29,6 +30,7 @@ impl Claude {
             "required": ["file"],
         });
         let reading = Reading {
+            kind: RunKind::Other,
             connectors: vec![&connector],
             system: concat!(
                 include_str!("../../prompts/new-app.md"),

@@ -8,6 +8,7 @@ use crate::claude::Claude;
 use crate::config::{Config, IconSet};
 use crate::connector::Connector;
 use crate::error::Result;
+use crate::inbox::Journal;
 use crate::paths::Paths;
 use crate::process::{find_program, output_within};
 use crate::tui;
@@ -40,6 +41,7 @@ pub fn doctor(paths: Paths) -> Result<ExitCode> {
     if !workspace.config.send {
         diagnoses.push(Diagnosis::Optional("Sending replies is off, as the settings say".into()));
     }
+    diagnoses.extend(markdown(&workspace.config));
     diagnoses.extend(secret(&workspace));
     diagnoses.extend(broken_items(&workspace)?);
     diagnoses.extend(projects(&workspace.config));
@@ -132,6 +134,19 @@ fn look(workspace: &Workspace) -> Diagnosis {
         )),
         IconSet::Plain => Diagnosis::Good("Icons are plain signs, as the settings say".into()),
     }
+}
+
+/// The Markdown files are written in the background, so a folder that refuses them would only
+/// show here.
+fn markdown(config: &Config) -> Option<Diagnosis> {
+    let folder = config.markdown_folder()?;
+    let shown = folder.display().to_string();
+    Some(match Journal::new(folder).test() {
+        Ok(()) => Diagnosis::Good(format!("Each task has a Markdown file in {shown}")),
+        Err(error) => {
+            Diagnosis::Broken(format!("No Markdown file can be written to {shown}: {error}"))
+        }
+    })
 }
 
 /// Whoever can read the secret of the doorbell can ring it.

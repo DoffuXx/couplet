@@ -271,7 +271,11 @@ fn tool_answer(id: &str, is_allowed: bool) -> Value {
 fn finish(answer: &Value) -> Result<()> {
     emit(&json!({
         "type": "result", "subtype": "success", "is_error": false, "result": "",
-        "structured_output": answer, "total_cost_usd": 0.0,
+        "structured_output": answer, "total_cost_usd": 0.02,
+        "usage": {
+            "input_tokens": 900, "output_tokens": 1_100,
+            "cache_creation_input_tokens": 9_000, "cache_read_input_tokens": 52_000,
+        },
     }))
 }
 

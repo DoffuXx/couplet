@@ -79,6 +79,7 @@ model: it takes from half a minute to a few minutes, and it uses your Claude lim
 
 - uses the small `haiku` model for checks: one run for what is new in all apps, and a short one for older items,
 - stops a check at about 0.50 dollars by Claude Code's estimate, and each run after five minutes,
-- shows the checks of the last day and week when you press `i`.
+- shows the checks of the last day and week when you press `i`, and [every token](LOOKBACK.md#what-claude-used) when you
+  press `U`.
 
 On a Claude plan the estimate is not a bill. It shows how much of your limits a check takes.

@@ -114,8 +114,11 @@ impl App {
 
     pub(super) fn handle_tabs(&mut self, mut dialog: TabsDialog, key: KeyEvent) -> Result<()> {
         let new = self.own_tabs.len() + 1;
+        // Another window can have removed a tab since.
+        dialog.choice = dialog.choice.min(new);
         let own = dialog.choice.checked_sub(1).filter(|index| *index < self.own_tabs.len());
         match key.code {
+            KeyCode::Char('n') => return self.ask_new_tab(),
             KeyCode::Char('e') if let Some(index) = own => {
                 let name = self.own_tabs[index].name.clone();
                 self.ask(Purpose::RenameTab(index), &name);
@@ -125,7 +128,7 @@ impl App {
                 let name = self.own_tabs[index].name.clone();
                 self.change_tabs(|tabs| drop(tabs.remove(index)))?;
                 self.say(format!("{name} is gone. Its tasks are in the inbox. u undoes it"));
-                dialog.choice = index;
+                return Ok(());
             }
             KeyCode::Char(side @ ('<' | '>')) if let Some(index) = own => {
                 let to = if side == '<' { index.checked_sub(1) } else { Some(index + 1) };
@@ -188,13 +191,14 @@ impl App {
     /// Makes a tab, and puts the chosen items into it.
     pub(super) fn new_tab(&mut self, name: &str) -> Result<()> {
         let name = self.tab_name(name, None)?;
-        self.change_tabs(|tabs| tabs.push(OwnTab { name, items: Vec::new() }))?;
-        // One `u` takes back both.
-        let before = self.undo.pop();
-        let result = self.move_to_tab(Some(self.own_tabs.len() - 1));
-        self.undo.pop_if(|undo| matches!(undo, Undo::Tabs(_)));
-        self.undo.extend(before);
-        result
+        let (before, steps) = (self.own_tabs.clone(), self.undo.len());
+        self.own_tabs.push(OwnTab { name, items: Vec::new() });
+        self.save_tabs()?;
+        self.move_to_tab(Some(self.own_tabs.len() - 1))?;
+        // One `u` takes back the tab and what went into it.
+        self.undo.truncate(steps);
+        self.remember(Undo::Tabs(before));
+        Ok(())
     }
 
     pub(super) fn rename_tab(&mut self, index: usize, name: &str) -> Result<()> {

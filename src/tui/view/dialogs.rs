@@ -165,6 +165,8 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         Page::Brief => ("Your day", pages::brief(app, room)),
         Page::Style => ("This is how you write", pages::style(app, room)),
         Page::Standup => ("What you did and what is next", pages::standup(app, room)),
+        Page::Recap => ("Your month", pages::recap(app, room)),
+        Page::Usage => ("What Claude used", pages::usage(app, room)),
         Page::Sent => ("Replies that were posted", pages::sent(app, room)),
         Page::Privacy => ("What leaves this machine", pages::privacy(app, room)),
         Page::Prompt => ("What Claude gets, word for word", pages::prompt(app, room)),
@@ -179,6 +181,9 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
     }
     if page == Page::Standup {
         hints.insert(0, ("y", "copy it with links"));
+    }
+    if page == Page::Recap {
+        hints.splice(0..0, [("h l", "another month"), ("y", "copy it")]);
     }
     if page == Page::Help {
         hints.push(("/", "find a command"));
@@ -263,6 +268,10 @@ fn settings(app: &App, dialog: &SettingsDialog, width: usize, height: usize) -> 
         (_, true) => "of the terminal",
         (_, false) => "of the theme",
     };
+    let markdown = match dialog.markdown.as_str() {
+        "" => "off".into(),
+        folder => format!("one for each task, in {folder}"),
+    };
     let theme_name = format!("{name}  ({number} of {})", dialog.themes.len());
     let pinned = SettingsField::ALL
         .into_iter()
@@ -274,6 +283,7 @@ fn settings(app: &App, dialog: &SettingsDialog, width: usize, height: usize) -> 
                 SettingsField::OpenIn => ("Sessions open in", dialog.open_in.label()),
                 SettingsField::Mode => ("New sessions", dialog.mode.label()),
                 SettingsField::Notify => ("Notifications", on_off(dialog.notify)),
+                SettingsField::Markdown => ("Markdown files", markdown.as_str()),
             };
             choice(theme, field == dialog.field, name, value)
         })
@@ -409,7 +419,7 @@ fn tabs(app: &App, dialog: &TabsDialog, width: usize) -> Sheet {
         })
         .collect();
     lines.push(option(app.theme, lines.len(), dialog.choice, "New tab…"));
-    let mut hints = vec![("Enter", does)];
+    let mut hints = vec![("Enter", does), ("n", "new tab")];
     if (1..=app.own_tabs.len()).contains(&dialog.choice) {
         hints.extend([("e", "rename"), ("< >", "move the tab"), ("d", "remove")]);
     }

@@ -5,8 +5,8 @@ use ratatui::text::{Line, Span};
 use super::{spinner, wrap};
 use crate::claude::{Prompt, brief, prompt_text};
 use crate::clock;
-use crate::commands;
-use crate::connector::{Connector, ReadTool};
+use crate::commands::{self, UsageLine};
+use crate::connector::{Accent, Connector, ReadTool};
 use crate::inbox::SessionStatus;
 use crate::text::clip;
 use crate::text::join_words;
@@ -165,6 +165,64 @@ pub fn standup(app: &App, width: usize) -> Vec<Line<'static>> {
     text.lines().flat_map(line).collect()
 }
 
+/// A month, as `couplet recap` prints it, without the signs of Markdown.
+pub fn recap(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let Some(text) = &app.recap else { return vec![counting(app)] };
+    let line = |line: &str| {
+        let bold = line.strip_prefix("**").and_then(|it| it.strip_suffix("**"));
+        if let Some(month) = line.strip_prefix("# ") {
+            return vec![Line::styled(month.to_owned(), theme.strong())];
+        }
+        match line.strip_prefix("## ") {
+            Some(title) => {
+                vec![Line::default(), Line::styled(title.to_owned(), theme.section())]
+            }
+            None if let Some(topic) = bold => {
+                vec![Line::styled(topic.to_owned(), app.name_style(topic))]
+            }
+            None => match line.strip_prefix("- ") {
+                Some(fact) => wrap(&fact.replace("**", ""), width, vec!["· ".into()], theme.text()),
+                None => wrap(line, width, Vec::new(), theme.text()),
+            },
+        }
+    };
+    text.lines().flat_map(line).collect()
+}
+
+/// The tokens of the last days, as `couplet usage` prints them. The bars say with their colours
+/// what for.
+pub fn usage(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    let Some(report) = &app.usage_report else { return vec![counting(app)] };
+    let lines = report.lines(width).into_iter().flat_map(|line| match line {
+        UsageLine::Text(text) => wrap(&text, width, Vec::new(), theme.text()),
+        UsageLine::Title(title) => {
+            vec![Line::default(), Line::styled(title, theme.section())]
+        }
+        UsageLine::Bar(name, pieces, words) => {
+            let mut spans = vec![Span::styled(format!("  {name:<11}"), theme.muted())];
+            spans.extend(pieces.into_iter().map(|(part, columns)| {
+                Span::styled("█".repeat(columns), theme.tag(PART_COLORS[part]))
+            }));
+            spans.push(Span::styled(format!(" {words}"), theme.text()));
+            vec![Line::from(spans)]
+        }
+    });
+    lines.collect()
+}
+
+/// The colours of [`USAGE_PARTS`](commands::USAGE_PARTS) in the bars.
+const PART_COLORS: [Accent; commands::USAGE_PARTS.len()] =
+    [Accent::Blue, Accent::Green, Accent::Yellow, Accent::Gray, Accent::Purple];
+
+fn counting(app: &App) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{} ", spinner()), app.theme.accent()),
+        Span::styled("Counting", app.theme.muted()),
+    ])
+}
+
 /// Replies that the page shows.
 const MAX_SENT: usize = 100;
 
@@ -267,6 +325,10 @@ pub fn privacy(app: &App, width: usize) -> Vec<Line<'static>> {
                 "Your prompts, and what you told Claude about you: {}",
                 app.workspace.paths.prompts_dir().display()
             ),
+            match app.workspace.config.markdown_folder() {
+                Some(folder) => format!("A Markdown file for each task: {}", folder.display()),
+                None => "No Markdown files. They are off in the settings".into(),
+            },
             "Only your user can open it. It is not encrypted, so an encrypted disk helps".into(),
             "`:forget` deletes one item. Its Claude session stays in Claude Code".into(),
             "There is no server of Couplet and there are no statistics".into(),

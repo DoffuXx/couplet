@@ -115,9 +115,7 @@ impl App {
             ItemAction::Send => self.confirm_send(&item)?,
             ItemAction::Edit => self.edit(&item),
             ItemAction::Wish => self.ask_wish(&item),
-            ItemAction::CopyDraft => {
-                self.copy(item.draft.as_ref().map(|draft| draft.text.as_str()), "reply")?;
-            }
+            ItemAction::CopyDraft => self.copy(item.draft.as_ref().map(|it| &*it.text), "reply")?,
             ItemAction::Finish => self.finish_chosen()?,
             ItemAction::Forget => self.ask_forget(&item),
             ItemAction::Snooze => {

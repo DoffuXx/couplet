@@ -50,6 +50,8 @@ pub enum Action {
     LearnStyle,
     Remember,
     Standup,
+    Recap,
+    Usage,
     Sent,
     Privacy,
     Quit,
@@ -271,6 +273,8 @@ pub const GROUPS: [Group; 5] = [
             bind("remember", &[], "", Action::Remember, "Tell Claude something about you, for every check and reply"),
             bind("learn-style", &[], "", Action::LearnStyle, "Let Claude look at how you write, so that replies sound like you"),
             bind("standup", &[], "", Action::Standup, "What you did and what is next, to paste for your team"),
+            bind("recap", &[], "", Action::Recap, "Your month in one page: what you finished, for whom, and what it took"),
+            bind("usage", &[Char('U')], "U", Action::Usage, "How many tokens Claude used, by day and by what it was for"),
             bind("sent", &[], "", Action::Sent, "Every reply that was posted from here, word for word"),
             bind("privacy", &[], "", Action::Privacy, "What leaves this machine, and what stays"),
             bind("commands", &[Char(':'), Ctrl('p')], ": ^p", Action::Commands, "Find a command by its words, and run it"),
@@ -281,7 +285,7 @@ pub const GROUPS: [Group; 5] = [
 ];
 
 /// Other words that people type for a command.
-const ALSO: [(&str, &str); 23] = [
+const ALSO: [(&str, &str); 27] = [
     ("by-topic", "group similar category"),
     ("skill", "slash command run"),
     ("prompt", "context instructions send message"),
@@ -305,6 +309,10 @@ const ALSO: [(&str, &str); 23] = [
     ("forget", "remove erase privacy"),
     ("sent", "history posted log"),
     ("standup", "report daily summary end of day"),
+    ("recap", "month monthly report summary history"),
+    ("usage", "tokens cost money graph chart spend"),
+    ("tabs", "new tab name rename group list project"),
+    ("prompts", "system prompt instructions"),
 ];
 
 fn bindings() -> impl Iterator<Item = &'static Binding> {

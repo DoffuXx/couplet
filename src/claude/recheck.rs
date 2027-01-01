@@ -14,7 +14,7 @@ use super::reading::{Reading, tools_of};
 use super::stream::Cancel;
 use crate::connector::Connector;
 use crate::error::Result;
-use crate::inbox::Item;
+use crate::inbox::{Item, RunKind};
 
 const SCHEMA: &str = include_str!("../../prompts/recheck.schema.json");
 
@@ -69,6 +69,7 @@ impl Claude {
         let total = request.items.len();
         let system = prompts::system(&self.paths, &[Prompt::Recheck, Prompt::Finished])?;
         let reading = Reading {
+            kind: RunKind::Check,
             connectors: request.connectors.clone(),
             system: &system,
             prompt: prompt(request)?,

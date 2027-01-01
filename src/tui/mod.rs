@@ -18,6 +18,7 @@ mod navigation;
 mod picks;
 mod questions;
 mod replies;
+mod reports;
 mod resume;
 mod rows;
 mod screen;
@@ -75,6 +76,7 @@ pub fn run(workspace: Workspace, start: &Start, is_popup: bool) -> Result<()> {
     let is_ending = end_signals_on_screen()?;
     let (reports, new_reports) = mpsc::channel();
     let (events, new_events) = mpsc::channel();
+    workspace.store.start_journal()?;
     let mut app = App::new(workspace, reports, events, is_popup)?;
     // Before the screen opens, so a name that fits nothing is told in the shell.
     app.start_at(start)?;

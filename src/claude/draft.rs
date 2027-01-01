@@ -6,7 +6,7 @@ use super::prompts::{self, Prompt};
 use super::stream::{Cancel, Run};
 use super::{Claude, brief};
 use crate::error::{Error, Result};
-use crate::inbox::Item;
+use crate::inbox::{Item, RunKind};
 use crate::text;
 
 impl Claude {
@@ -26,7 +26,7 @@ impl Claude {
             brief::render(item),
             reader(item)
         );
-        self.write(&system, prompt, &schema, cancel)?["reply"]
+        self.write(RunKind::Reply, &system, prompt, &schema, cancel)?["reply"]
             .as_str()
             .map(text::sanitize)
             .filter(|reply| !reply.is_empty())
@@ -36,6 +36,7 @@ impl Claude {
     /// One run that has no tools at all. It gets text and gives an answer in this form.
     pub(super) fn write(
         &self,
+        kind: RunKind,
         system: &str,
         prompt: String,
         schema: &Value,
@@ -43,6 +44,7 @@ impl Claude {
     ) -> Result<Value> {
         self.version()?;
         let run = Run {
+            kind,
             guard: None,
             prompt,
             args: [

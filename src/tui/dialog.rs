@@ -105,6 +105,10 @@ pub enum Page {
     Style,
     /// What was done and what is next, to paste somewhere.
     Standup,
+    /// A month in one page.
+    Recap,
+    /// How many tokens Claude used.
+    Usage,
     /// Every reply that was posted.
     Sent,
     /// What leaves this machine, and what stays.

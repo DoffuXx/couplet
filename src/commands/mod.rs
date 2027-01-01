@@ -10,8 +10,11 @@ mod init;
 mod list;
 mod log;
 mod profile;
+mod recap;
+mod schedule;
 mod sessions;
 mod standup;
+mod usage;
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -35,8 +38,13 @@ pub use init::{first_start, init};
 pub use list::{list, status};
 pub use log::{log, receipt};
 pub use profile::profile;
+pub use recap::{recap, recap_text, this_month};
+pub use schedule::{run_morning, schedule};
 pub use sessions::{done, forget, next, prepare, prompt, tell, tidy};
 pub use standup::{standup, standup_text};
+pub use usage::{
+    DAYS as USAGE_DAYS, PARTS as USAGE_PARTS, UsageLine, UsageReport, usage, usage_report,
+};
 
 /// Time between two looks at a request to end.
 const LOOK_EVERY: Duration = Duration::from_millis(200);

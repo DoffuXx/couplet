@@ -5,6 +5,7 @@ use super::guard::Policy;
 use super::stream::{Cancel, Run, StreamEvent};
 use crate::connector::{Connector, OutgoingReply};
 use crate::error::{Error, Result};
+use crate::inbox::RunKind;
 use crate::paths::create_private_dir;
 
 const PROMPT: &str = "Post the reply that the user approved. Call the tool below once with \
@@ -29,6 +30,7 @@ impl Claude {
         let policy_file = policy.save(&folder)?;
 
         let run = Run {
+            kind: RunKind::Reply,
             guard: Some(policy_file.command()?),
             prompt: format!(
                 "{PROMPT}\nTool: {tool}\nArguments: {}\n",

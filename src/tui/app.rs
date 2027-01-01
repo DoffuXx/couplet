@@ -5,6 +5,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::Style;
 
@@ -20,6 +21,7 @@ use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
 use crate::claude::{Cancel, Doing, ListedSession, Prompt, Skill};
 use crate::clock;
+use crate::commands::{UsageReport, this_month};
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
 use crate::engine::{CheckReport, Engine, News, Trigger, items_of_now};
@@ -288,6 +290,11 @@ pub struct App {
     pub(super) is_popup: bool,
     /// The last question about the inbox.
     pub asked: Option<Asked>,
+    /// The page about usage, once it is counted.
+    pub(super) usage_report: Option<UsageReport>,
+    /// The month of the recap, by its first day, and its text once it is there.
+    pub(super) recap_of: Date,
+    pub(super) recap: Option<String>,
     /// How the person writes, as Claude described it. It is not kept yet.
     pub style: Option<Vec<String>>,
     pub is_learning_style: bool,
@@ -383,6 +390,9 @@ impl App {
             sizes: Sizes::default(),
             is_popup,
             asked: None,
+            usage_report: None,
+            recap_of: this_month(),
+            recap: None,
             style: None,
             is_learning_style: false,
             skills: None,
@@ -788,6 +798,8 @@ impl App {
             Action::LearnStyle => self.ask_learn_style(),
             Action::Brief => self.show_brief()?,
             Action::Remember => self.ask(Purpose::Remember, ""),
+            Action::Usage => return self.open_usage(),
+            Action::Recap => return self.open_recap(this_month()),
             Action::Standup => self.dialog = Some(Dialog::Page { page: Page::Standup, scroll: 0 }),
             Action::Sent => {
                 self.dialog = Some(Dialog::Page { page: Page::Sent, scroll: Page::END });
@@ -849,6 +861,7 @@ impl App {
                 self.finish_draft(item_id, &wish, newest, result)
             }
             JobReport::Answered { asked_at, result } => self.finish_answer(asked_at, result),
+            JobReport::Counted(result) => self.finish_counting(result),
             JobReport::Learned(result) => self.finish_style(result),
             JobReport::Prepared { item_id, result } => {
                 self.busy.remove(&item_id);

@@ -180,7 +180,7 @@ impl<'a> Page<'a> {
             self.text(&state, vec![mark], theme.text());
         }
         let here = item.arrived_at.map(|at| clock::exact(at, &self.app.now));
-        let here = here.map(|at| format!("Here since {at}"));
+        let here = here.map(|at| format!("Found {at}"));
         let seen = item.seen_at.filter(|_| !item.is_done()).zip(source);
         let seen = seen.map(|(at, source)| {
             format!("Checked {}, still open in {}", self.when(at), source.label)
@@ -364,14 +364,21 @@ impl<'a> Page<'a> {
         } else {
             (message.from.as_str(), self.app.name_style(&message.from))
         };
-        let mut spans = vec![
-            Span::styled(who.to_owned(), style),
-            Span::styled(format!("  {}", self.when(message.at)), theme.faint()),
-        ];
-        if message.asks_me {
-            spans.push(Span::styled("  asks you", theme.accent()));
+        let heading = |when: String| {
+            let mut spans = vec![
+                Span::styled(who.to_owned(), style),
+                Span::styled(format!("  {when}"), theme.faint()),
+            ];
+            if message.asks_me {
+                spans.push(Span::styled("  asks you", theme.accent()));
+            }
+            Line::from(spans)
+        };
+        let mut line = heading(self.when(message.at));
+        if line.width() > self.width {
+            line = heading(clock::ago(message.at, self.app.now.timestamp()));
         }
-        self.lines.push(Line::from(spans));
+        self.lines.push(line);
         self.text(&message.text, vec!["  ".into()], theme.text());
     }
 

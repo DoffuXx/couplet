@@ -83,6 +83,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Changelog) => std::io::stdout().write_all(CHANGE_LOG.as_bytes())?,
         Some(Command::Init) => commands::init(&Paths::discover()?)?,
         Some(Command::Doctor) => return commands::doctor(Paths::discover()?),
+        Some(Command::Schedule(args)) => commands::schedule(&Paths::discover()?, &args)?,
         Some(Command::Profile { action }) => commands::profile(action.as_ref())?,
         command => {
             let paths = Paths::discover()?;
@@ -102,6 +103,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Some(Command::Status) => commands::status(&workspace)?,
                 Some(Command::Ask { question }) => commands::ask(&workspace, &question.join(" "))?,
                 Some(Command::Brief) => commands::brief(&workspace)?,
+                Some(Command::Morning) => commands::run_morning(&workspace)?,
+                Some(Command::Recap(args)) => commands::recap(&workspace, &args)?,
+                Some(Command::Usage(args)) => commands::usage(&workspace, &args)?,
                 Some(Command::Standup(args)) => commands::standup(&workspace, &args)?,
                 Some(Command::Log(args)) => commands::log(&workspace, &args)?,
                 Some(Command::Next) => commands::next(&workspace)?,

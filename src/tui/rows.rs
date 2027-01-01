@@ -311,7 +311,7 @@ mod tests {
         let now = jiff::Timestamp::UNIX_EPOCH.to_zoned_datetime(jiff::tz::TimeZone::UTC);
         let items: Vec<_> = (1..=4)
             .map(|id| {
-                let mut item = Item::new("a", &id.to_string(), "x", Kind::Mention, now.timestamp());
+                let mut item = Item::new("a", id.to_string(), "x", Kind::Mention, now.timestamp());
                 (item.id, item.needs_me) = (id, true);
                 item
             })

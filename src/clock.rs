@@ -1,6 +1,7 @@
 //! Ages, snooze times and clock ranges.
 
 use jiff::civil::{Date, Time, Weekday};
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 
 /// Shortest readable age: `now`, `5m`, `3h`, `2d`, `4w`.
@@ -38,11 +39,19 @@ pub fn moment(at: Timestamp, now: &ZonedDateTime) -> String {
     local.strftime(format).to_string()
 }
 
-/// A moment as a date and a time, whatever day it is: `Jan 5 09:00`, or `Dec 30 2026 09:00`.
+/// A moment as a date and a time, whatever day it is: `Jan 5 09:00`. The year is there when it
+/// could be another one than the last.
 pub fn exact(at: Timestamp, now: &ZonedDateTime) -> String {
     let local = at.to_zoned_datetime(now.time_zone().clone());
-    let format = if local.year() == now.year() { "%b %-d %H:%M" } else { "%b %-d %Y %H:%M" };
+    let is_near = now.timestamp().duration_since(at).abs() < SignedDuration::from_hours(24 * 300);
+    let format = if is_near { "%b %-d %H:%M" } else { "%b %-d %Y %H:%M" };
     local.strftime(format).to_string()
+}
+
+/// When a day starts here.
+pub fn start_of(day: Date, zone: &TimeZone) -> Timestamp {
+    day.to_zoned_datetime(zone.clone())
+        .map_or(Timestamp::UNIX_EPOCH, |midnight| midnight.timestamp())
 }
 
 /// The choices in the snooze dialog.
@@ -339,6 +348,14 @@ mod tests {
             ["now", "59m", "1h", "1d", "2w"]
         );
         assert_eq!(age(now + SignedDuration::from_mins(5), now), "now", "clocks can disagree");
+    }
+
+    #[test]
+    fn a_date_has_its_year_only_when_it_could_be_another_one() {
+        let now = at("2027-01-01T12:00[UTC]");
+        let date = |text: &str| exact(at(text).timestamp(), &now);
+        assert_eq!(date("2026-12-30T09:05[UTC]"), "Dec 30 09:05");
+        assert_eq!(date("2026-01-30T09:05[UTC]"), "Jan 30 2026 09:05");
     }
 
     const MORNING: Time = Time::constant(9, 0, 0, 0);
