@@ -127,7 +127,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect, is_tall: bool) {
 
 /// Moves the window only as far as the selection needs. The line above the selection
 /// comes along, because it can be the section title.
-fn keep_visible(offset: usize, (start, end): (usize, usize), height: usize, total: usize) -> usize {
+pub(super) fn keep_visible(
+    offset: usize,
+    (start, end): (usize, usize),
+    height: usize,
+    total: usize,
+) -> usize {
     offset
         .min(start.saturating_sub(1))
         .max(end.saturating_sub(height))
@@ -298,7 +303,7 @@ fn bar(theme: Theme, is_selected: bool, side: Side) -> Span<'static> {
 }
 
 /// Lets the background of the selection reach the edge.
-fn fill(line: &mut Line<'static>, width: usize) {
+pub(super) fn fill(line: &mut Line<'static>, width: usize) {
     let missing = width.saturating_sub(line.width());
     if missing > 0 {
         line.push_span(" ".repeat(missing));

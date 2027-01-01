@@ -98,9 +98,9 @@ fn connection(
 ) -> Diagnosis {
     let label = &connector.label;
     let Some((name, state)) = connector.find_server(servers) else {
+        let how = connector.how_to_connect(&workspace.claude.folder_servers());
         return Diagnosis::Broken(format!(
-            "{label} is not connected. Connect it at claude.ai/customize/connectors, or press I \
-             in the inbox to turn it off"
+            "{label}: {how}. Or press I in the inbox to turn it off"
         ));
     };
     if !connector.is_known_as(name)

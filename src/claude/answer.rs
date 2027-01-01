@@ -108,10 +108,7 @@ pub(super) fn health(
     let told = told.iter().find(|source| source.name == connector.name);
     let label = &connector.label;
     let problem = match (server, told) {
-        (None, _) => Some(format!(
-            "No server \"{}\". Add it at claude.ai/customize/connectors",
-            connector.server
-        )),
+        (None, _) => Some(format!("{label} is not connected. `couplet doctor` says what to do")),
         // The tools were asked for under a name that is not there, so nothing was read.
         (Some((name, _)), _) if !connector.is_known_as(name) => {
             Some(format!("{label} is called \"{name}\" in your Claude Code. Press r to read it"))

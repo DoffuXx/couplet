@@ -1,5 +1,21 @@
 # Change log
 
+## 0.4.1
+
+### Changed
+
+- `couplet init` has the whole screen: a list that you move through with the arrow keys, `Space` to turn an app on or
+  off, and next to it what the app may do. Nothing changes before you finish.
+- Whoever leaves the first setup is asked again at the next start.
+
+### Fixed
+
+- `couplet init` and `couplet doctor` wait a minute for Claude Code to list its servers, and no longer ten seconds. When
+  there is no answer, they don't call your apps "not connected" any more.
+- The bottom line doesn't show the last problem of an app that is off.
+- A server that `claude mcp add` made for one folder is not called connected, because checks can't use it. `couplet init`
+  and `couplet doctor` say how to add it for all folders.
+
 ## 0.4.0
 
 Couplet for other people's work, not only for whoever uses ClickUp, Slack and Circleback.

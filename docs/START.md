@@ -16,7 +16,7 @@ You need:
 - Linux or macOS
 - Claude Code 2.1.295 or newer, signed in with your Claude account
 - At least one work app connected to Claude, at [claude.ai/customize/connectors](https://claude.ai/customize/connectors)
-  or with `claude mcp add`
+  or with `claude mcp add --scope user`. Without `--scope user`, a server works in one folder only, and Couplet can't see it
 - tmux, if sessions should open next to the inbox. Without it they open in the same terminal
 - A [Nerd Font](https://www.nerdfonts.com) in your terminal for the icons. Without one, choose plain signs with `,`
 - Optional: `gh` for the state of pull requests, `notify-send` for notifications
@@ -42,13 +42,22 @@ couplet           # asks two questions on the first start, then opens the inbox.
 couplet doctor    # says what is missing
 ```
 
-The two questions are:
+![The setup: choosing apps, and the prompts](images/init.gif)
 
-1. **Which apps should Couplet read?** The ones that Claude is connected to are marked already. `?` and a number shows the
-   tools that an app may read with, and the one that may post. For an app that Couplet doesn't know, Claude writes the file.
+1. **Which apps should Couplet read?** The ones that Claude is connected to are marked already. Next to the list stands
+   what an app may read with, and what may post. For an app that Couplet doesn't know, Claude writes the file.
 2. **What should Claude be told?** Keep the [built-in prompts](ABOUT.md#your-own-prompts), or open one in your editor.
 
-`Enter` keeps what is suggested. `couplet init` asks both again, whenever you like.
+| Key | What it does |
+| --- | --- |
+| `↑` `↓` | Move, as `k` and `j` do |
+| `Space` | Turn an app on or off |
+| `Enter` | Go on, or open the prompt |
+| `J` `K` | Scroll the right side |
+| `Esc` | Go back, or leave. The apps stay as they were |
+
+`couplet init` opens it again, whenever you like. Claude Code connects to each of your servers before it says which ones
+there are. That can take a minute, and you can choose in the meantime.
 
 The first check looks three days back. `couplet doctor` uses no model, so run it as often as you like.
 
