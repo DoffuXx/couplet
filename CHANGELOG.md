@@ -7,7 +7,6 @@
 - `couplet init` has the whole screen: a list that you move through with the arrow keys, `Space` to turn an app on or
   off, and next to it what the app may do. Nothing changes before you finish.
 - Whoever leaves the first setup is asked again at the next start.
-- `couplet logs` is the same as `couplet log`.
 
 ### Fixed
 

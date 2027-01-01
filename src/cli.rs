@@ -115,7 +115,6 @@ pub enum Command {
     /// Print what you did, what waits and what is next
     Standup(StandupArgs),
     /// Print what Claude did for the inbox, step by step
-    #[command(visible_alias = "logs")]
     Log(LogArgs),
     /// Go to the next Claude session that waits for you. Made for a tmux key
     Next,
