@@ -6,13 +6,16 @@ mod dialogs;
 mod footer;
 mod list;
 mod pages;
+mod setup;
 
 use jiff::SignedDuration;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::app::{App, Side, Tab};
@@ -20,6 +23,7 @@ use super::icons;
 use super::theme::Theme;
 use crate::clock;
 use crate::text::{clip, for_screen};
+pub use setup::draw as draw_setup;
 
 /// Columns from which list and details fit side by side.
 const SPLIT_FROM: u16 = 100;
@@ -184,6 +188,23 @@ fn draw_more(frame: &mut Frame<'_>, theme: Theme, area: Rect, hidden: usize, wha
     // The line below it can leave its style behind.
     frame.render_widget(Clear, line);
     frame.render_widget(Line::styled(format!("↓ {} more {what}", hidden + 1), theme.faint()), line);
+}
+
+/// A thin bar on the right edge of a list that is longer than its area.
+fn draw_bar(frame: &mut Frame<'_>, theme: Theme, area: Rect, offset: usize, total: usize) {
+    let height = usize::from(area.height);
+    if total <= height {
+        return;
+    }
+    let mut state = ScrollbarState::new(total - height).position(offset);
+    let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .track_symbol(Some("│"))
+        .track_style(theme.rule())
+        .thumb_symbol("┃")
+        .thumb_style(theme.accent());
+    frame.render_stateful_widget(bar, area, &mut state);
 }
 
 /// Text on the left and on the right of one line. The right side goes first when there

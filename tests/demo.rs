@@ -958,17 +958,25 @@ fn the_first_start_asks_for_apps_and_prompts() {
     let start = ["respawn-window", "-k", "-t", "demo:0", &start];
     terminal.tmux(&start);
 
-    terminal.sees("1 of 2. Which apps should Couplet read?");
+    terminal.sees("Which apps should Couplet read?");
+    // Whoever leaves is asked again, and nothing was written.
+    terminal.press(&["Escape"]);
+    terminal.ends();
+    assert!(!home.join("config.toml").exists());
+
+    terminal.tmux(&start);
     terminal.sees("[x] Slack");
-    terminal.press(&["?", "2", "Enter"]);
+    terminal.press(&["Down"]);
     terminal.sees("posts with slack_send_message, each time after you agree");
-    terminal.press(&["3", "Enter"]);
+    terminal.press(&["Down", "Space"]);
     terminal.sees("[ ] Circleback");
     terminal.press(&["Enter"]);
-    terminal.sees("2 of 2. What should Claude be told?");
+    terminal.sees("What should Claude be told?");
     // The editor of this test writes other words.
-    terminal.press(&["8", "Enter"]);
-    terminal.sees("session    yours");
+    terminal.press(&["End", "Enter"]);
+    terminal.sees("Written in the editor.");
+    terminal.press(&["Home"]);
+    terminal.sees("Your own words for session");
     terminal.press(&["Enter"]);
     terminal.sees("Press r and Claude reads");
     let settings = fs::read_to_string(home.join("config.toml")).expect("settings");

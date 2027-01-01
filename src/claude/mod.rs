@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use crate::config::ClaudeConfig;
 use crate::error::{Error, Result};
-use crate::paths::Paths;
+use crate::paths::{Paths, create_private_dir};
 use crate::process::{find_program, output_within};
 
 pub use answer::MAX_TOPIC_CHARS;
@@ -55,6 +55,12 @@ const OLDEST: Version = Version(2, 1, 295);
 
 /// Limit for commands that use no model.
 const SHORT: Duration = Duration::from_secs(10);
+
+/// Limit for the list of servers. Claude Code connects to each of them before it answers.
+const SERVERS: Duration = Duration::from_secs(60);
+
+/// The servers of Claude Code: each name, and its state in words.
+pub type Servers = Vec<(String, String)>;
 
 /// The `claude` binary with the settings to use it.
 #[derive(Debug, Clone)]
@@ -148,13 +154,22 @@ impl Claude {
     }
 
     /// Every MCP server that Claude Code knows, with its state in words. This uses no model.
-    pub fn servers(&self) -> Result<Vec<(String, String)>> {
-        Ok(self.output(["mcp", "list"])?.lines().filter_map(server_in).collect())
+    pub fn servers(&self) -> Result<Servers> {
+        // In the folder of the checks, because a server can belong to one folder only.
+        let folder = self.paths.headless_dir();
+        create_private_dir(&folder)?;
+        let list =
+            Self::answer(self.command()?.args(["mcp", "list"]).current_dir(folder), SERVERS)?;
+        Ok(list.lines().filter_map(server_in).collect())
     }
 
     /// Runs a short command such as `claude agents --json` and returns what it prints.
     pub fn output<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(&self, args: I) -> Result<String> {
-        let output = output_within(self.command()?.args(args), SHORT)?;
+        Self::answer(self.command()?.args(args), SHORT)
+    }
+
+    fn answer(command: &mut Command, limit: Duration) -> Result<String> {
+        let output = output_within(command, limit)?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {

@@ -75,7 +75,7 @@ While Claude works, `f` opens the log and keeps up with it. `r` stops the check.
 | `couplet --resume` | Opens the inbox at your sessions, with the last one selected |
 | `couplet --resume WEB-142` | Goes straight back to the session of that item. Words of its title work too |
 | `couplet --continue` | Goes straight back to the session you used last |
-| `couplet log` | What Claude did for the inbox. With `-f` it goes on while a check runs |
+| `couplet log`, or `logs` | What Claude did for the inbox. With `-f` it goes on while a check runs |
 | `couplet add Call the printer` | Adds a note. `couplet add "Call the printer @fri 14:00"` reminds you then |
 | `couplet log --sent` | Every reply that was posted: when, where and the exact words |
 | `couplet ask what did I promise Aisha` | The same as `Q`, with the answer in the shell |

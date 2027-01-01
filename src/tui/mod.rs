@@ -22,11 +22,12 @@ mod resume;
 mod rows;
 mod screen;
 mod settings;
+mod setup;
 mod theme;
 mod undo;
 mod view;
 
-pub use editor::edit;
+pub use setup::{Choice, set_up};
 
 use std::fs::File;
 use std::io::{IsTerminal, stdout};

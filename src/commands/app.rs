@@ -3,7 +3,7 @@
 use std::fs;
 
 use super::sessions::confirm;
-use crate::claude::Cancel;
+use crate::claude::{Cancel, Servers};
 use crate::config::change_file;
 use crate::connector::Connector;
 use crate::engine::Recorder;
@@ -14,14 +14,18 @@ use crate::workspace::Workspace;
 
 /// Lets Claude write the file, shows what it allows, and turns it on after a question.
 pub fn app(workspace: &Workspace, wanted: &str) -> Result<()> {
+    add_app(workspace, wanted, &workspace.claude.servers()?)
+}
+
+/// The same, for somebody who knows the servers already.
+pub fn add_app(workspace: &Workspace, wanted: &str, servers: &Servers) -> Result<()> {
     let name = crate::text::slug(wanted.strip_prefix("claude.ai ").unwrap_or(wanted), 30);
     if Connector::available(&workspace.paths.connectors_dir()).contains(&name) {
         return Err(Error::other(format!(
             "There is a file for {name} already. Press I in the inbox to turn it on"
         )));
     }
-    let servers = workspace.claude.servers()?;
-    let server = Connector::server_for(wanted, &servers).ok_or_else(|| {
+    let server = Connector::server_for(wanted, servers).ok_or_else(|| {
         let names: Vec<_> = servers.iter().map(|(name, _)| name.as_str()).collect();
         Error::other(format!(
             "Claude Code has no server for {wanted}. It has: {}. Add one at \

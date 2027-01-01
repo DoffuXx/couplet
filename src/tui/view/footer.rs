@@ -85,7 +85,10 @@ fn status(app: &App, width: usize) -> Option<Line<'static>> {
             Span::styled(" shows it", theme.text()),
         ]));
     }
-    let problem = app.sources.iter().find_map(|source| source.problem.as_ref())?;
+    // An app that is off keeps its last problem, and nobody has to hear about it.
+    let is_on = |name: &str| app.workspace.connectors.iter().any(|app| app.name == name);
+    let mut sources = app.sources.iter().filter(|source| is_on(&source.name));
+    let problem = sources.find_map(|source| source.problem.as_ref())?;
     Some(Line::from(vec![
         Span::styled(" ! ", theme.warn()),
         Span::styled(clip(problem, width.saturating_sub(12)), theme.muted()),

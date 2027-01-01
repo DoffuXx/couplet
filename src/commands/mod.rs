@@ -11,7 +11,6 @@ mod list;
 mod log;
 mod profile;
 mod sessions;
-mod setup;
 mod standup;
 
 use std::sync::atomic::Ordering;

@@ -2,7 +2,7 @@
 class Couplet < Formula
   desc "Terminal inbox for work that needs you, with a Claude Code session per item"
   homepage "https://doffuxx.github.io/couplet/"
-  url "https://github.com/DoffuXx/couplet.git", tag: "v0.4.0"
+  url "https://github.com/DoffuXx/couplet.git", tag: "v0.4.1"
   license "MIT"
   head "https://github.com/DoffuXx/couplet.git", branch: "main"
 

@@ -26,8 +26,8 @@ The rest of this page is for writing the file by hand, and for changing what Cla
 
 ## 1. Connect it to Claude Code
 
-Add it at [claude.ai/customize/connectors](https://claude.ai/customize/connectors), or with `claude mcp add
---scope user`. Then look up its exact name:
+Add it at [claude.ai/customize/connectors](https://claude.ai/customize/connectors), or with
+`claude mcp add --scope user`. Then look up its exact name:
 
 ```console
 $ claude mcp list

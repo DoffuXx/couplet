@@ -7,7 +7,7 @@ mod reply;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -205,6 +205,33 @@ impl Connector {
     /// The server that somebody means by the name of an app.
     pub fn server_for<'a>(app: &str, servers: &'a [(String, String)]) -> Option<&'a str> {
         Self::without_tools(app).find_server(servers).map(|(name, _)| name)
+    }
+
+    /// Says how to connect an app that Claude Code has no server for. `folder_servers` are
+    /// those that work in one folder only.
+    pub fn how_to_connect(&self, folder_servers: &[(PathBuf, String)]) -> String {
+        let is_it = |(_, name): &&(PathBuf, String)| {
+            self.find_server(&[(name.clone(), String::new())]).is_some()
+        };
+        match folder_servers.iter().find(is_it) {
+            Some((folder, name)) => format!(
+                "Claude Code has \"{name}\" only in {}, and checks run in another folder. Add it \
+                 once more with `claude mcp add --scope user`, and it works everywhere",
+                folder.display()
+            ),
+            None => "Not connected. Connect it at claude.ai/customize/connectors, or with \
+                     `claude mcp add --scope user`"
+                .into(),
+        }
+    }
+
+    /// The servers that none of these connectors is for.
+    pub fn without_file<'a>(known: &[&Self], servers: &'a [(String, String)]) -> Vec<&'a str> {
+        let is_new = |name: &&str| {
+            let servers = [((*name).to_owned(), String::new())];
+            known.iter().all(|connector| connector.find_server(&servers).is_none())
+        };
+        servers.iter().map(|(name, _)| name.as_str()).filter(is_new).collect()
     }
 
     /// What this connector lets Claude do, in a few lines for whoever has to agree to it.

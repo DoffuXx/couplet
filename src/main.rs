@@ -87,7 +87,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
         command => {
             let paths = Paths::discover()?;
             if command.is_none() && !cli.popup {
-                commands::first_start(&paths)?;
+                // Whoever left the setup is asked again at the next start.
+                if !commands::first_start(&paths)? {
+                    return Ok(ExitCode::SUCCESS);
+                }
             }
             let workspace = Workspace::open(paths)?;
             match command {
