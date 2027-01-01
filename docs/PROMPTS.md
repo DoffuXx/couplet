@@ -3,7 +3,8 @@
 Every word that Couplet sends to Claude, where it comes from, and how to change it.
 
 - `P` in the inbox shows what Claude gets about the selected item. `couplet prompt WEB-142` prints the same.
-- `I` lists all prompts, and `e` opens one in your editor.
+- `E` shows every prompt in full, and `Enter` opens one in your editor.
+- `Ctrl+o` in the field of `Q`, `w` or `:remember` opens the prompt behind it. Your words stay in the field.
 
 ## Which run gets what
 

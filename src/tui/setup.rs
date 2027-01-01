@@ -4,8 +4,8 @@
 //! nothing: [`set_up`] returns what was chosen, and only prompts are saved on the way.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ use crate::connector::Connector;
 use crate::error::Result;
 use crate::paths::Paths;
 use crate::process::end_signals_on_screen;
+use crate::workspace::Workspace;
 
 /// Time between two frames while a spinner turns.
 const FRAME: Duration = Duration::from_millis(100);
@@ -107,6 +108,8 @@ pub struct Setup {
     /// First line of the details on the screen. Drawing keeps it in its limits.
     pub scroll: usize,
     pub problem: Option<String>,
+    /// It was opened from the inbox, to look at the prompts only.
+    pub is_from_inbox: bool,
     /// Somebody chose apps before, so nothing is suggested.
     has_chosen: bool,
     folder_servers: Vec<(PathBuf, String)>,
@@ -131,15 +134,34 @@ pub fn set_up(paths: &Paths, config: Config) -> Result<Option<Choice>> {
     thread::spawn(move || sender.send(claude.servers()));
 
     let mut screen = Screen::open()?;
+    let is_finished = play(&mut screen, &mut setup, paths, Some(&answers), &is_ending)?;
+    Ok(is_finished.then(|| setup.choice()))
+}
+
+/// Shows every prompt in full, and lets the person change them.
+pub fn show_prompts(screen: &mut Screen, theme: Theme, workspace: &Workspace) -> Result<()> {
+    let mut setup = Setup::new(&workspace.paths, &workspace.config)?;
+    (setup.theme, setup.step, setup.is_from_inbox) = (theme, Step::Prompts, true);
+    play(screen, &mut setup, &workspace.paths, None, &AtomicBool::new(false)).map(drop)
+}
+
+/// Draws and takes keys until the person is through. Says whether they finished.
+fn play(
+    screen: &mut Screen,
+    setup: &mut Setup,
+    paths: &Paths,
+    answers: Option<&Receiver<Result<Servers>>>,
+    is_ending: &AtomicBool,
+) -> Result<bool> {
     while !is_ending.load(Ordering::Relaxed) {
-        screen.draw(|frame| view::draw_setup(frame, &mut setup))?;
+        screen.draw(|frame| view::draw_setup(frame, setup))?;
         if event::poll(FRAME)?
             && let Input::Key(key) = event::read()?
             && key.kind != KeyEventKind::Release
         {
             setup.handle_key(key);
         }
-        if let Ok(answer) = answers.try_recv() {
+        if let Some(Ok(answer)) = answers.map(Receiver::try_recv) {
             setup.hear(answer);
         }
         match setup.request.take() {
@@ -152,12 +174,12 @@ pub fn set_up(paths: &Paths, config: Config) -> Result<Option<Choice>> {
                 setup.problem = result.err().map(|error| error.to_string());
                 setup.prompts = prompts(paths)?;
             }
-            Some(Request::Finish) => return Ok(Some(setup.choice())),
-            Some(Request::Leave) => return Ok(None),
+            Some(Request::Finish) => return Ok(true),
+            Some(Request::Leave) => return Ok(false),
             None => {}
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 fn prompts(paths: &Paths) -> Result<Vec<PromptRow>> {
@@ -189,6 +211,7 @@ impl Setup {
             places: Default::default(),
             scroll: 0,
             problem: None,
+            is_from_inbox: false,
             has_chosen: !sources.is_empty(),
             folder_servers: Vec::new(),
             request: None,
@@ -260,8 +283,11 @@ impl Setup {
             KeyCode::PageDown | KeyCode::Char('J') => self.scroll += 5,
             KeyCode::PageUp | KeyCode::Char('K') => self.scroll = self.scroll.saturating_sub(5),
             KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => self.show(Step::Prompts),
-            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => self.show(Step::Apps),
-            KeyCode::Esc if self.step == Step::Prompts => self.show(Step::Apps),
+            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc
+                if self.step == Step::Prompts && !self.is_from_inbox =>
+            {
+                self.show(Step::Apps);
+            }
             KeyCode::Esc | KeyCode::Char('q') => self.request = Some(Request::Leave),
             KeyCode::Char(' ') if self.step == Step::Apps => {
                 if let Some(app) = self.apps.get_mut(row) {

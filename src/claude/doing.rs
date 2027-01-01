@@ -41,6 +41,8 @@ pub enum Doing {
     Words(String),
     /// What came of it.
     Result(String),
+    /// The numbers of the items that it looks at from now on.
+    Items(Vec<i64>),
 }
 
 /// Receives what a run does while it does it.
@@ -58,7 +60,7 @@ impl Doing {
         match self {
             Self::Phase(text) => Some(text.clone()),
             Self::Call { app, text, .. } => Some(format!("{app}: {text}")),
-            Self::Answer { .. } | Self::Words(_) | Self::Result(_) => None,
+            Self::Answer { .. } | Self::Words(_) | Self::Result(_) | Self::Items(_) => None,
         }
     }
 }

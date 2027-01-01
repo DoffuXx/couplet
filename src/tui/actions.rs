@@ -75,7 +75,9 @@ impl App {
         if !self.marked.is_empty() && !is_for_many(action) {
             // The cursor moves on with each mark, so this would reach an item that nobody meant.
             let count = self.marked.len();
-            self.say(format!("{count} selected: d, z, m, M or b takes them. Esc, then try again"));
+            self.say(format!(
+                "{count} selected: d, z, m, M, F or b takes them. Esc, then try again"
+            ));
             return Ok(());
         }
         if action == ItemAction::Mute && self.marked.len() > MANY {
@@ -113,9 +115,7 @@ impl App {
             ItemAction::Send => self.confirm_send(&item)?,
             ItemAction::Edit => self.edit(&item),
             ItemAction::Wish => self.ask_wish(&item),
-            ItemAction::CopyDraft => {
-                self.copy(item.draft.as_ref().map(|draft| draft.text.as_str()), "reply")?;
-            }
+            ItemAction::CopyDraft => self.copy(item.draft.as_ref().map(|it| &*it.text), "reply")?,
             ItemAction::Finish => self.finish_chosen()?,
             ItemAction::Forget => self.ask_forget(&item),
             ItemAction::Snooze => {
@@ -133,6 +133,7 @@ impl App {
             ItemAction::Mute => self.mute()?,
             ItemAction::MoreUrgent => self.shift_urgency(true)?,
             ItemAction::LessUrgent => self.shift_urgency(false)?,
+            ItemAction::MoveUp | ItemAction::MoveDown => self.move_in_tab(item.id, action)?,
             ItemAction::Mark => {
                 if !self.marked.remove(&item.id) {
                     self.marked.insert(item.id);
@@ -431,7 +432,7 @@ impl App {
     // Putting items away.
 
     /// The items a key is for: the marked ones, or the selected one.
-    fn chosen(&self) -> Vec<Item> {
+    pub(super) fn chosen(&self) -> Vec<Item> {
         if self.marked.is_empty() {
             return self.item().cloned().into_iter().collect();
         }

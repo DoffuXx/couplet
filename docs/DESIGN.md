@@ -275,6 +275,15 @@ Left out:
 - **`T`** hands your words to a session from the inbox. Never for a permission: whoever allows something has to see it.
 - **A record of what was posted**, in its own table `sent`, because the conversation of an item gets shorter with time.
   `couplet forget` takes the words out of it and leaves time and place.
+- **Own tabs** are a name and a list of item numbers in the table `settings`, and not a part of the item. A check never
+  touches them, and an item that is finished keeps its place for when it comes back.
+- **Tokens** have a table of their own, `runs`, written in the one place that starts `claude -p`. Sessions are counted from
+  the files of Claude Code when somebody looks, because their turns don't pass through Couplet.
+- **The recap** is made from what the log already had. Nothing is summed up ahead of time, so a better recap also works for
+  the months before.
+- **Markdown files** only grow, and Couplet never reads them. With two places to read from, one of them would be wrong.
+- **The morning check** uses the timer of the system. A program of our own that waits all night is one more thing that can
+  stop.
 - **The morning brief** comes from the database alone, so it costs nothing and is there at once. Five items have a
   number, because a longer list is the inbox again. What looks like a scam is not in it.
 - **Quick answers** come with the check that reads the conversation, so they cost no run of their own. They go through the

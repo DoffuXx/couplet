@@ -7,7 +7,7 @@ use serde_json::json;
 use super::Claude;
 use super::stream::Cancel;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, SentReply};
+use crate::inbox::{Item, RunKind, SentReply};
 use crate::text;
 
 /// Fewer messages would describe a mood and not a style.
@@ -34,7 +34,7 @@ impl Claude {
             prompt.push('\n');
         }
         let system = include_str!("../../prompts/learn-style.md");
-        let answer = self.write(system, prompt, &schema, cancel)?;
+        let answer = self.write(RunKind::Other, system, prompt, &schema, cancel)?;
         let lines: Vec<_> = answer["lines"]
             .as_array()
             .into_iter()

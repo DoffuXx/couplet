@@ -23,6 +23,10 @@ pub struct SettingsDialog {
     pub mode: SessionMode,
     /// Desktop notifications.
     pub notify: bool,
+    /// A Markdown file for each item. The folder, or nothing.
+    pub markdown: String,
+    /// The folder to offer: the one of the settings, or the usual one.
+    folder: String,
     /// The field that is marked.
     pub field: SettingsField,
 }
@@ -36,18 +40,31 @@ pub enum SettingsField {
     OpenIn,
     Mode,
     Notify,
+    Markdown,
 }
 
 impl SettingsField {
     /// Every field, from top to bottom.
-    pub const ALL: [Self; 6] =
-        [Self::Theme, Self::Background, Self::Icons, Self::OpenIn, Self::Mode, Self::Notify];
+    pub const ALL: [Self; 7] = [
+        Self::Theme,
+        Self::Background,
+        Self::Icons,
+        Self::OpenIn,
+        Self::Mode,
+        Self::Notify,
+        Self::Markdown,
+    ];
 }
 
 impl SettingsDialog {
-    /// The dialog with the settings as they are.
-    pub fn new(config: &Config, themes: Vec<ThemeChoice>) -> Self {
+    /// The dialog with the settings as they are. Two profiles must not share a folder, because
+    /// both count their items from 1.
+    pub fn new(config: &Config, themes: Vec<ThemeChoice>, profile: Option<&str>) -> Self {
+        let usual =
+            || format!("~/couplet{}", profile.map(|it| format!("-{it}")).unwrap_or_default());
         Self {
+            markdown: config.markdown.clone(),
+            folder: Some(config.markdown.clone()).filter(|it| !it.is_empty()).unwrap_or_else(usual),
             themes,
             look: config.look.clone(),
             open_in: config.tmux.open,
@@ -77,6 +94,10 @@ impl SettingsDialog {
             SettingsField::OpenIn => self.open_in = cycle(&OpenIn::ALL, self.open_in, step),
             SettingsField::Mode => self.mode = cycle(&SessionMode::ALL, self.mode, step),
             SettingsField::Notify => self.notify = !self.notify,
+            SettingsField::Markdown if self.markdown.is_empty() => {
+                self.markdown.clone_from(&self.folder);
+            }
+            SettingsField::Markdown => self.markdown.clear(),
         }
     }
 
@@ -101,6 +122,7 @@ impl SettingsDialog {
                 self.mode.flag().into(),
             ),
             (config.notify != self.notify, "", "notify", self.notify.into()),
+            (config.markdown != self.markdown, "", "markdown", self.markdown.as_str().into()),
         ]
         .into_iter()
         .filter(|(is_new, ..)| *is_new)
@@ -112,7 +134,11 @@ impl SettingsDialog {
 impl App {
     pub(super) fn open_settings(&mut self) {
         let themes = Theme::choices(&self.workspace.paths.themes_dir());
-        let dialog = SettingsDialog::new(&self.workspace.config, themes);
+        let dialog = SettingsDialog::new(
+            &self.workspace.config,
+            themes,
+            self.workspace.paths.profile.as_deref(),
+        );
         self.dialog = Some(Dialog::Settings(Box::new(dialog)));
     }
 
@@ -161,6 +187,7 @@ impl App {
         let keys = Keymap::new(&config.keys)?;
         let theme =
             Theme::load(&config.look, &workspace.paths.themes_dir(), self.theme.is_terminal_light)?;
+        workspace.store.start_journal()?;
         (self.workspace, self.keys, self.theme) = (workspace, keys, theme);
         self.restart_engine()?;
         self.reload()?;
@@ -177,13 +204,13 @@ mod tests {
     fn only_what_changed_is_written() {
         let config = Config::default();
         let choice = |name: &str| ThemeChoice { name: name.into(), label: name.to_uppercase() };
-        let mut dialog = SettingsDialog::new(&config, vec![choice("auto"), choice("nord")]);
+        let mut dialog = SettingsDialog::new(&config, vec![choice("auto"), choice("nord")], None);
         assert!(dialog.changes(&config).is_empty());
         dialog.change_by(-1);
         assert_eq!(dialog.theme(), (2, "NORD"));
         dialog.move_by(-1);
         dialog.change_by(1);
         let changes: Vec<_> = dialog.changes(&config).iter().map(|it| (it.0, it.1)).collect();
-        assert_eq!(changes, [("look", "theme"), ("", "notify")]);
+        assert_eq!(changes, [("look", "theme"), ("", "markdown")]);
     }
 }

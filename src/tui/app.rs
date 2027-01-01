@@ -5,6 +5,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::Style;
 
@@ -15,10 +16,12 @@ use super::jobs::{JobReport, Jobs};
 use super::keys::{Action, Keymap};
 use super::line_editor::LineEditor;
 use super::rows::{Row, View};
+use super::tabs::OwnTab;
 use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
 use crate::claude::{Cancel, Doing, ListedSession, Prompt, Skill};
 use crate::clock;
+use crate::commands::{UsageReport, this_month};
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
 use crate::engine::{CheckReport, Engine, News, Trigger, items_of_now};
@@ -61,10 +64,12 @@ pub enum Tab {
     Later,
     Done,
     Sessions,
+    /// One that the person made, counted from the left.
+    Own(usize),
 }
 
 impl Tab {
-    /// Every tab, from left to right.
+    /// The tabs that are always there, from left to right.
     pub const ALL: [Self; 5] =
         [Self::Inbox, Self::Waiting, Self::Later, Self::Done, Self::Sessions];
 
@@ -76,6 +81,7 @@ impl Tab {
             Self::Later => "Later",
             Self::Done => "Done",
             Self::Sessions => "Sessions",
+            Self::Own(_) => "Your tab",
         }
     }
 }
@@ -144,6 +150,8 @@ pub enum Request {
     EditApp(String),
     /// Edit a prompt.
     EditPrompt(Prompt),
+    /// Show every prompt in full.
+    Prompts,
 }
 
 /// A place in the details.
@@ -245,6 +253,9 @@ pub struct App {
     /// What checks used, with the name of each period.
     pub(super) usage: Vec<(&'static str, Usage)>,
     pub(super) tab: Tab,
+    pub(super) own_tabs: Vec<OwnTab>,
+    /// The tab of one's own that an item went to last.
+    pub(super) last_tab: Option<usize>,
     pub(super) rows: Vec<Row>,
     pub(super) selected: Option<Target>,
     /// Which entries of the tab are listed, and how.
@@ -268,6 +279,8 @@ pub struct App {
     pub(super) kept_words: BTreeMap<Purpose, String>,
     pub(super) toast: Option<Toast>,
     pub(super) check: Option<RunningCheck>,
+    /// The items that a check looks at right now.
+    pub(super) checking: BTreeSet<i64>,
     /// The end of the log of what Claude does.
     pub(super) activity: Vec<Activity>,
     /// What is being done for single items.
@@ -277,6 +290,11 @@ pub struct App {
     pub(super) is_popup: bool,
     /// The last question about the inbox.
     pub asked: Option<Asked>,
+    /// The page about usage, once it is counted.
+    pub(super) usage_report: Option<UsageReport>,
+    /// The month of the recap, by its first day, and its text once it is there.
+    pub(super) recap_of: Date,
+    pub(super) recap: Option<String>,
     /// How the person writes, as Claude described it. It is not kept yet.
     pub style: Option<Vec<String>>,
     pub is_learning_style: bool,
@@ -349,6 +367,8 @@ impl App {
             last_check: None,
             usage: Vec::new(),
             tab: Tab::Inbox,
+            own_tabs: Vec::new(),
+            last_tab: None,
             rows: Vec::new(),
             selected: None,
             view: View::default(),
@@ -364,11 +384,15 @@ impl App {
             kept_words: BTreeMap::new(),
             toast: None,
             check: None,
+            checking: BTreeSet::new(),
             activity: Vec::new(),
             busy: BTreeMap::new(),
             sizes: Sizes::default(),
             is_popup,
             asked: None,
+            usage_report: None,
+            recap_of: this_month(),
+            recap: None,
             style: None,
             is_learning_style: false,
             skills: None,
@@ -470,6 +494,7 @@ impl App {
         let was_unread = self.item().is_some_and(|item| item.unread);
         self.version = self.workspace.store.version()?;
         self.items = self.workspace.store.items()?;
+        self.load_tabs()?;
         self.sources = self.workspace.store.sources()?;
         self.last_check = self.workspace.store.last_check()?;
         let log = self.workspace.store.activity(LOG_LINES)?;
@@ -709,9 +734,11 @@ impl App {
                 };
             }
             Action::Back => self.back(),
+            Action::Show(Tab::Own(index)) if index >= self.own_tabs.len() => self.open_tabs(),
             Action::Show(tab) => self.show(tab),
-            Action::NextTab => self.show(cycle(&Tab::ALL, self.tab, 1)),
-            Action::PreviousTab => self.show(cycle(&Tab::ALL, self.tab, -1)),
+            Action::NextTab => self.show(cycle(&self.tabs(), self.tab, 1)),
+            Action::PreviousTab => self.show(cycle(&self.tabs(), self.tab, -1)),
+            Action::Tabs => self.open_tabs(),
             Action::Search => {
                 // Marks on items that a search hides would be a surprise.
                 if !self.marked.is_empty() {
@@ -730,7 +757,7 @@ impl App {
             Action::MarkAll => self.mark_all(),
             Action::News => self.show_news(),
             Action::Order => {
-                self.view.is_reversed = !self.view.is_reversed;
+                self.view.is_reversed ^= !matches!(self.tab, Tab::Own(_));
                 self.arrange();
                 self.say(self.view.order_in(self.tab));
             }
@@ -771,6 +798,8 @@ impl App {
             Action::LearnStyle => self.ask_learn_style(),
             Action::Brief => self.show_brief()?,
             Action::Remember => self.ask(Purpose::Remember, ""),
+            Action::Usage => return self.open_usage(),
+            Action::Recap => return self.open_recap(this_month()),
             Action::Standup => self.dialog = Some(Dialog::Page { page: Page::Standup, scroll: 0 }),
             Action::Sent => {
                 self.dialog = Some(Dialog::Page { page: Page::Sent, scroll: Page::END });
@@ -778,6 +807,7 @@ impl App {
             Action::Privacy => self.dialog = Some(Dialog::Page { page: Page::Privacy, scroll: 0 }),
             Action::Settings => self.open_settings(),
             Action::Apps => self.open_apps(0),
+            Action::Prompts => self.request = Some(Request::Prompts),
             Action::Quit => self.quit(),
             Action::Check => return self.check(Trigger::Person),
             Action::AddNote => self.ask(Purpose::Note, ""),
@@ -831,6 +861,7 @@ impl App {
                 self.finish_draft(item_id, &wish, newest, result)
             }
             JobReport::Answered { asked_at, result } => self.finish_answer(asked_at, result),
+            JobReport::Counted(result) => self.finish_counting(result),
             JobReport::Learned(result) => self.finish_style(result),
             JobReport::Prepared { item_id, result } => {
                 self.busy.remove(&item_id);
@@ -873,10 +904,14 @@ impl App {
         if let Some(line) = doing.headline() {
             check.line = line;
         }
+        if let Doing::Items(items) = doing {
+            self.checking = items.iter().copied().collect();
+        }
     }
 
     fn finish_check(&mut self, result: Result<CheckReport>) -> Result<()> {
         let was_shown = self.check.take().is_some();
+        self.checking.clear();
         // It can have ticked or added steps, and the cursor would stand on another one.
         self.step_at = None;
         self.reload()?;

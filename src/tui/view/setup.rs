@@ -68,7 +68,12 @@ fn header_lines(setup: &Setup, width: usize) -> Vec<Line<'static>> {
     if let Some(profile) = &setup.profile {
         left.push(Span::styled(format!("{} ", clip(profile, 16)), theme.accent()));
     }
-    for (step, label) in [(Step::Apps, " 1 Apps "), (Step::Prompts, " 2 Prompts ")] {
+    let steps: &[_] = if setup.is_from_inbox {
+        &[(Step::Prompts, " Prompts ")]
+    } else {
+        &[(Step::Apps, " 1 Apps "), (Step::Prompts, " 2 Prompts ")]
+    };
+    for &(step, label) in steps {
         let style = if step == setup.step {
             theme.strong().underlined().patch(theme.selection())
         } else {
@@ -77,6 +82,7 @@ fn header_lines(setup: &Setup, width: usize) -> Vec<Line<'static>> {
         left.extend([Span::styled(label, style), " ".into()]);
     }
     let right = match &setup.answer {
+        _ if setup.is_from_inbox => Span::default(),
         Answer::Waiting => {
             Span::styled(format!("{} looking for your apps ", spinner()), theme.accent())
         }
@@ -111,6 +117,7 @@ fn keys(setup: &Setup, width: usize) -> Line<'static> {
         (Step::Apps, _) => {
             &[("Space", "on or off"), ("Enter", "next"), MOVE, ("Esc", "leave"), ("J K", "scroll")]
         }
+        (Step::Prompts, 0) if setup.is_from_inbox => &[("Enter", "back to the inbox"), MOVE],
         (Step::Prompts, 0) => &[("Enter", "finish"), MOVE, ("Esc", "back to the apps")],
         (Step::Prompts, _) => {
             &[("Enter", "change it in your editor"), MOVE, ("Esc", "back"), ("J K", "scroll")]
@@ -157,8 +164,12 @@ fn draw_list(frame: &mut Frame<'_>, setup: &mut Setup, area: Rect, is_tall: bool
         Step::Prompts => {
             lines.extend(is_tall.then(Line::default));
             let is_any_own = setup.prompts.iter().any(|row| row.is_own);
-            let label = if is_any_own { "Use these" } else { "Keep the built-in ones" };
-            let first = Span::styled(format!(" {label}, and finish"), setup.theme.strong());
+            let label = match (setup.is_from_inbox, is_any_own) {
+                (true, _) => " Back to the inbox",
+                (false, true) => " Use these, and finish",
+                (false, false) => " Keep the built-in ones, and finish",
+            };
+            let first = Span::styled(label, setup.theme.strong());
             add(&mut lines, 0, Line::from(first));
             lines.extend(is_tall.then(Line::default));
             lines.push(Line::styled(" Or change one", setup.theme.section()));
@@ -285,6 +296,12 @@ fn app_details(setup: &Setup, width: usize) -> Vec<Line<'static>> {
 fn prompt_details(setup: &Setup, width: usize) -> Vec<Line<'static>> {
     let theme = setup.theme;
     let Some(index) = setup.place().row.checked_sub(1) else {
+        if setup.is_from_inbox {
+            let text = "These are all the words that Couplet adds when it talks to Claude. Your own \
+                        ones stay when Couplet is updated. Empty one in your editor, and the \
+                        built-in one is back.\n\nP on an item shows what Claude gets about it.";
+            return wrap(text, width, Vec::new(), theme.text());
+        }
         return summary(setup, width);
     };
     let Some(row) = setup.prompts.get(index) else { return Vec::new() };

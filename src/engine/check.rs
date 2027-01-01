@@ -156,6 +156,9 @@ fn look(
     on_progress: Progress<'_>,
 ) -> Result<(CheckReport, f64)> {
     let budget = workspace.config.claude.max_usd_per_check;
+    if let Trigger::Item(id) = trigger {
+        on_progress(Doing::Items(vec![id]));
+    }
     let mut outcome = read(workspace, trigger, now, budget, &[], cancel, on_progress)?;
     let renamed = learn_names(workspace, &outcome.health)?;
     let workspace = &workspace.for_thread()?;
@@ -190,6 +193,7 @@ fn look(
         1 => "Looking whether 1 older item is still open".into(),
         count => format!("Looking whether {count} older items are still open"),
     }));
+    on_progress(Doing::Items(items.iter().map(|item| item.id).collect()));
     let of_items = |name: &str| items.iter().any(|item| item.source == name);
     let request = RecheckRequest {
         connectors: workspace.connectors.iter().filter(|it| of_items(&it.name)).collect(),

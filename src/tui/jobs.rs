@@ -6,10 +6,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
+use jiff::civil::Date;
 
 use super::dialog::SendChoice;
+use super::reports::Counted;
 use crate::claude::{Answer, Cancel, Doing, ListedSession};
-use crate::commands::asked;
+use crate::commands::{USAGE_DAYS, asked, recap_text, usage_report};
 use crate::config::Config;
 use crate::connector::OutgoingReply;
 use crate::engine::{self, CheckReport, Recorder, Trigger};
@@ -56,6 +58,8 @@ pub enum JobReport {
         /// The answer.
         result: Result<Answer>,
     },
+    /// A page about usage or a month is ready.
+    Counted(Result<Counted>),
     /// Claude looked at how the person writes.
     Learned(Result<Vec<String>>),
     /// A background session started, or not.
@@ -202,6 +206,22 @@ impl Jobs {
         })?;
         self.stoppable.push(job);
         Ok(())
+    }
+
+    /// Counts the tokens of the last days.
+    pub fn count_usage(&self, workspace: &Workspace) -> Result<()> {
+        let count = |workspace: &Workspace| {
+            JobReport::Counted(usage_report(workspace, USAGE_DAYS).map(Counted::Usage))
+        };
+        self.spawn(workspace, count).map(drop)
+    }
+
+    /// Puts a month together.
+    pub fn count_month(&self, workspace: &Workspace, month: Date) -> Result<()> {
+        let count = move |workspace: &Workspace| {
+            JobReport::Counted(recap_text(workspace, month).map(|text| Counted::Recap(month, text)))
+        };
+        self.spawn(workspace, count).map(drop)
     }
 
     /// Starts a session in the background.

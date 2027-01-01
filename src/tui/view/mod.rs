@@ -100,17 +100,21 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let right = vec![freshness(app)];
     let width = usize::from(area.width);
     let taken = Line::from(left.clone()).width() + Line::from(right.clone()).width();
-    let mut line = tabs(app, true);
+    let mut shown = app.tabs();
+    let mut line = tabs(app, &shown, true);
     if taken + line.width() >= width {
         // The icons are the first thing that a narrow window can do without.
-        line = tabs(app, false);
+        line = tabs(app, &shown, false);
     }
     if line.width() + 10 > width {
         left = vec![" ".into()];
         left.extend(profile.map(|name| Span::styled(name, theme.accent())));
     }
-    if line.width() >= width {
-        line = Line::styled(app.tab.label(), theme.strong());
+    // Then the tabs that are farthest from this one go.
+    while line.width() >= width && shown.len() > 1 {
+        let at = shown.iter().position(|tab| *tab == app.tab).unwrap_or(0);
+        shown.remove(if at * 2 >= shown.len() { 0 } else { shown.len() - 1 });
+        line = tabs(app, &shown, false);
     }
     left.extend(line.spans);
     let mut lines = vec![between(left, right, width)];
@@ -121,10 +125,10 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
 }
 
 /// The tabs, and how many entries they have.
-fn tabs(app: &App, has_icons: bool) -> Line<'static> {
+fn tabs(app: &App, shown: &[Tab], has_icons: bool) -> Line<'static> {
     let theme = app.theme;
     let mut tabs = Vec::new();
-    for tab in Tab::ALL {
+    for &tab in shown {
         let is_current = tab == app.tab && app.search.is_none();
         let style = if is_current { theme.strong().underlined() } else { theme.muted() };
         let start = tabs.len();
@@ -136,14 +140,20 @@ fn tabs(app: &App, has_icons: bool) -> Line<'static> {
                 Tab::Later => theme.icons.later,
                 Tab::Done => theme.icons.finished,
                 Tab::Sessions => theme.icons.sessions,
+                Tab::Own(_) => "",
             };
             let style = if is_current { theme.accent() } else { theme.faint() };
             tabs.push(Span::styled(icons::before(icon), style));
         }
-        tabs.push(Span::styled(tab.label(), style));
+        tabs.push(Span::styled(app.tab_label(tab), style));
         let count = app.count(tab);
         if tab != Tab::Done && count > 0 {
-            let style = if is_current { theme.accent() } else { theme.faint() };
+            // Nothing urgent may hide in a tab that is rarely opened.
+            let style = match tab {
+                Tab::Own(_) if app.is_urgent_in(tab) => theme.bad(),
+                _ if is_current => theme.accent(),
+                _ => theme.faint(),
+            };
             tabs.push(Span::styled(format!(" {count}"), style));
         }
         tabs.push(" ".into());

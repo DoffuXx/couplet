@@ -43,10 +43,10 @@ An own key is one more key for something the app does. The built-in ones stay.
 
 A key is a sign, `ctrl+` with a letter, or `f1` to `f12`. The names:
 `session`, `session-options`, `prepare`, `next-session`, `tell`, `skill`, `prompt`, `topic`, `by-topic`, `tick`, `untick`, `read-again`, `send`, `edit`, `write`, `copy`, `done`,
-`later`, `their-turn`, `hand-over`, `more-urgent`, `less-urgent`, `mark`, `mark-all`, `undo`, `mute`, `forget`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
+`later`, `their-turn`, `hand-over`, `more-urgent`, `less-urgent`, `move-up`, `move-down`, `mark`, `mark-all`, `undo`, `mute`, `forget`, `down`, `up`, `first`, `last`, `next-section`, `previous-section`, `open`,
 `back`, `other-side`, `scroll-down`, `scroll-up`, `page-down`, `page-up`, `previous-tab`, `next-tab`, `inbox`,
-`waiting`, `put-away`, `finished`, `sessions`, `search`, `news`, `order`, `related`, `check`, `note`, `browser`, `pull-request`,
-`copy-link`, `activity`, `sources`, `settings`, `apps`, `change-log`, `ask`, `brief`, `remember`, `learn-style`, `standup`, `sent`,
+`waiting`, `put-away`, `finished`, `sessions`, `own-tab-1`, `own-tab-2`, `own-tab-3`, `own-tab-4`, `tabs`, `search`, `news`, `order`, `related`, `check`, `note`, `browser`, `pull-request`,
+`copy-link`, `activity`, `sources`, `settings`, `apps`, `prompts`, `change-log`, `ask`, `brief`, `remember`, `learn-style`, `standup`, `recap`, `usage`, `sent`,
 `privacy`, `commands`, `help`, `quit`.
 
 ## When a task is finished

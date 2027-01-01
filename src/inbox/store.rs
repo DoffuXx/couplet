@@ -4,13 +4,14 @@
 //! every running session. Each change is therefore one short transaction that reads
 //! the newest version of an item before it writes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::item::{Item, State};
+use super::journal::Journal;
 use super::merge::{Change, merge};
 use crate::error::{Error, Result};
 use crate::paths::create_private_file;
@@ -55,6 +56,15 @@ const SCHEMA: &str = "
         cost_usd  REAL NOT NULL,
         error     TEXT
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS runs (
+        at          INTEGER NOT NULL,
+        kind        TEXT NOT NULL,
+        input       INTEGER NOT NULL,
+        output      INTEGER NOT NULL,
+        cache_read  INTEGER NOT NULL,
+        cache_write INTEGER NOT NULL,
+        cost_usd    REAL NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS sources (
         name       TEXT PRIMARY KEY,
         read_until INTEGER,
@@ -80,6 +90,8 @@ const SCHEMA: &str = "
 #[derive(Debug)]
 pub struct Store {
     pub(super) db: Connection,
+    /// Keeps a Markdown file for each item, when the person wants that.
+    journal: Option<Journal>,
 }
 
 /// Something the person did or that got done, for the standup.
@@ -128,10 +140,13 @@ pub enum LogKind {
     Session,
     /// A linked pull request was merged.
     Merged,
+    /// It came into the inbox for the first time.
+    Arrived,
 }
 
 impl LogKind {
-    const ALL: [Self; 5] = [Self::Done, Self::Closed, Self::Replied, Self::Session, Self::Merged];
+    const ALL: [Self; 6] =
+        [Self::Done, Self::Closed, Self::Replied, Self::Session, Self::Merged, Self::Arrived];
 
     fn name(self) -> &'static str {
         match self {
@@ -140,6 +155,7 @@ impl LogKind {
             Self::Replied => "replied",
             Self::Session => "session",
             Self::Merged => "merged",
+            Self::Arrived => "arrived",
         }
     }
 }
@@ -159,6 +175,76 @@ pub struct CheckRecord {
     pub cost_usd: f64,
     /// Why it failed, if it did.
     pub error: Option<String>,
+}
+
+/// What Claude read and wrote, counted in tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tokens {
+    /// Read for the first time.
+    pub input: u64,
+    /// Written by Claude.
+    pub output: u64,
+    /// Read again from what was kept of an earlier step. It costs about a tenth.
+    pub cache_read: u64,
+    /// Read for the first time, and kept for later steps.
+    pub cache_write: u64,
+}
+
+impl Tokens {
+    /// What was new. Without this, the same text would count again with every step.
+    pub fn fresh(self) -> u64 {
+        self.input + self.cache_write + self.output
+    }
+}
+
+impl std::ops::AddAssign for Tokens {
+    fn add_assign(&mut self, other: Self) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+    }
+}
+
+/// What a run of `claude -p` was for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunKind {
+    /// It read the apps.
+    Check,
+    /// It wrote or posted a reply.
+    Reply,
+    /// It answered a question about the inbox.
+    Question,
+    /// It learned a style or wrote the file of an app.
+    #[default]
+    Other,
+}
+
+impl RunKind {
+    /// Every kind.
+    pub const ALL: [Self; 4] = [Self::Check, Self::Reply, Self::Question, Self::Other];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Check => "check",
+            Self::Reply => "reply",
+            Self::Question => "question",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// One run of `claude -p` that ended, well or not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunRecord {
+    /// When it ended.
+    pub at: Timestamp,
+    /// What for.
+    pub kind: RunKind,
+    /// How much it used.
+    pub tokens: Tokens,
+    /// Claude Code's own estimate. On a subscription it is not a bill.
+    pub cost_usd: f64,
 }
 
 /// How a source did in the last check that included it.
@@ -210,7 +296,28 @@ impl Store {
         // What is changed or deleted would otherwise stay readable in the free parts of the file.
         db.pragma_update(None, "secure_delete", true)?;
         db.execute_batch(SCHEMA)?;
-        Ok(Self { db })
+        Ok(Self { db, journal: None })
+    }
+
+    /// The same database, which also keeps Markdown files in this folder.
+    #[must_use]
+    pub fn with_journal(self, folder: Option<PathBuf>) -> Self {
+        Self { journal: folder.map(Journal::new), ..self }
+    }
+
+    /// Starts the Markdown files of what is open, for whoever just turned them on.
+    pub fn start_journal(&self) -> Result<()> {
+        if let Some(journal) = &self.journal {
+            let items = self.items()?;
+            items.iter().filter(|item| !item.is_done()).for_each(|item| journal.start(item));
+        }
+        Ok(())
+    }
+
+    fn note(&self, before: Option<&Item>, after: &Item) {
+        if let Some(journal) = &self.journal {
+            journal.note(before, after);
+        }
     }
 
     /// A number that changes when another connection wrote something.
@@ -275,24 +382,28 @@ impl Store {
         let Some(mut item) = find(&transaction, "id = ?1", params![id])? else {
             return Ok(None);
         };
+        let before = self.journal.as_ref().map(|_| item.clone());
         edit(&mut item);
         write(&transaction, &mut item)?;
         for kind in done {
             log(&transaction, *kind, &item, Timestamp::now())?;
         }
         transaction.commit()?;
+        self.note(before.as_ref(), &item);
         Ok(Some(item))
     }
 
     /// Removes an item for good.
     pub fn remove(&self, id: i64) -> Result<()> {
         self.db.execute("DELETE FROM items WHERE id = ?1", [id])?;
+        self.journal.as_ref().map_or(Ok(()), |journal| journal.forget(id))?;
         Ok(())
     }
 
     /// Removes an item and everything that is written down about it. Of a reply that was
     /// posted, only the words go: that something was said in the person's name stays on record.
     pub fn forget(&self, item: &Item) -> Result<()> {
+        self.journal.as_ref().map_or(Ok(()), |journal| journal.forget(item.id))?;
         let transaction = self.begin()?;
         transaction.execute("DELETE FROM log WHERE item_id = ?1", [item.id])?;
         transaction.execute("UPDATE sent SET text = '' WHERE item_id = ?1", [item.id])?;
@@ -370,12 +481,17 @@ impl Store {
             "source = ?1 AND external_id = ?2",
             params![found.source, found.external_id],
         )?;
+        let before = known.clone();
         let (mut item, change) = merge(known, found);
         if matches!(change, Change::New | Change::Reopened | Change::News) {
             item.arrived_at = Some(Timestamp::now());
         }
         write(&transaction, &mut item)?;
+        if change == Change::New {
+            log(&transaction, LogKind::Arrived, &item, Timestamp::now())?;
+        }
         transaction.commit()?;
+        self.note(before.as_ref(), &item);
         Ok((item, change))
     }
 
@@ -481,6 +597,61 @@ impl Store {
             params![source.name, source.read_until.map(Timestamp::as_millisecond), source.problem],
         )?;
         Ok(())
+    }
+
+    /// Writes down what a run used.
+    pub fn record_run(&self, run: &RunRecord) -> Result<()> {
+        let count = |tokens: u64| i64::try_from(tokens).unwrap_or(i64::MAX);
+        self.db.execute(
+            "INSERT INTO runs (at, kind, input, output, cache_read, cache_write, cost_usd)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                run.at.as_millisecond(),
+                run.kind.name(),
+                count(run.tokens.input),
+                count(run.tokens.output),
+                count(run.tokens.cache_read),
+                count(run.tokens.cache_write),
+                run.cost_usd
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// What was run since a moment, oldest first.
+    pub fn runs_since(&self, since: Timestamp) -> Result<Vec<RunRecord>> {
+        let mut query = self.db.prepare(
+            "SELECT at, kind, input, output, cache_read, cache_write, cost_usd FROM runs
+             WHERE at >= ?1 ORDER BY at",
+        )?;
+        let rows = query.query_map([since.as_millisecond()], |row| {
+            let kind: String = row.get(1)?;
+            let count = |at| Ok::<_, rusqlite::Error>(row.get::<_, i64>(at)?.unsigned_abs());
+            Ok(RunRecord {
+                at: timestamp(row.get(0)?),
+                // A newer version may know more kinds than this one.
+                kind: RunKind::ALL.into_iter().find(|it| it.name() == kind).unwrap_or_default(),
+                tokens: Tokens {
+                    input: count(2)?,
+                    output: count(3)?,
+                    cache_read: count(4)?,
+                    cache_write: count(5)?,
+                },
+                cost_usd: row.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every item that has a session.
+    pub fn items_with_session(&self) -> Result<Vec<Item>> {
+        let mut query =
+            self.db.prepare("SELECT id, body FROM items WHERE session_id IS NOT NULL")?;
+        let mut items = Vec::new();
+        for item in query.query_map([], read_item)? {
+            items.extend(item?);
+        }
+        Ok(items)
     }
 
     /// What checks used since a moment.
@@ -680,7 +851,8 @@ mod tests {
         let activity = store.activity(10).expect("activity");
         assert!(activity.iter().all(|(_, it)| !it.text.contains("budget")), "{activity:?}");
         assert_eq!(store.items().expect("items").len(), 1);
-        assert_eq!(store.log_since(Timestamp::UNIX_EPOCH).expect("log").len(), 1);
+        let log = store.log_since(Timestamp::UNIX_EPOCH).expect("log");
+        assert!(!log.is_empty() && log.iter().all(|entry| entry.item_id == other.id), "{log:?}");
         let sent = store.sent(10).expect("sent");
         let words: Vec<_> = sent.iter().map(|it| (it.item_id, it.text.as_str())).collect();
         assert_eq!(words, [(item.id, ""), (other.id, "ok")], "that it was sent stays");

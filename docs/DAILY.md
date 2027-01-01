@@ -24,17 +24,21 @@
 | `T` | Write to Claude about the item: the first thing it should do, or the next one. It knows the item already. A permission it asks for is only given in its session, where you see it |
 | `S` | Use one of your Claude skills on the item. Type a part of its name and press `Enter`. `Tab` lets you add words first |
 | `P` | See what Claude gets about the item, word for word. [What Claude gets](PROMPTS.md) explains it with diagrams |
+| `F` | Put a task into a tab of your own, or make a new tab. [More about them](#tabs-of-your-own) |
+| `<` `>` | Move a task up or down, in a tab of your own |
 | `#` | Sort the inbox by what the items are about, or by how soon they matter. Couplet remembers it |
 | `.` `O` | Only what is new since you were away. Oldest first, or newest first again |
 | `x` | Tick the next step |
 | `Enter` | Open the details. There `j` `k` choose a step, and `Enter`, `Space` or `x` ticks it or takes the tick back |
 | `I` | Apps and prompts: turn apps on or off, add one, change what Claude is told |
+| `E` | Every prompt in full, and `Enter` changes one. `Ctrl+o` in the fields for `Q`, `w` and `:remember` changes the prompt behind them |
+| `U` | How many tokens Claude used, by day and by what for |
 | `u` | Undo |
 | `f` | Follow what Claude is doing: every search, how long it took, and what came of it |
 | `/` | A new search through everything, also what is done |
 | `,` | Settings: theme, icons, where sessions open |
 | `c` | What changed in Couplet |
-| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:topic`, `:remember`, `:learn-style`, `:mute`, `:standup`, `:sent`, `:privacy` and `:forget` |
+| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:topic`, `:remember`, `:learn-style`, `:mute`, `:standup`, `:recap`, `:sent`, `:privacy` and `:forget` |
 | `?` | All keys, and what the marks mean |
 
 **Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
@@ -50,7 +54,24 @@ While Claude works, `f` opens the log and keeps up with it. `r` stops the check.
 
 ![What Claude is doing](images/activity.png)
 
+## Tabs of your own
+
+The inbox sorts itself. For a release, a client or "after lunch", make a tab and keep your own order in it.
+
+![A tab of your own, with two tasks in it](images/tabs.png)
+
+- `F` asks where the task goes: into the inbox, into a tab, or into a new one. With several selected, all of them go.
+- In the same place, `e` renames a tab, `<` `>` move it, and `d` removes it. Its tasks go back to the inbox, and `u`
+  takes back any of this.
+- `6` to `9` go to your tabs. There is room for four.
+- In your tab, `<` and `>` move a task up and down. Nothing else changes that order, so an urgent task doesn't jump to the
+  top there. The number next to the tab is red when something in it can't wait.
+- A task that is done, put away or waits for somebody leaves the tab, and comes back to the same place.
+
 ## What happens by itself
+
+- While a check looks at a task again, the task has a colour of its own and says "checking". The details say when that was
+  last done.
 
 - Items about the same thing stand together under one heading, also when one is a Slack thread and the other a task. A
   check names the topic, it stays the same from then on, and `:topic` changes it.
@@ -80,6 +101,10 @@ While Claude works, `f` opens the log and keeps up with it. `r` stops the check.
 | `couplet log --sent` | Every reply that was posted: when, where and the exact words |
 | `couplet ask what did I promise Aisha` | The same as `Q`, with the answer in the shell |
 | `couplet brief` | The morning brief, the same as `B`. Good for the end of a `.bashrc` |
+| `couplet morning` | One check, and then the brief in the shell and as a notification |
+| `couplet schedule 08:30` | Does that every day at this time. Without a time it says what is set, and `off` ends it |
+| `couplet recap` | This month on one page of Markdown. `couplet recap last` is the month before, and `couplet recap 2026-12` any other one |
+| `couplet usage` | The tokens of the last 14 days. `--days 30` goes back further |
 | `couplet standup` | One bullet for each item with its status: what is done, next and waiting. `--days 0` is only today, `--links` makes each title a link |
 | `couplet next` | Goes to the next session that waits for you, also to one that was prepared with `b` |
 | `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, and the rest that needs you |
@@ -107,7 +132,21 @@ source <(COMPLETE=zsh couplet)      # ~/.zshrc, after compinit
 COMPLETE=fish couplet | source      # ~/.config/fish/config.fish
 ```
 
-## Checks without a key press
+## Every morning, without a key press
+
+```bash
+couplet schedule 08:30
+```
+
+Your system starts `couplet morning` at that time: one check, and a notification with what needs you. It is a timer of
+systemd on Linux and of launchd on macOS, so no part of Couplet keeps running in between. A computer that was asleep does
+it when it wakes up. `couplet schedule` says what is set, and `couplet schedule off` ends it. With a
+[profile](PROFILES.md), `couplet -p NAME schedule 08:30` is a timer of its own.
+
+Where neither of them runs, the command says which line to put into cron. When `claude` or `couplet` moves to another
+folder, run it once more, because the timer remembers where they are.
+
+## Checks during the day
 
 They are off until you turn them on, because every check uses your Claude limits. In the settings file, remove the
 `#` in front of these lines, then start Couplet again:

@@ -9,10 +9,12 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::Claude;
 use crate::error::{Error, Result};
+use crate::inbox::{RunKind, RunRecord, Store, Tokens};
 use crate::paths::create_private_dir;
 use crate::process::{stop, wait_until};
 use crate::text;
@@ -52,6 +54,8 @@ impl Cancel {
 /// One headless run.
 #[derive(Debug, Default)]
 pub(super) struct Run {
+    /// What it is for, for the page about usage.
+    pub kind: RunKind,
     /// Flags after the ones that every run has.
     pub args: Vec<String>,
     /// The command that decides about connector calls.
@@ -110,6 +114,7 @@ impl Claude {
             .process_group(0)
             .spawn()?;
 
+        let kind = run.kind;
         let mut stdin = child.stdin.take().expect("stdin is piped");
         thread::spawn(move || stdin.write_all(run.prompt.as_bytes()));
         let stderr = child.stderr.take().expect("stderr is piped");
@@ -159,9 +164,46 @@ impl Claude {
             stop(&mut child);
         }
         match result {
-            Some(result) => finish(&result),
+            Some(result) => {
+                // A run that failed used something too. Counting must not fail it, though.
+                let _ = Store::open(&self.paths.database())
+                    .and_then(|store| store.record_run(&record(kind, &result)));
+                finish(&result)
+            }
             None => Err(explain(&complaints.recv_timeout(LAST_WORDS).unwrap_or_default())),
         }
+    }
+}
+
+/// What a run used, from its last message.
+fn record(kind: RunKind, result: &Value) -> RunRecord {
+    // By model, this also covers the small helpers of a run.
+    let models = result["modelUsage"].as_object().into_iter().flatten().map(|(_, usage)| {
+        let count = |name: &str| usage[name].as_u64().unwrap_or_default();
+        Tokens {
+            input: count("inputTokens"),
+            output: count("outputTokens"),
+            cache_read: count("cacheReadInputTokens"),
+            cache_write: count("cacheCreationInputTokens"),
+        }
+    });
+    let mut tokens = Tokens::default();
+    models.for_each(|of_model| tokens += of_model);
+    if tokens == Tokens::default() {
+        tokens = read_tokens(&result["usage"]);
+    }
+    let cost_usd = result["total_cost_usd"].as_f64().unwrap_or_default();
+    RunRecord { at: Timestamp::now(), kind, tokens, cost_usd }
+}
+
+/// The counts as Claude's API names them.
+pub(super) fn read_tokens(usage: &Value) -> Tokens {
+    let count = |name: &str| usage[name].as_u64().unwrap_or_default();
+    Tokens {
+        input: count("input_tokens"),
+        output: count("output_tokens"),
+        cache_read: count("cache_read_input_tokens"),
+        cache_write: count("cache_creation_input_tokens"),
     }
 }
 
@@ -285,6 +327,20 @@ fn settings(guard: Option<&[String]>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_are_counted_over_all_models_of_a_run() {
+        let model = json!({"inputTokens": 1, "outputTokens": 2, "cacheReadInputTokens": 3,
+            "cacheCreationInputTokens": 4, "costUSD": 0.1});
+        let usage = json!({"input_tokens": 7, "output_tokens": 1});
+        let both = json!({"modelUsage": {"one": model, "two": model}, "usage": usage,
+            "total_cost_usd": 0.2});
+        let tokens = Tokens { input: 2, output: 4, cache_read: 6, cache_write: 8 };
+        assert_eq!(record(RunKind::Check, &both).tokens, tokens);
+        // Older versions of Claude Code only have the sum.
+        let tokens = Tokens { input: 7, output: 1, ..Tokens::default() };
+        assert_eq!(record(RunKind::Check, &json!({ "usage": usage })).tokens, tokens);
+    }
 
     #[test]
     fn events_come_out_of_real_messages() {

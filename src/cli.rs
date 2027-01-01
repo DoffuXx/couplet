@@ -112,6 +112,14 @@ pub enum Command {
     },
     /// Print the morning brief: what needs you today, what comes back, who has something of yours
     Brief,
+    /// Read your apps once, then print the brief and show it as a notification
+    Morning,
+    /// Do that every day at a time, such as `08:30`. `off` ends it
+    Schedule(ScheduleArgs),
+    /// Print a month as Markdown: what you finished, for whom, and what it took
+    Recap(RecapArgs),
+    /// Print how many tokens Claude used, by day and by what for
+    Usage(UsageArgs),
     /// Print what you did, what waits and what is next
     Standup(StandupArgs),
     /// Print what Claude did for the inbox, step by step
@@ -217,6 +225,28 @@ pub struct TellArgs {
     /// What Claude should do next.
     #[arg(required = true)]
     pub words: Vec<String>,
+}
+
+/// Flags of `couplet schedule`.
+#[derive(Debug, Args)]
+pub struct ScheduleArgs {
+    /// The time, such as 08:30, or off. Without one, it says what is set.
+    pub at: Option<String>,
+}
+
+/// Flags of `couplet recap`.
+#[derive(Debug, Args)]
+pub struct RecapArgs {
+    /// The month, such as 2026-12, or last. The default is this month.
+    pub month: Option<String>,
+}
+
+/// Flags of `couplet usage`.
+#[derive(Debug, Args)]
+pub struct UsageArgs {
+    /// How many days, with today.
+    #[arg(long, default_value_t = crate::commands::USAGE_DAYS, value_parser = clap::value_parser!(u16).range(1..=366))]
+    pub days: u16,
 }
 
 /// Flags of `couplet standup`.

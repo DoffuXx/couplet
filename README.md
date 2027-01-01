@@ -12,7 +12,7 @@ It keeps that session for good.
 
 There are no API keys. Everything goes through the `claude` binary you already use.
 
-![Less than a minute with the demo: the brief, a quick answer, topics, skills, what Claude gets, and a check](docs/images/demo.gif)
+![A minute with the demo: the brief, a quick answer, tabs of your own, a Claude session, usage, a month, and a check](docs/images/demo.gif)
 
 ## Get it
 
@@ -46,7 +46,7 @@ You need Claude Code 2.1.295 or newer, and a work app connected to Claude.
 couplet           # asks which apps to read and what to tell Claude, then opens the inbox
 ```
 
-`r` reads your apps, `?` shows all keys, and `couplet doctor` says what is missing.
+`r` reads your apps, `couplet schedule 08:30` does it every morning, `?` shows all keys, and `couplet doctor` says what is missing.
 
 ## Documentation
 
@@ -56,6 +56,7 @@ It is also a website: **<https://doffuxx.github.io/couplet/>**
 |---|---|
 | [Get started](docs/START.md) | The demo, the setup, the first check, and what a check costs |
 | [Every day](docs/DAILY.md) | All keys and commands, and checks without a key press |
+| [Look back](docs/LOOKBACK.md) | Your month on one page, the tokens that Claude used, and a Markdown file for each task |
 | [Settings](docs/SETTINGS.md) | Themes, keys of your own, statuses, another Claude account |
 | [Profiles](docs/PROFILES.md) | A setup for each kind of work, and how to share one |
 | [Add an app](docs/CONNECTORS.md) | The built-in apps, and whatever else Claude is connected to |

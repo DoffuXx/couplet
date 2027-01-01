@@ -21,7 +21,9 @@ use crate::clock::Snooze;
 use crate::config::{Config, change_file};
 use crate::engine::{self, Trigger};
 use crate::error::{AtPath, Result};
-use crate::inbox::{Item, LogKind, PullState, Session, SessionStatus, State};
+use crate::inbox::{
+    Item, Kind, LogKind, PullState, RunKind, RunRecord, Session, SessionStatus, State, Tokens,
+};
 use crate::paths::{HOME_VARIABLE, Paths, create_private_dir};
 use crate::process::{end_signals_on_screen, wait_until};
 use crate::session;
@@ -177,21 +179,67 @@ fn live_a_little(workspace: &Workspace, shop: &Path) -> Result<()> {
         })?;
     }
 
-    let mut done = Item::new(
-        "clickup",
-        "demo117",
-        "Order mail shows the wrong date",
-        crate::inbox::Kind::Assigned,
-        ago(700),
-    );
-    done.reference = "WEB-117".into();
-    done.place = "Bike shop sprint 12".into();
-    done.unread = false;
-    let (done, _) = store.merge(done)?;
-    store.change(done.id, |item| item.state = State::Done { at: ago(95) })?;
-    store.log(LogKind::Replied, &done, ago(96))?;
-    store.log(LogKind::Done, &done, ago(95))
+    for (number, title, from, topic, finished) in FINISHED {
+        let external = format!("demo{number}");
+        let mut done = Item::new("clickup", &external, title, Kind::Assigned, ago(finished + 600));
+        (done.reference, done.from) = (format!("WEB-{number}"), from.into());
+        (done.place, done.unread) = ("Bike shop sprint 12".into(), false);
+        done.triage.topic = topic.into();
+        let (done, _) = store.merge(done)?;
+        store.change(done.id, |item| item.state = State::Done { at: ago(finished) })?;
+        store.log(LogKind::Replied, &done, ago(finished + 1))?;
+        store.log(LogKind::Done, &done, ago(finished))?;
+    }
+    for (at, run) in (0..).zip(RUNS) {
+        for (kind, thousands) in RunKind::ALL.into_iter().zip(run) {
+            let fresh = thousands * 1_000;
+            if fresh > 0 {
+                let tokens = Tokens {
+                    output: fresh / 8,
+                    cache_write: fresh / 8 * 7,
+                    cache_read: fresh * 6,
+                    ..Tokens::default()
+                };
+                let cost_usd = f64::from(u32::try_from(thousands).unwrap_or_default()) / 400.0;
+                store.record_run(&RunRecord {
+                    at: ago(at * 24 * 60 + 100),
+                    kind,
+                    tokens,
+                    cost_usd,
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
+
+/// Work of the days before: its number, title, who wanted it, what it is about, and how many
+/// minutes ago it was finished.
+const FINISHED: [(u32, &str, &str, &str, i64); 5] = [
+    (117, "Order mail shows the wrong date", "Mina Park", "", 95),
+    (109, "Say which discount was used in the cart", "Aisha Bello", "Checkout", 60 * 52),
+    (104, "Voucher field is hidden on a phone", "Aisha Bello", "Checkout", 60 * 99),
+    (101, "Product list jumps while it loads", "Mina Park", "Product page", 60 * 170),
+    (98, "Alt texts for the winter photos", "Jonas Weber", "Product page", 60 * 290),
+];
+
+/// Thousands of tokens for each of [`RunKind::ALL`], today first.
+const RUNS: [[u64; 4]; 14] = [
+    [42, 6, 9, 0],
+    [88, 21, 14, 0],
+    [74, 9, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [96, 31, 12, 18],
+    [81, 12, 0, 0],
+    [104, 26, 22, 0],
+    [67, 8, 6, 0],
+    [72, 15, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [91, 19, 8, 0],
+    [58, 11, 0, 24],
+];
 
 fn script(file: &Path, body: &str) -> Result<()> {
     fs::write(file, format!("#!/bin/sh\n{body}\n")).at(file)?;

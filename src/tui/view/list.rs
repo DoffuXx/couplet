@@ -6,7 +6,7 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::{activity, between, draw_more, wrap};
+use super::{activity, between, draw_more, spinner, wrap};
 use crate::claude::ListedSession;
 use crate::clock;
 use crate::inbox::{Item, SessionStatus, State, Urgency};
@@ -159,12 +159,16 @@ fn item_lines(
         State::Done { at } => clock::age(at, app.now.timestamp()),
         State::Open => clock::age(item.active_at, app.now.timestamp()),
     };
+    // Claude looks at it right now, so what stands here may change in a moment.
+    let is_checked = app.checking.contains(&item.id);
     let title_style = match (item.unread, is_selected) {
+        _ if is_checked => theme.active(),
         (true, _) | (_, true) => theme.strong(),
         _ => theme.text(),
     };
     let mark = match (app.marked.contains(&item.id), item.unread) {
         (true, _) => icons::before(theme.icons.marked),
+        _ if is_checked => icons::before(spinner()),
         (false, true) => icons::before(theme.icons.unread),
         (false, false) => "  ".into(),
     };
@@ -200,6 +204,8 @@ fn item_lines(
     let mut right = Vec::new();
     if let Some(work) = app.busy.get(&item.id) {
         right.push(Span::styled(format!("{}… ", work.label()), theme.accent()));
+    } else if is_checked {
+        right.push(Span::styled("checking… ", theme.active()));
     } else if let Some(session) = &item.session {
         let (_, style) = theme.session(session.status);
         // What Claude is doing says more than that it does something.
@@ -361,6 +367,10 @@ fn empty(app: &App, width: usize) -> Vec<Line<'static>> {
         ),
         (Tab::Later, _) => ("Nothing is put away", "Press z on an item to see it again later."),
         (Tab::Done, _) => ("Nothing finished yet", "Press d on an item when it is done."),
+        (Tab::Own(_), _) => (
+            "Nothing in here",
+            "Press F on a task to put it into this tab. < and > change the order.",
+        ),
         (Tab::Sessions, _) => (
             "No sessions",
             "Press a on an item to open a Claude session for it. It keeps the same session for good.",

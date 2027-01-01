@@ -17,7 +17,7 @@ use super::recheck::Verdict;
 use super::stream::Cancel;
 use crate::connector::Connector;
 use crate::error::{Error, Result};
-use crate::inbox::Item;
+use crate::inbox::{Item, RunKind};
 
 pub(super) const SCHEMA: &str = include_str!("../../prompts/check.schema.json");
 
@@ -113,6 +113,7 @@ impl Claude {
             &[Prompt::Check, Prompt::Finished, Prompt::AboutMe, Prompt::MyStyle],
         )?;
         let reading = Reading {
+            kind: RunKind::Check,
             connectors: request.sources.iter().map(|source| source.connector).collect(),
             system: &system,
             prompt: prompt(request)?,

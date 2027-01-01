@@ -15,6 +15,10 @@ send = true
 # Desktop notifications. On Linux they need notify-send.
 notify = true
 
+# A folder such as "~/couplet" gets a Markdown file for each item, with a date and a time for everything that happens to
+# it. Empty is off. Two profiles need two folders.
+markdown = ""
+
 [look]
 # "auto" is Gruvbox, light or dark like your terminal. Others: "gruvbox-dark",
 # "gruvbox-light", "catppuccin-mocha", "catppuccin-latte", "tokyo-night", "rose-pine",

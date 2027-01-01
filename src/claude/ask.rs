@@ -10,7 +10,7 @@ use super::brief;
 use super::prompts::{self, Prompt};
 use super::stream::Cancel;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, State};
+use crate::inbox::{Item, RunKind, State};
 use crate::text;
 
 /// Characters of the inbox that go along. What is over comes last, so it is cut first.
@@ -56,7 +56,7 @@ impl Claude {
             brief::WARNING,
             inbox(items, &ZonedDateTime::now())
         );
-        let answer = self.write(&system, prompt, &schema, cancel)?;
+        let answer = self.write(RunKind::Question, &system, prompt, &schema, cancel)?;
         let words = text::sanitize(answer["answer"].as_str().unwrap_or_default());
         if words.is_empty() {
             return Err(Error::Claude("it gave no answer".into()));

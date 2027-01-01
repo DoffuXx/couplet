@@ -1,5 +1,30 @@
 # Change log
 
+## 0.5.0
+
+Your own order, and a way to look back.
+
+### New
+
+- Tabs of your own: `F` puts a task into one, makes a new one, renames, moves or removes it. `6` to `9` go there. In your
+  own tabs the order is yours, and `<` and `>` move a task up and down.
+- A task that Claude looks at right now has a colour and a sign of its own, and says "checking".
+- Exact dates: when something was written, when Couplet found it, and when it was last checked.
+- `E` shows every prompt in full and lets you change it. In the fields for `Q`, `w` and `:remember`, `Ctrl+o` changes the
+  prompt behind them, and your words stay.
+- `U` and `couplet usage` show how many tokens Claude used: by day, by what for, and in which sessions. Counting starts
+  with this version, and sessions are counted back to their start.
+- `:recap` and `couplet recap 2026-12` put a month on one page: what you finished, what goes on, and who needed you.
+- `couplet morning` checks your apps once and shows your brief. `couplet schedule 08:30` does that every day with the timer
+  of your system, so nothing of Couplet has to keep running.
+- A Markdown file for each task, which grows with a date and a time for everything that happens. It is off at first:
+  `,` turns it on.
+
+### Changed
+
+- The database has one new table, for the tokens. Nothing else in it changes, and older versions can still open it.
+- A narrow window shows as many tabs as fit, and no longer only the name of one.
+
 ## 0.4.1
 
 ### Changed

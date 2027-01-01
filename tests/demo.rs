@@ -912,6 +912,109 @@ fn what_claude_gets_is_shown_word_for_word() {
     terminal.sees("# WEB-138 · Product photos load too late");
 }
 
+#[test]
+fn tabs_of_ones_own_keep_their_order() {
+    let Some(terminal) = Terminal::open(140, 40) else { return };
+    terminal.press(&["j", "F"]);
+    terminal.sees("Where does WEB-142 belong?");
+    terminal.press(&["Enter"]);
+    terminal.sees("What is the tab called?");
+    terminal.press(&["R", "e", "l", "e", "a", "s", "e", "Enter"]);
+    terminal.sees("WEB-142 is in Release");
+    terminal.press(&["F", "2"]);
+    terminal.sees("Inbox 5");
+    terminal.press(&["6"]);
+    terminal.misses("WEB-138 Product photos");
+
+    let is_above = |one: &str, other: &str| {
+        terminal.wait(one, |screen| {
+            let line = |text: &str| screen.lines().position(|line| line.contains(text));
+            line(one).is_some() && line(one) < line(other)
+        });
+    };
+    is_above("CU WEB-142", "SL Which discount");
+    // Right after a number, a key for an item only says which one it is.
+    terminal.press(&["j", "k", ">"]);
+    is_above("SL Which discount", "CU WEB-142");
+    terminal.press(&["d"]);
+    terminal.sees("Release 1");
+    terminal.press(&["u"]);
+    terminal.sees("Release 2");
+    is_above("SL Which discount", "CU WEB-142");
+
+    // The inbox sorts itself, and says so.
+    terminal.press(&["1", "j", "k", "<"]);
+    terminal.sees("This tab sorts itself");
+    terminal.press(&["F", "k", "k", "j", "e"]);
+    terminal.sees("What is the tab called now?");
+    terminal.press(&["Escape", "F", "k", "k", "j", "d"]);
+    terminal.sees("Release is gone");
+    terminal.sees("Inbox 7");
+    terminal.press(&["u"]);
+    terminal.sees("Release 2");
+}
+
+#[test]
+fn every_prompt_can_be_read_and_changed_from_where_it_is_used() {
+    let edit = "echo 'Answer in one word.' > \"$1\"";
+    let Some(terminal) = Terminal::open_with_editor(130, 40, edit) else { return };
+    terminal.press(&["E"]);
+    terminal.sees("Back to the inbox");
+    terminal.press(&["Down"]);
+    terminal.sees("# What to return");
+    terminal.press(&["Escape"]);
+    terminal.sees("Inbox 7");
+    terminal.press(&["Q", "w", "h", "o", "C-o"]);
+    let file = terminal.home().join("prompts/ask.md");
+    terminal.wait("the prompt", |_| file.exists());
+    // The words are still in the field.
+    terminal.sees("❯ who");
+    assert!(fs::read_to_string(file).expect("prompt").contains("Answer in one word."));
+}
+
+#[test]
+fn each_task_gets_a_markdown_file_once_that_is_on() {
+    let Some(terminal) = Terminal::open(130, 40) else { return };
+    let folder = terminal.home().join("notes");
+    let count = || fs::read_dir(&folder).map(Iterator::count).unwrap_or_default();
+    let config = terminal.home().join("config.toml");
+    let text = format!("markdown = '{}'\n{}", folder.display(), terminal.settings());
+    fs::write(&config, text.replace("sam's", "sam\\u0027s").replace('\'', "\"")).expect("settings");
+    assert_eq!(count(), 0);
+    // Saving anything else in the dialog reads the file again.
+    terminal.press(&[",", "j", "j", "j", "l", "Enter"]);
+    terminal.sees("The new settings are in use");
+    terminal.wait("files", |_| count() == 8);
+    terminal.press(&["j", "d"]);
+    terminal.sees("Inbox 6");
+    let read = |start: &str| {
+        let mut files = fs::read_dir(&folder).expect("folder").flatten();
+        let file = files.find(|it| it.file_name().to_string_lossy().contains(start));
+        fs::read_to_string(file.expect("a file").path()).expect("text")
+    };
+    terminal.wait("the end", |_| read("web-142").trim_end().ends_with("· Done"));
+    assert!(read("web-142").contains("Mina Park wrote"));
+}
+
+#[test]
+fn usage_and_months_are_told_in_the_inbox_and_in_the_shell() {
+    let Some(terminal) = Terminal::open(120, 45) else { return };
+    terminal.press(&["U"]);
+    terminal.sees("By what it was for");
+    terminal.sees("Checks     █");
+    terminal.press(&["Escape", ":", "r", "e", "c", "a", "p", "Enter"]);
+    terminal.sees("came in");
+    terminal.sees("Who needed you");
+    terminal.press(&["h"]);
+    terminal.sees("new tokens");
+    terminal.press(&["Escape"]);
+
+    let home = terminal.home();
+    assert!(run(&home, &["usage"]).contains("new tokens, about $"));
+    assert!(run(&home, &["recap"]).contains("came in\n"));
+    assert!(run(&home, &["morning"]).contains("need"));
+}
+
 /// Runs a command of the app outside of the demo, with the settings in `home`.
 fn run(home: &Path, args: &[&str]) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_couplet"));

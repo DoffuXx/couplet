@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::claude::{brief, describe_work};
+use crate::config::Config;
 use crate::error::Result;
 use crate::inbox::{ActivityKind, Draft, DraftOrigin, Item, LogKind, SessionStatus, Store};
 use crate::paths::Paths;
@@ -52,7 +53,9 @@ pub(super) const ITEM_VARIABLE: &str = "COUPLET_ITEM";
 /// Reads one event from Claude Code and updates the item it belongs to.
 pub fn report(paths: &Paths, input: impl Read) -> Result<Report> {
     let event: Event = serde_json::from_reader(input)?;
-    let store = Store::open(&paths.database())?;
+    // A mistake in the settings must not stop a session.
+    let config = Config::load(&paths.config_file()).unwrap_or_default();
+    let store = Store::open(&paths.database())?.with_journal(config.markdown_folder());
     let item_id = std::env::var(ITEM_VARIABLE).ok().and_then(|id| id.parse().ok());
     handle(&store, &event, item_id)
 }
@@ -363,7 +366,8 @@ mod tests {
             let event = Event { prompt: prompt.into(), ..event("UserPromptSubmit") };
             handle(&store, &event, None).expect("report");
         }
-        assert_eq!(store.log_since(Timestamp::UNIX_EPOCH).expect("log").len(), 1);
+        let log = store.log_since(Timestamp::UNIX_EPOCH).expect("log");
+        assert_eq!(log.iter().filter(|entry| entry.kind == LogKind::Session).count(), 1);
     }
 
     #[test]
