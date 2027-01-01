@@ -38,6 +38,13 @@ pub fn moment(at: Timestamp, now: &ZonedDateTime) -> String {
     local.strftime(format).to_string()
 }
 
+/// A moment as a date and a time, whatever day it is: `Jan 5 09:00`, or `Dec 30 2026 09:00`.
+pub fn exact(at: Timestamp, now: &ZonedDateTime) -> String {
+    let local = at.to_zoned_datetime(now.time_zone().clone());
+    let format = if local.year() == now.year() { "%b %-d %H:%M" } else { "%b %-d %Y %H:%M" };
+    local.strftime(format).to_string()
+}
+
 /// The choices in the snooze dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Snooze {

@@ -23,6 +23,7 @@ mod rows;
 mod screen;
 mod settings;
 mod setup;
+mod tabs;
 mod theme;
 mod undo;
 mod view;
@@ -169,6 +170,7 @@ fn fulfil(screen: &mut Screen, app: &mut App, request: Request) -> Result<()> {
                 create_file(&file).and_then(|_| screen.lend(|| editor::edit(&file, then))?);
             result.and_then(|()| app.load_settings())
         }
+        Request::Prompts => setup::show_prompts(screen, app.theme, workspace),
         request @ (Request::EditApp(_) | Request::EditPrompt(_)) => {
             match app.file_to_edit(&request) {
                 Ok((file, is_new)) => {

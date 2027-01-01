@@ -4,6 +4,7 @@ use jiff::Timestamp;
 
 use super::app::App;
 use super::dialog::Purpose;
+use super::tabs::OwnTab;
 use crate::claude::{Prompt, save_prompt, unremember};
 use crate::error::Result;
 use crate::inbox::{Draft, LogKind, State, Step, Urgency};
@@ -30,6 +31,8 @@ pub enum Undo {
     Remembered(String),
     /// Goes back to how the person wrote before.
     Style(String),
+    /// Goes back to the tabs of before.
+    Tabs(Vec<OwnTab>),
     /// An item was deleted for good. That cannot be taken back either.
     Forgotten(String),
     /// A reply went to this item. That cannot be taken back, and saying so is better than
@@ -45,7 +48,7 @@ impl Undo {
             Self::Draft { item_id, .. } | Self::Note(item_id) | Self::Sent { item_id, .. } => {
                 *item_id == id
             }
-            Self::Remembered(_) | Self::Style(_) | Self::Forgotten(_) => false,
+            Self::Remembered(_) | Self::Style(_) | Self::Tabs(_) | Self::Forgotten(_) => false,
         }
     }
 }
@@ -103,6 +106,11 @@ impl App {
                 save_prompt(&self.workspace.paths, Prompt::MyStyle, &before)?;
                 self.say("Undone. Replies are written as before");
                 return Ok(());
+            }
+            Some(Undo::Tabs(before)) => {
+                self.own_tabs = before;
+                self.say("Undone. Your tabs are as before");
+                return self.save_tabs();
             }
             Some(Undo::Remembered(line)) => {
                 let is_gone = unremember(&self.workspace.paths, &line)?;

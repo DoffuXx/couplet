@@ -216,7 +216,7 @@ impl Theme {
     }
 
     /// Something goes on.
-    fn active(self) -> Style {
+    pub fn active(self) -> Style {
         Style::new().fg(self.colors.blue)
     }
 

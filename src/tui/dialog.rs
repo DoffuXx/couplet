@@ -9,6 +9,8 @@ use jiff::{Timestamp, ZonedDateTime};
 use super::apps::AppsDialog;
 use super::line_editor::LineEditor;
 use super::settings::SettingsDialog;
+use super::tabs::TabsDialog;
+use crate::claude::Prompt;
 use crate::clock;
 use crate::config::{OpenIn, SessionMode};
 use crate::connector::OutgoingReply;
@@ -29,6 +31,8 @@ pub enum Dialog {
     Settings(Box<SettingsDialog>),
     /// Which apps are read, and the prompts.
     Apps(AppsDialog),
+    /// The person's own tabs, and where the chosen items go.
+    Tabs(TabsDialog),
     /// When the chosen items come back.
     Snooze(SnoozeDialog),
     /// The last look before a reply is sent.
@@ -370,6 +374,10 @@ pub enum Purpose {
     Remember,
     /// A question about the inbox.
     Ask,
+    /// The name of a new tab.
+    NewTab,
+    /// Another name for a tab.
+    RenameTab(usize),
 }
 
 impl Purpose {
@@ -385,6 +393,19 @@ impl Purpose {
             Self::HandOver(id) => format!("words:hand-over:{id}"),
             Self::Remember => "words:remember".into(),
             Self::Ask => "words:ask".into(),
+            Self::NewTab | Self::RenameTab(_) => "words:tab".into(),
+        }
+    }
+}
+
+impl Purpose {
+    /// The prompt that decides what Claude makes of the words.
+    pub fn prompt(self) -> Option<Prompt> {
+        match self {
+            Self::Ask => Some(Prompt::Ask),
+            Self::Wish(_) => Some(Prompt::Draft),
+            Self::Remember => Some(Prompt::AboutMe),
+            _ => None,
         }
     }
 }

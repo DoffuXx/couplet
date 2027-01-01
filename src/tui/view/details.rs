@@ -1,5 +1,6 @@
 //! Everything about one item, on the right.
 
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -129,15 +130,14 @@ impl<'a> Page<'a> {
         ]));
 
         if !item.from.is_empty() {
-            let now = self.app.now.timestamp();
             let mark = Span::styled(icons::before(theme.icons.conversation), theme.faint());
             match item.messages.last() {
                 Some(last) if last.mine => {
-                    let who = format!("You wrote last, {}", clock::ago(last.at, now));
+                    let who = format!("You wrote last, {}", self.when(last.at));
                     self.text(&who, vec![mark], theme.muted());
                 }
                 _ => {
-                    let when = clock::ago(item.active_at, now);
+                    let when = self.when(item.active_at);
                     let does = format!("{}, {when}", item.kind.label());
                     let from = clip(&item.from, self.width / 2);
                     let name = Span::styled(format!("{from} "), self.app.name_style(&item.from));
@@ -146,7 +146,6 @@ impl<'a> Page<'a> {
             }
         }
 
-        let now = self.app.now.timestamp();
         let state = match item.state {
             State::Open => match item.waits_on.as_str() {
                 "" => item.note.clone(),
@@ -167,8 +166,8 @@ impl<'a> Page<'a> {
             State::Snoozed { until } => {
                 format!("Comes back {}", clock::moment(until, &self.app.now))
             }
-            State::Done { at } if item.note.is_empty() => format!("Done {}", clock::ago(at, now)),
-            State::Done { at } => format!("Done {}: {}", clock::ago(at, now), item.note),
+            State::Done { at } if item.note.is_empty() => format!("Done {}", self.when(at)),
+            State::Done { at } => format!("Done {}: {}", self.when(at), item.note),
         };
         if !state.is_empty() {
             let icon = match item.state {
@@ -180,10 +179,22 @@ impl<'a> Page<'a> {
             let mark = Span::styled(icons::before(icon), theme.muted());
             self.text(&state, vec![mark], theme.text());
         }
-        if let (Some(seen), false, Some(source)) = (item.seen_at, item.is_done(), source) {
-            let seen = format!("Still open in {}, seen {}", source.label, clock::ago(seen, now));
-            self.text(&seen, Vec::new(), theme.faint());
+        let here = item.arrived_at.map(|at| clock::exact(at, &self.app.now));
+        let here = here.map(|at| format!("Here since {at}"));
+        let seen = item.seen_at.filter(|_| !item.is_done()).zip(source);
+        let seen = seen.map(|(at, source)| {
+            format!("Checked {}, still open in {}", self.when(at), source.label)
+        });
+        let times: Vec<_> = here.into_iter().chain(seen).collect();
+        if !times.is_empty() {
+            self.text(&times.join(". "), Vec::new(), theme.faint());
         }
+    }
+
+    /// How long ago it was, and the date: `2d ago, Dec 30 18:05`.
+    fn when(&self, at: Timestamp) -> String {
+        let now = &self.app.now;
+        format!("{}, {}", clock::ago(at, now.timestamp()), clock::exact(at, now))
     }
 
     fn warning(&mut self, item: &Item) {
@@ -355,10 +366,7 @@ impl<'a> Page<'a> {
         };
         let mut spans = vec![
             Span::styled(who.to_owned(), style),
-            Span::styled(
-                format!("  {}", clock::age(message.at, self.app.now.timestamp())),
-                theme.faint(),
-            ),
+            Span::styled(format!("  {}", self.when(message.at)), theme.faint()),
         ];
         if message.asks_me {
             spans.push(Span::styled("  asks you", theme.accent()));

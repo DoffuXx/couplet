@@ -25,7 +25,10 @@ impl App {
             Some(words) if !words.text().trim().is_empty() => {
                 rows::search(&self.items, words.text())
             }
-            _ => rows::rows(&self.items, &self.others, self.tab, self.view, &self.now),
+            _ => {
+                let own = &self.own_tabs;
+                rows::rows(&self.items, &self.others, self.tab, own, self.view, &self.now)
+            }
         };
         // A key for the marked items must not reach one that is out of sight.
         let shown: Vec<_> = (0..self.rows.len()).filter_map(|row| self.target(row)).collect();
@@ -74,7 +77,7 @@ impl App {
 
     /// How many entries a tab has.
     pub(super) fn count(&self, tab: Tab) -> usize {
-        self.items.iter().filter(|item| rows::belongs(item, tab)).count()
+        self.items.iter().filter(|item| rows::belongs(item, tab, &self.own_tabs)).count()
     }
 
     /// What a row stands for. Nothing for a heading.
@@ -244,7 +247,7 @@ impl App {
             return;
         };
         let tab = match item.state {
-            State::Open => Tab::Inbox,
+            State::Open => self.own_tab_of(id).map_or(Tab::Inbox, Tab::Own),
             State::Waiting { .. } => Tab::Waiting,
             State::Snoozed { .. } => Tab::Later,
             State::Done { .. } => Tab::Done,

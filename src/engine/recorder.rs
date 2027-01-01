@@ -31,6 +31,7 @@ impl<'a> Recorder<'a> {
             Doing::Call { app, text, .. } => (ActivityKind::Call, app.as_str(), text),
             Doing::Words(text) => (ActivityKind::Words, "", text),
             Doing::Result(text) => (ActivityKind::Result, "", text),
+            Doing::Items(_) => return,
             Doing::Answer { id, problem } => {
                 if let Some((line, since)) = self.open.remove(id) {
                     self.end_call(line, since, problem.as_deref());

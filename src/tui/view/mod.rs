@@ -110,7 +110,7 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
         left.extend(profile.map(|name| Span::styled(name, theme.accent())));
     }
     if line.width() >= width {
-        line = Line::styled(app.tab.label(), theme.strong());
+        line = Line::styled(app.tab_label(app.tab), theme.strong());
     }
     left.extend(line.spans);
     let mut lines = vec![between(left, right, width)];
@@ -124,7 +124,7 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
 fn tabs(app: &App, has_icons: bool) -> Line<'static> {
     let theme = app.theme;
     let mut tabs = Vec::new();
-    for tab in Tab::ALL {
+    for tab in app.tabs() {
         let is_current = tab == app.tab && app.search.is_none();
         let style = if is_current { theme.strong().underlined() } else { theme.muted() };
         let start = tabs.len();
@@ -136,14 +136,20 @@ fn tabs(app: &App, has_icons: bool) -> Line<'static> {
                 Tab::Later => theme.icons.later,
                 Tab::Done => theme.icons.finished,
                 Tab::Sessions => theme.icons.sessions,
+                Tab::Own(_) => "",
             };
             let style = if is_current { theme.accent() } else { theme.faint() };
             tabs.push(Span::styled(icons::before(icon), style));
         }
-        tabs.push(Span::styled(tab.label(), style));
+        tabs.push(Span::styled(app.tab_label(tab), style));
         let count = app.count(tab);
         if tab != Tab::Done && count > 0 {
-            let style = if is_current { theme.accent() } else { theme.faint() };
+            // Nothing urgent may hide in a tab that is rarely opened.
+            let style = match tab {
+                Tab::Own(_) if app.is_urgent_in(tab) => theme.bad(),
+                _ if is_current => theme.accent(),
+                _ => theme.faint(),
+            };
             tabs.push(Span::styled(format!(" {count}"), style));
         }
         tabs.push(" ".into());

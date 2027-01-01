@@ -3,6 +3,7 @@
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::app::Tab;
+use super::tabs::OwnTab;
 use crate::claude::ListedSession;
 use crate::inbox::{Item, SessionStatus, State, Urgency};
 
@@ -35,6 +36,7 @@ impl View {
     /// Later what comes back first.
     pub fn order_in(self, tab: Tab) -> &'static str {
         match (tab, self.is_reversed) {
+            (Tab::Own(_), _) => "The order is yours here: < and > move a task",
             (Tab::Later, false) => "What comes back first is on top",
             (Tab::Later, true) => "What comes back last is on top",
             (Tab::Waiting, true) => "Newest first",
@@ -47,6 +49,10 @@ impl View {
 /// The section of an item in the inbox that has no topic.
 pub const NO_TOPIC: &str = "Everything else";
 
+/// The sections that can't wait.
+pub const ASKS_YOU: &str = "Claude asks you";
+pub const NOW: &str = "Now";
+
 /// The section in Waiting for items that nobody is known to have.
 pub const NOBODY: &str = "Their turn";
 
@@ -55,15 +61,24 @@ pub fn rows(
     items: &[Item],
     others: &[ListedSession],
     tab: Tab,
+    own: &[OwnTab],
     view: View,
     now: &ZonedDateTime,
 ) -> Vec<Row> {
+    if let Tab::Own(index) = tab {
+        // The person's order, and nothing that sorts it again.
+        let place = |id: &i64| items.iter().position(|item| item.id == *id);
+        let listed = own.get(index).into_iter().flat_map(|tab| &tab.items).filter_map(place);
+        return listed.filter(|at| items[*at].state == State::Open).map(Row::Item).collect();
+    }
     let is_new = |item: &Item| view.since.is_none_or(|since| item.arrived_at > Some(since));
     let holders = if tab == Tab::Waiting { holders(items) } else { Vec::new() };
     let mut entries: Vec<(usize, &str, i64, usize)> = items
         .iter()
         .enumerate()
-        .filter(|(_, item)| belongs(item, tab) && is_new(item))
+        // What is new is listed wherever it is.
+        .filter(|(_, item)| belongs(item, tab, if view.since.is_some() { &[] } else { own }))
+        .filter(|(_, item)| is_new(item))
         .map(|(index, item)| {
             let (rank, section) = match holders.iter().position(|name| *name == item.holder()) {
                 Some(rank) => (rank, holders[rank]),
@@ -139,9 +154,15 @@ pub fn hit(item: &Item, words: &str) -> Option<String> {
 }
 
 /// Whether an item is listed in a tab.
-pub fn belongs(item: &Item, tab: Tab) -> bool {
+pub fn belongs(item: &Item, tab: Tab, own: &[OwnTab]) -> bool {
     match tab {
-        Tab::Inbox => item.state == State::Open,
+        Tab::Inbox => {
+            item.state == State::Open && !own.iter().any(|tab| tab.items.contains(&item.id))
+        }
+        Tab::Own(index) => {
+            item.state == State::Open
+                && own.get(index).is_some_and(|it| it.items.contains(&item.id))
+        }
         Tab::Waiting => matches!(item.state, State::Waiting { .. }),
         Tab::Later => matches!(item.state, State::Snoozed { .. }),
         Tab::Done => item.is_done(),
@@ -152,11 +173,11 @@ pub fn belongs(item: &Item, tab: Tab) -> bool {
 /// The section of an item, and the section's place in the list.
 pub fn section(item: &Item, tab: Tab, now: &ZonedDateTime) -> (usize, &'static str) {
     match tab {
-        Tab::Inbox if item.session_asks_you() => (0, "Claude asks you"),
-        Tab::Inbox if !item.needs_me => (5, "Good to know"),
-        Tab::Inbox if item.triage.urgency == Urgency::Now => (1, "Now"),
-        Tab::Inbox if item.session_is_your_turn() => (2, "Claude is ready"),
-        Tab::Inbox => match item.triage.urgency {
+        Tab::Inbox | Tab::Own(_) if item.session_asks_you() => (0, ASKS_YOU),
+        Tab::Inbox | Tab::Own(_) if !item.needs_me => (5, "Good to know"),
+        Tab::Inbox | Tab::Own(_) if item.triage.urgency == Urgency::Now => (1, NOW),
+        Tab::Inbox | Tab::Own(_) if item.session_is_your_turn() => (2, "Claude is ready"),
+        Tab::Inbox | Tab::Own(_) => match item.triage.urgency {
             Urgency::Later => (4, "Can wait"),
             Urgency::Now | Urgency::Today => (3, "Today"),
         },
@@ -286,6 +307,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_of_ones_own_keeps_its_order_and_takes_its_items_out_of_the_inbox() {
+        let now = jiff::Timestamp::UNIX_EPOCH.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        let items: Vec<_> = (1..=4)
+            .map(|id| {
+                let mut item = Item::new("a", &id.to_string(), "x", Kind::Mention, now.timestamp());
+                (item.id, item.needs_me) = (id, true);
+                item
+            })
+            .collect();
+        let own = [OwnTab { name: "Release".into(), items: vec![3, 9, 1] }];
+        let list = |tab, view| rows(&items, &[], tab, &own, view, &now);
+        // The item 9 is gone for good, which bothers nobody.
+        assert_eq!(list(Tab::Own(0), View::default()), [Row::Item(2), Row::Item(0)]);
+        assert_eq!(
+            list(Tab::Inbox, View::default())[1..],
+            [Row::Item(1), Row::Item(3)],
+            "the others stay in the inbox"
+        );
+    }
+
+    #[test]
     fn the_inbox_starts_with_what_is_urgent() {
         let mut fyi = item("fyi", 9, Urgency::Now);
         fyi.needs_me = false;
@@ -300,7 +342,7 @@ mod tests {
         ];
         let now = "2026-03-02T09:00[UTC]".parse().expect("time");
         assert_eq!(
-            rows(&items, &[], Tab::Inbox, View::default(), &now),
+            rows(&items, &[], Tab::Inbox, &[], View::default(), &now),
             [
                 heading("Now"),
                 Row::Item(3),
@@ -330,7 +372,7 @@ mod tests {
         ];
         let now = "2026-03-02T09:00[UTC]".parse().expect("time");
         assert_eq!(
-            rows(&items, &[], Tab::Inbox, View::default(), &now),
+            rows(&items, &[], Tab::Inbox, &[], View::default(), &now),
             [
                 heading("Now"),
                 Row::Item(5),
@@ -346,7 +388,7 @@ mod tests {
         assert_eq!(topics(&items), ["Checkout", "Photos"]);
         let view = View { is_by_topic: true, ..View::default() };
         assert_eq!(
-            rows(&items, &[], Tab::Inbox, view, &now),
+            rows(&items, &[], Tab::Inbox, &[], view, &now),
             [
                 heading("Checkout"),
                 Row::Item(5),
@@ -367,7 +409,7 @@ mod tests {
         let mut items = [item("a", 1, Urgency::Today), item("b", 5, Urgency::Today)];
         items[1].arrived_at = at(50);
         let now = "2026-03-02T09:00[UTC]".parse().expect("time");
-        let list = |view| rows(&items, &[], Tab::Inbox, view, &now);
+        let list = |view| rows(&items, &[], Tab::Inbox, &[], view, &now);
         let news = View { since: at(40), ..View::default() };
         assert_eq!(list(news), [heading("Today"), Row::Item(1)]);
         let oldest = View { is_reversed: true, ..View::default() };
@@ -389,7 +431,7 @@ mod tests {
             [waits("a", "Ana", 9), waits("b", "Tom", 1), waits("c", "Ana", 5), waits("d", "", 0)];
         let now = "2026-03-02T09:00[UTC]".parse().expect("time");
         assert_eq!(
-            rows(&items, &[], Tab::Waiting, View::default(), &now),
+            rows(&items, &[], Tab::Waiting, &[], View::default(), &now),
             [
                 heading("Tom"),
                 Row::Item(1),

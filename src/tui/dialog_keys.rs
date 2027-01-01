@@ -65,6 +65,16 @@ impl App {
             }
             return Ok(());
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.code == KeyCode::Char('o')
+            && let Dialog::Text(text) = &dialog
+            && let Some(prompt) = text.purpose.prompt()
+        {
+            // The words in the field stay, and what is asked next uses the new prompt.
+            self.request = Some(Request::EditPrompt(prompt));
+            self.dialog = Some(dialog);
+            return Ok(());
+        }
         match dialog {
             Dialog::Page { page: Page::Help, .. } if key.code == KeyCode::Char('/') => {
                 self.dialog = Some(Dialog::Commands(CommandsDialog::default()));
@@ -113,6 +123,7 @@ impl App {
             }
             Dialog::Settings(dialog) => self.handle_settings(dialog, key),
             Dialog::Apps(dialog) => self.handle_apps(dialog, key),
+            Dialog::Tabs(dialog) => self.handle_tabs(dialog, key),
             Dialog::Snooze(dialog) => self.handle_snooze(dialog, key),
             Dialog::Send(dialog) => self.handle_send(dialog, key),
             Dialog::Session(dialog) => self.handle_session(dialog, key),
@@ -375,6 +386,7 @@ impl App {
                 if let Some(item) = self.workspace.store.item(*id)? {
                     self.workspace.store.forget(&item)?;
                     self.undo.retain(|step| !step.is_about(item.id));
+                    self.drop_from_tabs(item.id)?;
                     // A question or its answer can hold words of any item.
                     self.asked = None;
                     self.kept_words.remove(&Purpose::Ask);
@@ -392,8 +404,9 @@ impl App {
     /// Esc closes a text field, but a sentence is too much to type twice.
     fn keep_words(&mut self, dialog: &TextDialog) {
         let words = dialog.editor.text().trim();
-        if words.is_empty() {
-            // It was emptied on purpose, maybe after the safety net took the words.
+        let is_name = matches!(dialog.purpose, Purpose::NewTab | Purpose::RenameTab(_));
+        if words.is_empty() || is_name {
+            // A name is typed again in no time. Everything else was emptied on purpose, maybe after the safety net took the words.
             self.kept_words.remove(&dialog.purpose);
             self.save_words(dialog.purpose, "");
         } else {
@@ -408,6 +421,7 @@ impl App {
                 Purpose::Topic(_) => ":topic",
                 Purpose::Remember => ":remember",
                 Purpose::Ask => "Q",
+                Purpose::NewTab | Purpose::RenameTab(_) => "F",
             };
             self.say(format!("{key} brings your words back"));
         }
@@ -476,6 +490,8 @@ impl App {
             (words, Purpose::Remember) => self.remember_about_me(words),
             (title, Purpose::Note) => self.add_note(title),
             (name, Purpose::NewApp) => self.new_app(name),
+            (name, Purpose::NewTab) => self.new_tab(name),
+            (name, Purpose::RenameTab(index)) => self.rename_tab(index, name),
             (line, Purpose::Tell(item_id)) => self.tell_claude(item_id, line),
             (wish, Purpose::Wish(item_id)) => self.write_wish(item_id, wish),
         }

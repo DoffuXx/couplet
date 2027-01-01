@@ -34,6 +34,8 @@ pub enum Action {
     Sources,
     Settings,
     Apps,
+    Prompts,
+    Tabs,
     ChangeLog,
     Activity,
     Help,
@@ -85,6 +87,9 @@ pub enum ItemAction {
     HandOver,
     MoreUrgent,
     LessUrgent,
+    /// Up and down in a tab of one's own.
+    MoveUp,
+    MoveDown,
 }
 
 /// A key press.
@@ -160,8 +165,8 @@ const fn bind(
 use Action::Item;
 use ItemAction::{
     CopyDraft, CopyLink, Edit, Finish, Forget, HandOver, LessUrgent, LookCloser, Mark, MoreUrgent,
-    Mute, NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send, SessionOptions, ShowPrompt,
-    Skill, Snooze, Tell, Tick, Topic, Untick, Wait, Wish,
+    MoveDown, MoveUp, Mute, NextRelated, OpenLink, OpenPull, OpenSession, Prepare, Send,
+    SessionOptions, ShowPrompt, Skill, Snooze, Tell, Tick, Topic, Untick, Wait, Wish,
 };
 use Key::{Char, Code, Ctrl};
 use KeyCode::{BackTab, End, Enter, Esc, Home, Left, PageDown, PageUp, Right};
@@ -202,6 +207,8 @@ pub const GROUPS: [Group; 5] = [
             bind("hand-over", &[Char('M')], "M", Item(HandOver), "Somebody else has it now: name them, and when you want to ask again"),
             bind("more-urgent", &[Char('+')], "+ -", Item(MoreUrgent), "More urgent, less urgent. It stays like that until there is news"),
             bind("less-urgent", &[Char('-')], "", Item(LessUrgent), "Less urgent"),
+            bind("move-up", &[Char('<')], "< >", Item(MoveUp), "Move it up or down. In your own tabs, the order is yours"),
+            bind("move-down", &[Char('>')], "", Item(MoveDown), "Move it down"),
             bind("topic", &[], "", Item(Topic), "Say what it is about, so it stands with others about the same"),
             bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Select it, then d, z, m or b takes all of them"),
             bind("mark-all", &[Char('V')], "V", Action::MarkAll, "Select the whole list, or nothing. Good after a search"),
@@ -233,6 +240,11 @@ pub const GROUPS: [Group; 5] = [
             bind("put-away", &[Char('3')], "", Action::Show(Tab::Later), "Go to Later"),
             bind("finished", &[Char('4')], "", Action::Show(Tab::Done), "Go to Done"),
             bind("sessions", &[Char('5')], "", Action::Show(Tab::Sessions), "Go to Sessions"),
+            bind("own-tab-1", &[Char('6')], "6 to 9", Action::Show(Tab::Own(0)), "Go to a tab of your own"),
+            bind("own-tab-2", &[Char('7')], "", Action::Show(Tab::Own(1)), "Go to your second tab"),
+            bind("own-tab-3", &[Char('8')], "", Action::Show(Tab::Own(2)), "Go to your third tab"),
+            bind("own-tab-4", &[Char('9')], "", Action::Show(Tab::Own(3)), "Go to your fourth tab"),
+            bind("tabs", &[Char('F')], "F", Action::Tabs, "Put it into a tab of your own. New, rename, move and remove are there too"),
             bind("search", &[Char('/')], "/", Action::Search, "Search everything"),
             bind("news", &[Char('.')], ".", Action::News, "Only what is new since you were away"),
             bind("order", &[Char('O')], "O", Action::Order, "Oldest first in each section, or newest first again"),
@@ -252,6 +264,7 @@ pub const GROUPS: [Group; 5] = [
             bind("sources", &[Char('i')], "i", Action::Sources, "Sources, limits and usage"),
             bind("settings", &[Char(',')], ",", Action::Settings, "Theme, icons and other settings"),
             bind("apps", &[Char('I')], "I", Action::Apps, "Add apps, turn them off, edit prompts"),
+            bind("prompts", &[Char('E')], "E", Action::Prompts, "Every prompt in full: what Claude is told, and how to change it"),
             bind("change-log", &[Char('c')], "c", Action::ChangeLog, "What changed in Couplet"),
             bind("ask", &[Char('Q')], "Q", Action::Ask, "Ask Claude about your inbox: what did I promise Aisha?"),
             bind("brief", &[Char('B')], "B", Action::Brief, "The morning brief: what needs you today, and who has something of yours"),

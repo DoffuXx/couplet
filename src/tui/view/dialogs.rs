@@ -16,7 +16,7 @@ use crate::connector::MENTION;
 use crate::inbox::{Item, SessionStatus};
 use crate::text::{clip, clip_start};
 use crate::tui::actions::HandOver;
-use crate::tui::app::App;
+use crate::tui::app::{App, Tab};
 use crate::tui::apps::{AppsDialog, AppsRow};
 use crate::tui::dialog::{
     CommandsDialog, Confirm, Dialog, FolderDialog, Page, Purpose, SendChoice, SendDialog,
@@ -26,6 +26,7 @@ use crate::tui::dialog_keys::snooze_until;
 use crate::tui::keys;
 use crate::tui::line_editor::LineEditor;
 use crate::tui::settings::{SettingsDialog, SettingsField};
+use crate::tui::tabs::TabsDialog;
 use crate::tui::theme::{AUTO, Theme};
 
 /// Folders that are listed at once.
@@ -39,6 +40,9 @@ const MAX_QUOTE: usize = 4;
 
 /// Names that the send dialog lists.
 const MAX_NAMES: usize = 6;
+
+/// For the fields whose words go to Claude.
+const CHANGE_PROMPT: Hint = ("^o", "change the prompt");
 
 /// What a dialog shows.
 struct Sheet {
@@ -69,6 +73,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Dialog::Page { page, scroll } => read_only(app, *page, *scroll, room),
         Dialog::Settings(dialog) => settings(app, dialog, room, usize::from(area.height)),
         Dialog::Apps(dialog) => apps(app, dialog, room, usize::from(area.height)),
+        Dialog::Tabs(dialog) => tabs(app, dialog, room),
         Dialog::Snooze(dialog) => snooze(app, dialog, room),
         Dialog::Send(dialog) => send(theme, &app.now, dialog, room, usize::from(area.height)),
         Dialog::Session(dialog) => session(theme, dialog, room),
@@ -381,6 +386,37 @@ fn commands(theme: Theme, dialog: &CommandsDialog, width: usize, height: usize) 
     }
 }
 
+/// The tabs of one's own, and where the chosen items go.
+fn tabs(app: &App, dialog: &TabsDialog, width: usize) -> Sheet {
+    let (title, does) = match app.chosen().as_slice() {
+        [] => ("Your own tabs".into(), "go there"),
+        [item] => (format!("Where does {} belong?", item.short_name()), "put it there"),
+        many => (format!("Where do these {} belong?", many.len()), "put them there"),
+    };
+    let own = (0..app.own_tabs.len()).map(Tab::Own);
+    let places = std::iter::once(Tab::Inbox).chain(own).enumerate();
+    let mut lines: Vec<_> = places
+        .map(|(index, tab)| {
+            let label = format!("{:<22}", app.tab_label(tab));
+            let mut line = option(app.theme, index, dialog.choice, &label);
+            let about = match (tab, app.count(tab)) {
+                (Tab::Inbox, _) => "sorts itself by what matters first".into(),
+                (_, 1) => "1 task".into(),
+                (_, count) => format!("{count} tasks"),
+            };
+            line.push_span(Span::styled(about, app.theme.faint()));
+            line
+        })
+        .collect();
+    lines.push(option(app.theme, lines.len(), dialog.choice, "New tab…"));
+    let mut hints = vec![("Enter", does)];
+    if (1..=app.own_tabs.len()).contains(&dialog.choice) {
+        hints.extend([("e", "rename"), ("< >", "move the tab"), ("d", "remove")]);
+    }
+    hints.push(("Esc", "cancel"));
+    Sheet { title: clip(&title, width), text: Vec::new(), pinned: lines, hints, scroll: 0 }
+}
+
 fn snooze(app: &App, dialog: &SnoozeDialog, width: usize) -> Sheet {
     let title = match dialog.items.as_slice() {
         [item] => format!("When should {} come back?", item.short_name()),
@@ -671,6 +707,8 @@ fn asks(app: &App, dialog: &TextDialog) -> (String, &'static str, &'static str) 
             let does = if dialog.editor.text().is_empty() { "no topic" } else { "put it there" };
             (format!("What {what} about?"), "a word or two, such as Checkout", does)
         }
+        Purpose::NewTab => ("What is the tab called?".into(), "such as Release", "make it"),
+        Purpose::RenameTab(_) => ("What is the tab called now?".into(), "", "rename it"),
         Purpose::NewApp => ("What is the app called?".into(), "such as asana", "write its file"),
     }
 }
@@ -693,6 +731,8 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
             .map(|session| session.last_words.as_str()),
         Purpose::Note
         | Purpose::NewApp
+        | Purpose::NewTab
+        | Purpose::RenameTab(_)
         | Purpose::HandOver(_)
         | Purpose::Topic(_)
         | Purpose::Remember
@@ -722,6 +762,7 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
             hints.insert(1, ("Tab", "add words"));
         }
     }
+    hints.extend(dialog.purpose.prompt().map(|_| CHANGE_PROMPT));
     let mut quote = quoted.filter(|text| !text.is_empty()).map(quote).unwrap_or_default();
     quote.truncate(MAX_QUOTE.min(height.saturating_sub(lines.len() + 5)));
     Sheet { title, text: quote, pinned: lines, hints, scroll: 0 }
@@ -747,6 +788,7 @@ fn asking(
         }
         None => {}
     }
+    hints.push(CHANGE_PROMPT);
     Sheet { title, text: pages::answer(app, width), pinned, hints, scroll: dialog.scroll }
 }
 
