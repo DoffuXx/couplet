@@ -144,10 +144,12 @@ pub enum LogKind {
     Arrived,
     /// A step of it was ticked.
     Step,
+    /// The person gave it to somebody else.
+    Handed,
 }
 
 impl LogKind {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Done,
         Self::Closed,
         Self::Replied,
@@ -155,6 +157,7 @@ impl LogKind {
         Self::Merged,
         Self::Arrived,
         Self::Step,
+        Self::Handed,
     ];
 
     fn name(self) -> &'static str {
@@ -166,6 +169,7 @@ impl LogKind {
             Self::Merged => "merged",
             Self::Arrived => "arrived",
             Self::Step => "step",
+            Self::Handed => "handed",
         }
     }
 }
@@ -518,15 +522,15 @@ impl Store {
         log(&self.db, kind, item, at)
     }
 
-    /// Takes back the newest entry of a kind for an item.
-    pub fn unlog(&self, kind: LogKind, item_id: i64) -> Result<()> {
-        self.db.execute(
+    /// Takes back the newest entry of a kind for an item. Says whether there was one.
+    pub fn unlog(&self, kind: LogKind, item_id: i64) -> Result<bool> {
+        let gone = self.db.execute(
             "DELETE FROM log WHERE rowid = (
                  SELECT max(rowid) FROM log WHERE kind = ?1 AND item_id = ?2
              )",
             params![kind.name(), item_id],
         )?;
-        Ok(())
+        Ok(gone > 0)
     }
 
     /// The log since a moment, oldest first.

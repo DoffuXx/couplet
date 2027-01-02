@@ -88,10 +88,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     };
 
     // The dialog covers the place where problems are told.
-    if let Some(toast) = app.toast.as_ref().filter(|toast| toast.is_problem) {
-        let mark = Span::styled("! ", theme.bad());
-        let problem = wrap(&toast.text, room, vec![mark], theme.bad());
-        sheet.pinned.splice(0..0, problem);
+    let is_read = matches!(dialog, Dialog::Page { .. });
+    if let Some(toast) = app.toast.as_ref().filter(|toast| toast.is_problem || is_read) {
+        let (mark, style) =
+            if toast.is_problem { ("! ", theme.bad()) } else { ("· ", theme.accent()) };
+        let said = wrap(&toast.text, room, vec![Span::styled(mark, style)], style);
+        sheet.pinned.splice(0..0, said);
     }
 
     sheet.hints.sort_by_key(|(key, _)| *key == "Esc");
@@ -186,9 +188,16 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         hints.insert(0, ("y", "copy it with links"));
     }
     if page == Page::Recap {
-        hints.splice(0..0, [("h l", "another month"), ("y", "copy it")]);
+        hints.splice(
+            0..0,
+            [
+                ("h l", "another month"),
+                ("y", "copy it"),
+                ("o", if app.recap_view.is_for_others { "with everything" } else { "for others" }),
+            ],
+        );
         if !app.own_tabs.is_empty() {
-            hints.insert(1, ("Tab", "only one tab"));
+            hints.insert(2, ("Tab", "only one tab"));
         }
     }
     if page == Page::Help {

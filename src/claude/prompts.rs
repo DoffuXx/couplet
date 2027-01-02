@@ -127,7 +127,7 @@ impl Prompt {
 
 /// Built-in prompts of earlier versions. `couplet init` used to write a copy of each, and one
 /// that nobody changed is not somebody's own.
-const OLD: [u64; 2] = [0xa3ea_87ec_e647_761c, 0xd266_242e_8be0_e98c];
+const OLD: [u64; 3] = [0xa3ea_87ec_e647_761c, 0xd266_242e_8be0_e98c, 0x4c5a_5c4b_3bbf_d30e];
 
 /// FNV-1a.
 fn hash(text: &str) -> u64 {

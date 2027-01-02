@@ -563,9 +563,8 @@ impl App {
     /// Brings the chosen items back to the inbox. The key that put them away does it.
     fn open_again(&mut self) -> Result<()> {
         let chosen = self.take_chosen();
-        for item in chosen.iter().filter(|item| item.is_done()) {
-            self.workspace.store.unlog(LogKind::Done, item.id)?;
-        }
+        let done = chosen.iter().filter(|item| item.is_done());
+        let done: Vec<_> = done.map(|item| item.id).collect();
         self.change(chosen, Some("Back in the inbox"), None, |item| {
             // The next check would only finish it again.
             item.stays_open |= item.is_done();
@@ -573,7 +572,8 @@ impl App {
             item.is_over_in_app = false;
             item.state = State::Open;
             item.note.clear();
-        })
+        })?;
+        self.unlog(LogKind::Done, &done)
     }
 
     fn wait(&mut self) -> Result<()> {
@@ -642,7 +642,7 @@ impl App {
             return Ok(());
         }
         let say = format!("{} has it now", given.name);
-        self.change(items, Some(&say), None, |item| {
+        self.change(items, Some(&say), Some(LogKind::Handed), |item| {
             item.wait_for(&given.name, given.back, Timestamp::now());
         })
     }
@@ -762,14 +762,12 @@ impl App {
     }
 
     fn mark_step(&mut self, item: &Item, step: usize, done: bool) -> Result<()> {
-        if !done {
-            self.workspace.store.unlog(LogKind::Step, item.id)?;
-        }
         self.change(vec![item.clone()], None, done.then_some(LogKind::Step), |item| {
             if let Some(step) = item.triage.steps.get_mut(step) {
                 step.done = done;
             }
-        })
+        })?;
+        if done { Ok(()) } else { self.unlog(LogKind::Step, &[item.id]) }
     }
 
     pub(super) fn read_reminder<'a>(&self, note: &'a str) -> Reminder<'a> {

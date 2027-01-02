@@ -22,7 +22,8 @@ use crate::config::{Config, change_file};
 use crate::engine::{self, Trigger};
 use crate::error::{AtPath, Result};
 use crate::inbox::{
-    Item, Kind, LogKind, PullState, RunKind, RunRecord, Session, SessionStatus, State, Tokens,
+    Item, Kind, LogKind, PullState, RunKind, RunRecord, SentReply, Session, SessionStatus, State,
+    Tokens,
 };
 use crate::paths::{HOME_VARIABLE, Paths, create_private_dir};
 use crate::process::{end_signals_on_screen, wait_until};
@@ -192,7 +193,21 @@ fn live_a_little(workspace: &Workspace, shop: &Path) -> Result<()> {
         let (done, _) = store.merge(done)?;
         store.change(done.id, |item| item.state = State::Done { at: ago(finished) })?;
         store.log(LogKind::Replied, &done, ago(finished + 1))?;
+        store.record_sent(&SentReply {
+            at: ago(finished + 1),
+            item_id: done.id,
+            target: format!("ClickUp WEB-{number}"),
+            address: format!("demo{number}"),
+            text: "Done, and live since this morning.".into(),
+            url: String::new(),
+        })?;
         store.log(LogKind::Done, &done, ago(finished))?;
+    }
+    // All of it came in with the first check just now. The month should tell when it was written.
+    for item in store.items()? {
+        store.unlog(LogKind::Arrived, item.id)?;
+        let at = item.messages.first().map_or(item.active_at, |message| message.at);
+        store.log(LogKind::Arrived, &item, at)?;
     }
     for (at, run) in (0..).zip(RUNS) {
         for (kind, thousands) in RunKind::ALL.into_iter().zip(run) {

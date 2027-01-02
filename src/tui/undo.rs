@@ -96,6 +96,17 @@ impl App {
         self.redo.retain(&fits);
     }
 
+    /// Takes lines out of the log for what was just changed. `u` brings them back.
+    pub(super) fn unlog(&mut self, kind: LogKind, items: &[i64]) -> Result<()> {
+        let Some(Undo::Items(steps)) = self.undo.last_mut() else { return Ok(()) };
+        for step in steps.iter_mut().filter(|step| items.contains(&step.item_id)) {
+            if self.workspace.store.unlog(kind, step.item_id)? {
+                (step.logged, step.is_logged) = (Some(kind), false);
+            }
+        }
+        Ok(())
+    }
+
     /// Goes one step back, and says what came of it.
     pub(super) fn take_back(&mut self) -> Result<()> {
         match self.undo.pop() {
@@ -179,8 +190,15 @@ impl App {
             })?;
             if let Some((item, other)) = item.zip(other) {
                 match logged {
-                    Some(kind) if is_logged => self.workspace.store.unlog(kind, item.id)?,
-                    Some(kind) => self.workspace.store.log(kind, &item, self.now.timestamp())?,
+                    Some(kind) if is_logged => drop(self.workspace.store.unlog(kind, item.id)?),
+                    Some(kind) => {
+                        // What was finished last week is not finished today.
+                        let at = match item.state {
+                            State::Done { at } if kind == LogKind::Done => at,
+                            _ => self.now.timestamp(),
+                        };
+                        self.workspace.store.log(kind, &item, at)?;
+                    }
                     None => {}
                 }
                 names.push((item.id, item.title));

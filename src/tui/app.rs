@@ -5,7 +5,6 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use ratatui::style::Style;
 
@@ -15,6 +14,7 @@ use super::icons;
 use super::jobs::{JobReport, Jobs};
 use super::keys::{Action, Keymap};
 use super::line_editor::LineEditor;
+use super::reports::RecapView;
 use super::rows::{Row, View};
 use super::screen;
 use super::theme::{Theme, is_terminal_light};
@@ -308,11 +308,9 @@ pub struct App {
     pub asked: Option<Asked>,
     /// The page about usage, once it is counted.
     pub(super) usage_report: Option<UsageReport>,
-    /// The month of the recap, by its first day, and its text once it is there.
-    pub(super) recap_of: Date,
+    /// What the recap is about, and its text once it is there.
+    pub recap_view: RecapView,
     pub(super) recap: Option<String>,
-    /// The own tab that the recap is about. All of them when missing.
-    pub(super) recap_tab: Option<usize>,
     /// How the person writes, as Claude described it. It is not kept yet.
     pub style: Option<Vec<String>>,
     pub is_learning_style: bool,
@@ -421,9 +419,8 @@ impl App {
             is_popup,
             asked: None,
             usage_report: None,
-            recap_of: this_month(),
+            recap_view: RecapView { month: this_month(), tab: None, is_for_others: false },
             recap: None,
-            recap_tab: None,
             style: None,
             is_learning_style: false,
             skills: None,

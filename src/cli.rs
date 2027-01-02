@@ -256,6 +256,9 @@ pub struct RecapArgs {
     /// Only what is in this tab of your own, such as the one of a client.
     #[arg(long)]
     pub tab: Option<String>,
+    /// For a manager or a client: without your own notes, and without what is about Claude.
+    #[arg(long)]
+    pub for_others: bool,
 }
 
 /// Flags of `couplet usage`.

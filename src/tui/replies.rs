@@ -465,7 +465,7 @@ fn warnings(item: &Item, reply: &OutgoingReply, text: &str) -> Vec<String> {
     }
     for name in &reply.plain_mentions {
         warnings.push(format!(
-            "@{name} notifies nobody. Write the name as it stands in the conversation, and a comma after it"
+            "@{name} notifies nobody. Only whoever wrote in this conversation can be mentioned, with the name as it stands there and a comma after it"
         ));
     }
     warnings

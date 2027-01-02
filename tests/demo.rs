@@ -933,6 +933,25 @@ fn what_was_undone_can_be_done_again() {
 }
 
 #[test]
+fn a_month_keeps_what_was_opened_again_by_mistake() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let home = terminal.home();
+    let before = run(&home, &["recap", "last"]) + &run(&home, &["recap"]);
+    terminal.press(&["4", "j", "k", "d"]);
+    terminal.sees("Back in the inbox");
+    terminal.press(&["u"]);
+    terminal.sees("Undone: ");
+    assert_eq!(run(&home, &["recap", "last"]) + &run(&home, &["recap"]), before);
+
+    // What somebody else has now is told too, and a page for others says nothing of Claude.
+    terminal.press(&["1", "j", "k", "j", "M", "M", "i", "n", "a", "Enter"]);
+    terminal.sees("has it now");
+    let page = run(&home, &["recap", "--for-others"]);
+    assert!(page.contains("## Handed to others"), "{page}");
+    assert!(!page.contains("Claude"), "{page}");
+}
+
+#[test]
 fn own_words_go_out_as_they_are() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
     terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w"]);

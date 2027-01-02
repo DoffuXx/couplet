@@ -57,6 +57,7 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
             LogKind::Replied => "replied",
             LogKind::Session | LogKind::Step => "worked on it",
             LogKind::Merged => "merged",
+            LogKind::Handed => "handed over",
             // Nothing that the person did.
             LogKind::Arrived => continue,
         };
@@ -79,6 +80,8 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
     let done = worked.iter().filter_map(|(entry, kinds)| {
         match items.iter().find(|item| item.id == entry.item_id) {
             Some(item) if is_left(&item) || is_waiting(&item) || !item.is_public() => None,
+            // Somebody else finished what was only good to know here.
+            Some(item) if !item.needs_me && kinds.iter().all(|kind| *kind == CLOSED) => None,
             Some(item) => Some(bullet(item, has_links, &kinds.join(", "))),
             // An old one that is no longer listed.
             None => Some(format!("{} ({})", label(&entry.name, &entry.title), kinds.join(", "))),

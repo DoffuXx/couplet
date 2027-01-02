@@ -232,6 +232,12 @@ fn read_date(text: &str, today: Date) -> Option<Date> {
         "tomorrow" | "tom" => return today.tomorrow().ok(),
         _ => {}
     }
+    if let Some(weekday) = text.strip_prefix("next ").and_then(read_weekday) {
+        // The one of the week that starts on Monday, whatever day it is.
+        let monday = today.nth_weekday(1, Weekday::Monday).ok()?;
+        let days = Weekday::Monday.until(weekday);
+        return monday.checked_add(i64::from(days).days()).ok();
+    }
     if let Some(weekday) = read_weekday(text) {
         let days = match today.weekday().until(weekday) {
             0 => 7,
@@ -406,6 +412,8 @@ mod tests {
             ("2pm", "today 14:00"),
             ("fri 9:30 am", "Fri 09:30"),
             ("fri noon", "Fri 12:00"),
+            ("next wed", "Mar 11 09:00"),
+            ("next mon 14:00", "Mon 14:00"),
             ("tomorrow 8", "tomorrow 08:00"),
             ("1w", "Mar 11 09:00"),
             ("2 weeks", "Mar 18 09:00"),
