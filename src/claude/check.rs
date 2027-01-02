@@ -123,7 +123,7 @@ impl Claude {
             counts: "title",
             writing: &|count| match count {
                 0 => "Writing down what it found".into(),
-                count => format!("Writing the breakdown of item {count}"),
+                count => format!("Writing down what it found, {count} so far"),
             },
         };
         let read = self.read(reading, cancel, on_progress)?;

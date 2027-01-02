@@ -169,7 +169,9 @@ fn tabs(app: &App, shown: &[Tab], has_icons: bool) -> Line<'static> {
                 _ if is_current => theme.accent(),
                 _ => theme.faint(),
             };
-            tabs.push(Span::styled(format!(" {count}"), style));
+            // Not everybody sees the colour.
+            let sign = if matches!(tab, Tab::Own(_)) && app.is_urgent_in(tab) { "!" } else { "" };
+            tabs.push(Span::styled(format!(" {count}{sign}"), style));
         }
         tabs.push(" ".into());
         if is_current {

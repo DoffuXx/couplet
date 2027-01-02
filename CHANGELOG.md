@@ -1,5 +1,45 @@
 # Change log
 
+## 0.6.0
+
+Six people tested Couplet, one after the other, and each of them changed it.
+
+### New
+
+- A tab can fill itself: `F`, `→`, and words such as `WEB-, #bike-shop`. `couplet recap --tab "Bike shop"` is the month of
+  that tab alone.
+- `Tab` in the field for `w` takes your own words as they are, without Claude and without an editor.
+- `Ctrl+r` does again what `u` undid.
+- The month has a part for what you handed to others with `M`. `o` there, or `couplet recap --for-others`, makes a page for
+  a manager or a client: without your own notes, and without what is about Claude.
+- `couplet schedule 08:30 weekdays` leaves out the weekend, and `couplet schedule` says what the last morning found.
+- `:` understands everyday words, such as `:go back`, `:mistake` or `:answer`.
+- `R` during a check waits for its turn. `:messages` shows what was said at the bottom.
+- In `Q`, `Ctrl+p` and `Ctrl+n` go through earlier questions, and `Ctrl+y` copies the answer.
+- `?` marks each key that uses Claude with `✦`, and says what a check, a reply and a question usually take.
+- In `E`, `b` goes back to a built-in prompt, and shows it below yours. Your own one stays next to it as `NAME.md.old`.
+- The title of the window says how many items need you. Over SSH, the bell rings where a notification would not arrive.
+- `Ctrl+z` goes to the shell, and `Ctrl+l` draws the screen again. Text fields know `Ctrl+k`, `Ctrl+←` and `Ctrl+→`.
+- `M` and `z` understand `next friday`.
+
+### Changed
+
+- A check that failed shows at every window size, and the brief starts with the reason.
+- In the dialog of `F`, every letter starts the name of a new tab. What changes a tab is behind `→`.
+- The question before a reply is sent waits a moment, so that a double press of `Enter` sends nothing. `dd` finishes one
+  task and not two.
+- The brief, `couplet status` and the inbox agree on their numbers. The brief names what looks like a scam.
+- The charts of `U` have a shade for each part, and a number on your tab has a `!` when something is urgent. Nothing needs
+  colours any more.
+- `r` right after the end of a check doesn't start another one.
+- The standup no longer lists as done what somebody else finished.
+
+### Fixed
+
+- Opening a finished task again and then undoing that keeps the day on which it was finished.
+- After a reply was sent, `u` no longer says that it changed.
+- `7` without a seventh tab says so, and no longer asks where a task belongs.
+
 ## 0.5.0
 
 Your own order, and a way to look back.

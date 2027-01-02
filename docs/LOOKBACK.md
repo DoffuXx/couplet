@@ -30,11 +30,13 @@ It goes back to the day you started with Couplet. Only how many tasks came in is
 
 ## What Claude used
 
-`U` in the inbox, or `couplet usage`. Each colour is something that Claude did for you.
+`U` in the inbox, or `couplet usage`. Each colour and shade is something that Claude did for you.
 
 ![Tokens by day, and by what they were for](images/usage.png)
 
-- **Checks, replies and questions** are counted since version 0.5.
+- **Checks, replies and questions** are counted since version 0.5. A check can be two runs: one for what is new, and one
+  for older items. What a check used before you stopped it, nobody knows, so it is missing.
+- **Setup** is when Claude looked at how you write, or wrote the file of a new app.
 - **Sessions** are read from the files that Claude Code keeps, so those of before are in there too. After `/clear`, only
   the newest conversation of a task counts. Sessions that you start without Couplet are not in there.
 - **New tokens** are what Claude read for the first time, and what it wrote. What it reads again from its cache costs

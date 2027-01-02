@@ -105,6 +105,12 @@ impl Prompt {
         Ok(self.own_text(paths)?.unwrap_or_else(|| self.built_in().to_owned()))
     }
 
+    /// Goes back to the built-in words. The person's own ones stay in a file next to it.
+    pub fn set_aside(self, paths: &Paths) -> Result<()> {
+        let file = self.file(paths);
+        fs::rename(&file, file.with_extension("md.old")).at(&file)
+    }
+
     /// Gives a file to edit, with the words that are in use.
     pub fn start_edit(self, paths: &Paths) -> Result<PathBuf> {
         if self.own_text(paths)?.is_none() {

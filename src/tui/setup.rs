@@ -120,6 +120,8 @@ pub struct Setup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Request {
     Edit(Prompt),
+    /// Go back to the built-in words.
+    BuiltIn(Prompt),
     Finish,
     Leave,
 }
@@ -172,6 +174,10 @@ fn play(
                 // Also after a failed editor, so no copy of the built-in words stays behind.
                 let result = edited.and(prompt.end_edit(paths).map(drop));
                 setup.problem = result.err().map(|error| error.to_string());
+                setup.prompts = prompts(paths)?;
+            }
+            Some(Request::BuiltIn(prompt)) => {
+                setup.problem = prompt.set_aside(paths).err().map(|error| error.to_string());
                 setup.prompts = prompts(paths)?;
             }
             Some(Request::Finish) => return Ok(true),
@@ -296,6 +302,11 @@ impl Setup {
                 }
             }
             KeyCode::Enter if self.step == Step::Apps => self.show(Step::Prompts),
+            KeyCode::Char('b') if self.step == Step::Prompts => {
+                let chosen = row.checked_sub(1).and_then(|index| self.prompts.get(index));
+                let own = chosen.filter(|row| row.is_own).map(|row| row.prompt);
+                self.request = own.map(Request::BuiltIn);
+            }
             KeyCode::Enter | KeyCode::Char(' ' | 'e') if self.step == Step::Prompts => {
                 // The first row is the end of the setup, and only Enter presses it.
                 self.request = match row.checked_sub(1) {

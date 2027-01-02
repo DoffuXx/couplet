@@ -325,6 +325,8 @@ pub struct App {
     pub(super) redo: Vec<Undo>,
     /// Items to read again once the check that runs is done.
     pub(super) check_next: VecDeque<i64>,
+    /// When the last check ended. The key that stops one starts the next.
+    pub(super) checked_at: Option<Instant>,
     /// What was said at the bottom, oldest first. A line there is gone after some seconds.
     pub(super) said: VecDeque<Said>,
     /// Earlier questions with their answers, before and after the one that is shown.
@@ -430,6 +432,7 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             check_next: VecDeque::new(),
+            checked_at: None,
             said: VecDeque::new(),
             asked_before: Vec::new(),
             asked_after: Vec::new(),
@@ -959,6 +962,7 @@ impl App {
 
     fn finish_check(&mut self, result: Result<CheckReport>) -> Result<()> {
         let was_shown = self.check.take().is_some();
+        self.checked_at = Some(Instant::now());
         self.checking.clear();
         // It can have ticked or added steps, and the cursor would stand on another one.
         self.step_at = None;
@@ -970,6 +974,10 @@ impl App {
             Err(error) => {
                 // Whoever stops a check wants quiet, and after a failure the next one fails too.
                 self.check_next.clear();
+                if matches!(error, Error::Cancelled) {
+                    self.say("Stopped. Nothing is lost. What it used until then, nobody counts");
+                    return Ok(());
+                }
                 return Err(error);
             }
         };

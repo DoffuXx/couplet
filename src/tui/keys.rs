@@ -367,6 +367,27 @@ impl Binding {
         self.action
     }
 
+    /// Whether it starts something that Claude does, and so takes from the person's limits.
+    pub fn uses_claude(&self) -> bool {
+        use ItemAction::{LookCloser, OpenSession, Prepare, SessionOptions, Skill, Tell, Wish};
+        matches!(
+            self.action,
+            Action::Check
+                | Action::Ask
+                | Action::LearnStyle
+                | Item(
+                    OpenSession
+                        | SessionOptions
+                        | Prepare
+                        | Tell
+                        | Skill
+                        | LookCloser
+                        | Wish
+                        | ItemAction::Send
+                )
+        )
+    }
+
     /// Its first key, as people read it. Empty when it has none.
     pub fn key(&self) -> String {
         match (self.shown.split(' ').next(), self.keys.first()) {

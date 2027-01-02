@@ -394,8 +394,16 @@ fn commands(theme: Theme, dialog: &CommandsDialog, width: usize, height: usize) 
             Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
             Span::styled(format!("{key:<6}"), theme.accent()),
             Span::styled(
-                clip(binding.help, width.saturating_sub(8)),
+                clip(binding.help, width.saturating_sub(10)),
                 if is_marked { theme.strong() } else { theme.text() },
+            ),
+            Span::styled(
+                if binding.uses_claude() {
+                    format!(" {}", pages::USES_CLAUDE)
+                } else {
+                    String::new()
+                },
+                theme.accent(),
             ),
         ]));
     }

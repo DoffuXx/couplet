@@ -952,6 +952,17 @@ fn a_month_keeps_what_was_opened_again_by_mistake() {
 }
 
 #[test]
+fn a_late_stop_starts_no_other_check() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["r"]);
+    terminal.wait("the end", |screen| screen.contains("Inbox 5") && !screen.contains("checking"));
+    terminal.press(&["r"]);
+    terminal.sees("That check was done already");
+    terminal.press(&["?"]);
+    terminal.sees("A key with this sign uses your Claude limits. Usually about");
+}
+
+#[test]
 fn own_words_go_out_as_they_are() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
     terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w"]);
@@ -1175,6 +1186,8 @@ fn usage_and_months_are_told_in_the_inbox_and_in_the_shell() {
     terminal.press(&["U"]);
     terminal.sees("By what it was for");
     terminal.sees("Checks     █");
+    // Each part has a look of its own, for whoever does not see the colours.
+    terminal.sees("Replies    ▓");
     terminal.press(&["Escape", ":", "r", "e", "c", "a", "p", "Enter"]);
     terminal.sees("came in");
     terminal.sees("Who needed you");

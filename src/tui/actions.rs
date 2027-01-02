@@ -29,6 +29,8 @@ use crate::text;
 const MANY: usize = 20;
 /// Two presses of `d` within this time are one. Tests press faster than people.
 const DOUBLE_PRESS: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 250 });
+/// Whoever stops a check within this time after its end came too late, and wants no other one.
+const JUST_ENDED: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 1500 });
 /// Longest title of a note. A longer one is kept whole below its title.
 const MAX_TITLE_CHARS: usize = 300;
 
@@ -180,6 +182,11 @@ impl App {
             } else {
                 self.cancel_check();
             }
+            return Ok(());
+        }
+        if trigger == Trigger::Person && self.checked_at.is_some_and(|at| at.elapsed() < JUST_ENDED)
+        {
+            self.say("That check was done already. r starts another one");
             return Ok(());
         }
         let cancel = Cancel::default();

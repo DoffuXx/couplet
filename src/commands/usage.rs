@@ -4,7 +4,7 @@ use std::io::{self, Write as _};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ToSpan, ZonedDateTime};
 
 use crate::cli::UsageArgs;
 use crate::clock;
@@ -16,11 +16,17 @@ use crate::workspace::Workspace;
 /// Days that are shown when nobody says how many.
 pub const DAYS: u16 = 14;
 
+/// Days that [`usual_costs`] looks at.
+const USUAL_DAYS: i64 = 30;
+
 /// Sessions that are named.
 const MAX_SESSIONS: usize = 5;
 
 /// What the tokens were for, in the order of the bars.
-pub const PARTS: [&str; 5] = ["Checks", "Replies", "Questions", "Other", "Sessions"];
+pub const PARTS: [&str; 5] = ["Checks", "Replies", "Questions", "Setup", "Sessions"];
+
+/// What their bars are made of, so that nobody needs the colours, and a file keeps them too.
+pub const FILLS: [&str; PARTS.len()] = ["█", "▓", "▒", "░", "▚"];
 
 /// New tokens for each of [`PARTS`].
 type Parts = [u64; PARTS.len()];
@@ -119,7 +125,7 @@ impl UsageReport {
         };
         let sum = |part: usize| self.days.iter().map(|(_, parts)| parts[part]).sum::<u64>();
         let parts: Vec<_> = (0..PARTS.len()).map(|part| (part, sum(part))).collect();
-        let room = width.saturating_sub(32).clamp(8, 60);
+        let room = width.saturating_sub(44).clamp(8, 60);
 
         let mut lines = vec![UsageLine::Text(summary), UsageLine::Title("By day")];
         let most = self.days.iter().map(|(_, parts)| parts.iter().sum()).max().unwrap_or(0);
@@ -138,7 +144,11 @@ impl UsageReport {
             pieces[part] = used;
             let what = if part == SESSIONS { "session" } else { "run" };
             let (count, end) = (self.counts[part], if self.counts[part] == 1 { "" } else { "s" });
-            let words = format!("{}, {count} {what}{end}", short(used));
+            let each = match (part, count) {
+                (SESSIONS, _) | (_, 0 | 1) => String::new(),
+                (_, count) => format!(", about {} each", short(used / count as u64)),
+            };
+            let words = format!("{}, {count} {what}{end}{each}", short(used));
             UsageLine::Bar(PARTS[part].into(), bar(&pieces, most, room), words)
         }));
 
@@ -152,7 +162,8 @@ impl UsageReport {
         lines.push(UsageLine::Title("What is counted"));
         lines.push(UsageLine::Text(format!(
             "New tokens: what Claude read for the first time ({}) and wrote ({}). Another {} came \
-             from its cache, which costs about a tenth.",
+             from its cache, which costs about a tenth. A check can be two runs: one for what is new, \
+             and one for older items.",
             short(self.total.input + self.total.cache_write),
             short(self.total.output),
             short(self.total.cache_read),
@@ -189,8 +200,11 @@ fn bar(parts: &Parts, most: u64, room: usize) -> Vec<(usize, usize)> {
 pub fn short(count: u64) -> String {
     match count {
         0..1_000 => count.to_string(),
-        1_000..1_000_000 => format!("{}k", count / 1_000),
-        _ => format!("{}.{}M", count / 1_000_000, count % 1_000_000 / 100_000),
+        1_000..999_500 => format!("{}k", (count + 500) / 1_000),
+        _ => {
+            let tenths = (count + 50_000) / 100_000;
+            format!("{}.{}M", tenths / 10, tenths % 10)
+        }
     }
 }
 
@@ -201,6 +215,33 @@ pub fn usage_report(workspace: &Workspace, days: u16) -> Result<UsageReport> {
     UsageReport::gather(workspace, first, today)
 }
 
+/// What a check, a reply and a question usually take, in new tokens. Without those that nobody
+/// counted yet.
+pub fn usual_costs(workspace: &Workspace) -> Result<Vec<(&'static str, u64)>> {
+    let since = Timestamp::now() - SignedDuration::from_hours(24 * USUAL_DAYS);
+    let runs = workspace.store.runs_since(since)?;
+    let mut costs = Vec::new();
+    for (kind, name) in [
+        (RunKind::Check, "a check"),
+        (RunKind::Reply, "a reply"),
+        (RunKind::Question, "a question"),
+    ] {
+        let of_kind: Vec<_> = runs.iter().filter(|run| run.kind == kind).collect();
+        let Some(first) = of_kind.first() else { continue };
+        let count = match kind {
+            // One of them can be two runs. It is written down with the time of its start.
+            RunKind::Check => {
+                let start = first.at - SignedDuration::from_hours(1);
+                u64::from(workspace.store.usage_since(start)?.checks)
+            }
+            _ => of_kind.len() as u64,
+        };
+        let sum = of_kind.iter().map(|run| run.tokens.fresh()).sum::<u64>();
+        costs.push((name, sum / count.max(1)));
+    }
+    Ok(costs)
+}
+
 /// Prints the usage.
 pub fn usage(workspace: &Workspace, args: &UsageArgs) -> Result<()> {
     let mut out = io::stdout().lock();
@@ -209,12 +250,9 @@ pub fn usage(workspace: &Workspace, args: &UsageArgs) -> Result<()> {
             UsageLine::Text(text) => writeln!(out, "{text}")?,
             UsageLine::Title(title) => writeln!(out, "\n{title}")?,
             UsageLine::Bar(name, pieces, words) => {
-                let length = pieces.iter().map(|(_, columns)| columns).sum();
-                writeln!(
-                    out,
-                    "{}",
-                    format!("  {name:<11}{} {words}", "█".repeat(length)).trim_end()
-                )?;
+                let bar = pieces.iter().map(|(part, columns)| FILLS[*part].repeat(*columns));
+                let bar: String = bar.collect();
+                writeln!(out, "{}", format!("  {name:<11}{bar} {words}").trim_end())?;
             }
         }
     }
@@ -237,6 +275,6 @@ mod tests {
 
     #[test]
     fn counts_are_short() {
-        assert_eq!([950, 12_900, 1_250_000].map(short), ["950", "12k", "1.2M"]);
+        assert_eq!([950, 12_900, 1_250_000].map(short), ["950", "13k", "1.3M"]);
     }
 }

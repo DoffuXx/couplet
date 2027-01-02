@@ -224,7 +224,9 @@ fn look(
             }
         }
         // What was found before that stays.
-        Err(Error::Cancelled) => {}
+        Err(Error::Cancelled) => {
+            report.trouble = Some("Stopped before the older items were looked at again".into());
+        }
         Err(error) => {
             if matches!(error, Error::OverBudget) {
                 cost_usd = budget;
