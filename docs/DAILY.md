@@ -61,11 +61,16 @@ The inbox sorts itself. For a release, a client or "after lunch", make a tab and
 ![A tab of your own, with two tasks in it](images/tabs.png)
 
 - `F` asks where the task goes: into the inbox, into a tab, or into a new one. With several selected, all of them go.
-- In the same place, `e` renames a tab, `<` `>` move it, and `d` removes it. Its tasks go back to the inbox, and `u`
-  takes back any of this.
+- In the same place, `w` lets a tab fill itself: with `WEB-, #bike-shop`, every new task from there goes into it. What you
+  put elsewhere stays there.
+- `e` renames a tab, `<` `>` move it, and `d` removes it after a question. Its tasks go back to the inbox, and `u` takes
+  back any of this.
 - `6` to `9` go to your tabs. There is room for four.
 - In your tab, `<` and `>` move a task up and down. Nothing else changes that order, so an urgent task doesn't jump to the
   top there. The number next to the tab is red when something in it can't wait.
+- At the end of the month, `couplet recap --tab "Bike shop"` tells what you did for that client.
+- A tab keeps clients apart in one inbox. When they have other apps, other accounts or other prompts, take a
+  [profile](PROFILES.md) for each instead.
 - A task that is done, put away or waits for somebody leaves the tab, and comes back to the same place.
 
 ## What happens by itself

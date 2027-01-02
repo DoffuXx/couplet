@@ -100,7 +100,8 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let right = vec![freshness(app)];
     let width = usize::from(area.width);
     let taken = Line::from(left.clone()).width() + Line::from(right.clone()).width();
-    let mut shown = app.tabs();
+    let all = app.tabs();
+    let mut shown = all.clone();
     let mut line = tabs(app, &shown, true);
     if taken + line.width() >= width {
         // The icons are the first thing that a narrow window can do without.
@@ -115,6 +116,13 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
         let at = shown.iter().position(|tab| *tab == app.tab).unwrap_or(0);
         shown.remove(if at * 2 >= shown.len() { 0 } else { shown.len() - 1 });
         line = tabs(app, &shown, false);
+        let sign = |text: &'static str| Span::styled(text, theme.faint());
+        if shown.first() != all.first() {
+            line.spans.insert(0, sign("‹"));
+        }
+        if shown.last() != all.last() {
+            line.spans.push(sign("›"));
+        }
     }
     left.extend(line.spans);
     let mut lines = vec![between(left, right, width)];

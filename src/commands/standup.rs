@@ -13,6 +13,10 @@ use crate::error::Result;
 use crate::inbox::{Item, LogEntry, LogKind, PullState, State, Urgency};
 use crate::workspace::Workspace;
 
+/// What happened to an item that is finished, by the person or in its app.
+const DONE: &str = "done";
+pub(super) const CLOSED: &str = "closed in its app";
+
 /// Items in the part about what is next.
 const MAX_NEXT: usize = 5;
 
@@ -48,10 +52,10 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
     let mut worked: Vec<(&LogEntry, Vec<&str>)> = Vec::new();
     for entry in log {
         let what = match entry.kind {
-            LogKind::Done => "done",
-            LogKind::Closed => "closed in the app",
+            LogKind::Done => DONE,
+            LogKind::Closed => CLOSED,
             LogKind::Replied => "replied",
-            LogKind::Session => "worked on it",
+            LogKind::Session | LogKind::Step => "worked on it",
             LogKind::Merged => "merged",
             // Nothing that the person did.
             LogKind::Arrived => continue,
@@ -62,9 +66,11 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
             None => worked.push((entry, vec![what])),
         }
     }
+    // Only for what is open. When it was done in between, that is not so any more.
     let did = |item: &Item| {
         let kinds = worked.iter().find(|(entry, _)| entry.item_id == item.id);
-        kinds.map(|(_, kinds)| kinds.join(", ")).unwrap_or_default()
+        let kinds = kinds.into_iter().flat_map(|(_, kinds)| kinds).copied();
+        kinds.filter(|kind| ![DONE, CLOSED].contains(kind)).collect::<Vec<_>>().join(", ")
     };
     let public = || items.iter().filter(|item| item.is_public());
     let is_left = |item: &&Item| item.needs_action();
@@ -72,7 +78,7 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
 
     let done = worked.iter().filter_map(|(entry, kinds)| {
         match items.iter().find(|item| item.id == entry.item_id) {
-            Some(item) if is_left(&item) || is_waiting(&item) => None,
+            Some(item) if is_left(&item) || is_waiting(&item) || !item.is_public() => None,
             Some(item) => Some(bullet(item, has_links, &kinds.join(", "))),
             // An old one that is no longer listed.
             None => Some(format!("{} ({})", label(&entry.name, &entry.title), kinds.join(", "))),

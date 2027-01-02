@@ -142,11 +142,20 @@ pub enum LogKind {
     Merged,
     /// It came into the inbox for the first time.
     Arrived,
+    /// A step of it was ticked.
+    Step,
 }
 
 impl LogKind {
-    const ALL: [Self; 6] =
-        [Self::Done, Self::Closed, Self::Replied, Self::Session, Self::Merged, Self::Arrived];
+    const ALL: [Self; 7] = [
+        Self::Done,
+        Self::Closed,
+        Self::Replied,
+        Self::Session,
+        Self::Merged,
+        Self::Arrived,
+        Self::Step,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -156,6 +165,7 @@ impl LogKind {
             Self::Session => "session",
             Self::Merged => "merged",
             Self::Arrived => "arrived",
+            Self::Step => "step",
         }
     }
 }
@@ -396,6 +406,7 @@ impl Store {
     /// Removes an item for good.
     pub fn remove(&self, id: i64) -> Result<()> {
         self.db.execute("DELETE FROM items WHERE id = ?1", [id])?;
+        self.db.execute("DELETE FROM log WHERE item_id = ?1", [id])?;
         self.journal.as_ref().map_or(Ok(()), |journal| journal.forget(id))?;
         Ok(())
     }
@@ -694,9 +705,9 @@ impl Store {
     }
 }
 
-/// The log is for the standup, so private items stay out of it.
+/// What looks like a scam stays out of it, because nobody wants to report on that.
 fn log(db: &Connection, kind: LogKind, item: &Item, at: Timestamp) -> Result<()> {
-    if !item.is_public() {
+    if !item.triage.warning.is_empty() {
         return Ok(());
     }
     db.execute(

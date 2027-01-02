@@ -16,7 +16,6 @@ use super::jobs::{JobReport, Jobs};
 use super::keys::{Action, Keymap};
 use super::line_editor::LineEditor;
 use super::rows::{Row, View};
-use super::tabs::OwnTab;
 use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
 use crate::claude::{Cancel, Doing, ListedSession, Prompt, Skill};
@@ -26,7 +25,9 @@ use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
 use crate::engine::{CheckReport, Engine, News, Trigger, items_of_now};
 use crate::error::{Error, Result};
-use crate::inbox::{Activity, CheckRecord, Item, Kind, Morning, SourceRecord, Usage, morning};
+use crate::inbox::{
+    Activity, CheckRecord, Item, Kind, Morning, OwnTab, SourceRecord, Usage, morning,
+};
 use crate::session::PaneOptions;
 use crate::text;
 use crate::workspace::Workspace;
@@ -254,6 +255,8 @@ pub struct App {
     pub(super) usage: Vec<(&'static str, Usage)>,
     pub(super) tab: Tab,
     pub(super) own_tabs: Vec<OwnTab>,
+    /// See [`OwnTabs`](crate::inbox::OwnTabs).
+    pub(super) sorted_until: i64,
     /// The tab of one's own that an item went to last.
     pub(super) last_tab: Option<usize>,
     pub(super) rows: Vec<Row>,
@@ -295,6 +298,8 @@ pub struct App {
     /// The month of the recap, by its first day, and its text once it is there.
     pub(super) recap_of: Date,
     pub(super) recap: Option<String>,
+    /// The own tab that the recap is about. All of them when missing.
+    pub(super) recap_tab: Option<usize>,
     /// How the person writes, as Claude described it. It is not kept yet.
     pub style: Option<Vec<String>>,
     pub is_learning_style: bool,
@@ -368,6 +373,7 @@ impl App {
             usage: Vec::new(),
             tab: Tab::Inbox,
             own_tabs: Vec::new(),
+            sorted_until: 0,
             last_tab: None,
             rows: Vec::new(),
             selected: None,
@@ -393,6 +399,7 @@ impl App {
             usage_report: None,
             recap_of: this_month(),
             recap: None,
+            recap_tab: None,
             style: None,
             is_learning_style: false,
             skills: None,

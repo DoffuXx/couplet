@@ -9,11 +9,12 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
+use super::standup::CLOSED;
 use super::usage::UsageReport;
 use crate::cli::RecapArgs;
 use crate::clock;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, LogEntry, LogKind, State};
+use crate::inbox::{Item, Kind, LogEntry, LogKind, OwnTab, OwnTabs, State};
 use crate::workspace::Workspace;
 
 /// People that are named.
@@ -22,13 +23,61 @@ const MAX_PEOPLE: usize = 8;
 /// The heading for finished items without a topic.
 const NO_TOPIC: &str = "Everything else";
 
+/// What happened in one month.
+#[derive(Default)]
+struct Month {
+    log: Vec<LogEntry>,
+    /// Those of the log that are still there.
+    items: BTreeMap<i64, Item>,
+    tabs: OwnTabs,
+    /// What Claude used. Not for a single tab, because nobody could split it.
+    usage: Option<String>,
+}
+
 /// One item, with what happened to it in the month.
-struct Worked {
+struct Worked<'a> {
     name: String,
-    item: Option<Item>,
+    item: Option<&'a Item>,
+    /// The first day that the person did something for it.
+    since: Option<Date>,
     /// When it was finished, if it was.
     done: Option<Date>,
     did: Vec<&'static str>,
+}
+
+/// The part of the page that a finished item belongs to.
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Part {
+    Yours,
+    /// A note is nobody else's business, so it can be left out when the page goes to somebody.
+    Note,
+    /// It was only good to know.
+    Others,
+}
+
+impl Worked<'_> {
+    fn part(&self) -> Part {
+        match self.item {
+            Some(item) if item.kind == Kind::Note => Part::Note,
+            Some(item) if !item.needs_me && self.did.iter().all(|did| *did == CLOSED) => {
+                Part::Others
+            }
+            _ => Part::Yours,
+        }
+    }
+
+    /// `- Dec 25 to Dec 27: WEB-104 Voucher field (replied)`
+    fn line(&self) -> String {
+        let day = |day: Date| day.strftime("%b %-d").to_string();
+        let when = match (self.since, self.done) {
+            (Some(since), Some(done)) if since < done => {
+                format!("{} to {}: ", day(since), day(done))
+            }
+            (_, Some(done)) => format!("{}: ", day(done)),
+            (_, None) => String::new(),
+        };
+        format!("- {when}{}{}", self.name, in_brackets(&self.did))
+    }
 }
 
 /// Prints the recap of a month.
@@ -38,7 +87,7 @@ pub fn recap(workspace: &Workspace, args: &RecapArgs) -> Result<()> {
         Some("last") => this_month().saturating_sub(1.month()),
         Some(month) => parse(month)?,
     };
-    write!(io::stdout(), "{}", recap_text(workspace, month)?)?;
+    write!(io::stdout(), "{}", recap_text(workspace, month, args.tab.as_deref())?)?;
     Ok(())
 }
 
@@ -54,13 +103,17 @@ fn parse(month: &str) -> Result<Date> {
         .map_err(|_| Error::other(format!("`{month}` is no month. Write it like 2026-12, or last")))
 }
 
-/// The recap of the month that starts with this day.
-pub fn recap_text(workspace: &Workspace, month: Date) -> Result<String> {
+/// The recap of the month that starts with this day, for everything or for one own tab.
+pub fn recap_text(workspace: &Workspace, month: Date, tab: Option<&str>) -> Result<String> {
     let zone = TimeZone::system();
     let next = month.saturating_add(1.month());
     let [since, until] = [month, next].map(|day| clock::start_of(day, &zone));
-    let log: Vec<_> =
-        workspace.store.log_since(since)?.into_iter().filter(|entry| entry.at < until).collect();
+    let tabs = workspace.store.own_tabs()?;
+    let tab = tab.map(|name| find_tab(&tabs, name)).transpose()?;
+    let mut log = workspace.store.log_since(since)?;
+    log.retain(|entry| {
+        entry.at < until && tab.is_none_or(|tab| tab.items.contains(&entry.item_id))
+    });
     let mut items = BTreeMap::new();
     for entry in &log {
         if let Some(item) = workspace.store.item(entry.item_id)? {
@@ -68,28 +121,38 @@ pub fn recap_text(workspace: &Workspace, month: Date) -> Result<String> {
         }
     }
     let last = next.saturating_sub(1.day()).min(ZonedDateTime::now().date());
-    let usage = UsageReport::gather(workspace, month, last)?.summary();
-    Ok(render(month, &log, &items, usage.as_deref(), &zone))
+    let usage = match tab {
+        Some(_) => None,
+        None => UsageReport::gather(workspace, month, last)?.summary(),
+    };
+    let mut title = month.strftime("%B %Y").to_string();
+    if let Some(tab) = tab {
+        let _ = write!(title, ", {}", tab.name);
+    }
+    Ok(render(&title, &Month { log, items, tabs, usage }, &zone))
 }
 
-fn render(
-    month: Date,
-    log: &[LogEntry],
-    items: &BTreeMap<i64, Item>,
-    usage: Option<&str>,
-    zone: &TimeZone,
-) -> String {
-    let mut out = format!("# {}\n\n", month.strftime("%B %Y"));
-    if log.is_empty() {
+fn find_tab<'a>(tabs: &'a OwnTabs, name: &str) -> Result<&'a OwnTab> {
+    let is_named = |tab: &&OwnTab| tab.name.to_lowercase() == name.to_lowercase();
+    tabs.tabs.iter().find(is_named).ok_or_else(|| {
+        let names: Vec<_> = tabs.tabs.iter().map(|tab| tab.name.as_str()).collect();
+        let names = if names.is_empty() { "none yet".into() } else { names.join(", ") };
+        Error::other(format!("there is no tab {name}. Your own tabs: {names}"))
+    })
+}
+
+fn render(title: &str, month: &Month, zone: &TimeZone) -> String {
+    let mut out = format!("# {title}\n\n");
+    if month.log.is_empty() {
         out.push_str("Nothing was written down in this month.\n");
         return out;
     }
-    let day = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
-    let worked = worked(log, items, day);
-    let finished = worked.values().filter(|it| it.done.is_some()).count();
-    let count = |kind: LogKind| log.iter().filter(|entry| entry.kind == kind).count();
+    let worked = worked(month, |at| at.to_zoned_datetime(zone.clone()).date());
+    let done = |part| worked.values().filter(move |it| it.done.is_some() && it.part() == part);
+    let finished = done(Part::Yours).count() + done(Part::Note).count();
+    let count = |kind: LogKind| month.log.iter().filter(|entry| entry.kind == kind).count();
     let numbers = [
-        (count(LogKind::Arrived), "came in", "came in"),
+        (count(LogKind::Arrived), "new task came in", "new tasks came in"),
         (finished, "finished", "finished"),
         (count(LogKind::Replied), "reply sent", "replies sent"),
         (count(LogKind::Merged), "pull request merged", "pull requests merged"),
@@ -98,11 +161,9 @@ fn render(
     for (count, one, many) in numbers.into_iter().filter(|(count, ..)| *count > 0) {
         let _ = writeln!(out, "- **{count}** {}", if count == 1 { one } else { many });
     }
-    if let Some(usage) = usage {
-        let _ = writeln!(out, "- {usage}");
-    }
     let mut days = BTreeMap::<Date, usize>::new();
-    worked.values().filter_map(|it| it.done).for_each(|day| *days.entry(day).or_default() += 1);
+    let done_by_you = done(Part::Yours).chain(done(Part::Note));
+    done_by_you.filter_map(|it| it.done).for_each(|day| *days.entry(day).or_default() += 1);
     // The first of two days that are equally busy.
     if let Some((day, count)) = days.iter().rev().max_by_key(|(_, count)| **count)
         && *count > 1
@@ -110,51 +171,24 @@ fn render(
         let _ = writeln!(out, "- Busiest day: {}, with {count} finished", day.strftime("%b %-d"));
     }
 
-    let mut topics = BTreeMap::<&str, Vec<&Worked>>::new();
-    for work in worked.values().filter(|it| it.done.is_some()) {
-        let topic = work.item.as_ref().map_or("", |item| item.triage.topic.as_str());
-        topics.entry(if topic.is_empty() { NO_TOPIC } else { topic }).or_default().push(work);
-    }
-    // What took most of the month first, and the rest last.
-    let mut topics: Vec<_> = topics.into_iter().collect();
-    topics.sort_by_key(|(topic, work)| (*topic == NO_TOPIC, std::cmp::Reverse(work.len())));
-    if !topics.is_empty() {
-        out.push_str("\n## Finished\n");
-    }
-    let has_topics = topics.iter().any(|(topic, _)| *topic != NO_TOPIC);
-    for (topic, mut work) in topics {
-        if has_topics {
-            let _ = writeln!(out, "\n**{topic}**");
-        }
-        out.push('\n');
-        work.sort_by_key(|it| it.done);
-        for work in work {
-            let day = work.done.map(|day| day.strftime("%b %-d").to_string()).unwrap_or_default();
-            let _ = writeln!(out, "- {day} {}{}", work.name, in_brackets(&work.did));
-        }
-    }
-
-    let is_going = |it: &&Worked| it.done.is_none() && !it.did.is_empty();
-    let mut going = worked.values().filter(is_going).peekable();
-    if going.peek().is_some() {
-        out.push_str("\n## Worked on, and not finished\n\n");
-    }
-    for work in going {
-        let now = match work.item.as_ref().map(|item| (&item.state, item.holder())) {
-            Some((State::Waiting { .. }, holder)) if !holder.is_empty() => {
-                format!(", {holder} has it")
+    push_finished(&mut out, &worked, done(Part::Yours).collect(), month);
+    let list = |out: &mut String, title: &str, mut work: Vec<&Worked<'_>>| {
+        if !work.is_empty() {
+            let _ = writeln!(out, "\n## {title}\n");
+            work.sort_by_key(|it| it.done);
+            for it in work {
+                let _ = writeln!(out, "{}{}", it.line(), now(it));
             }
-            Some((State::Done { .. }, _)) => ", finished since".into(),
-            _ => String::new(),
-        };
-        let _ = writeln!(out, "- {}{}{now}", work.name, in_brackets(&work.did));
-    }
+        }
+    };
+    let going = worked.values().filter(|it| it.done.is_none() && !it.did.is_empty());
+    list(&mut out, "Worked on, and not finished", going.collect());
+    list(&mut out, "Your own notes", done(Part::Note).collect());
+    list(&mut out, "Finished by others", done(Part::Others).collect());
 
     let mut people = BTreeMap::<&str, usize>::new();
-    for item in worked.values().filter_map(|it| it.item.as_ref()) {
-        if !item.from.is_empty() {
-            *people.entry(&item.from).or_default() += 1;
-        }
+    for item in worked.values().filter_map(|it| it.item).filter(|item| !item.from.is_empty()) {
+        *people.entry(&item.from).or_default() += 1;
     }
     let mut people: Vec<_> = people.into_iter().collect();
     people.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
@@ -163,36 +197,93 @@ fn render(
         let named: Vec<_> = named.map(|(name, count)| format!("{name} ({count})")).collect();
         let _ = writeln!(out, "\n## Who needed you\n\n{}", named.join(", "));
     }
+    if let Some(usage) = &month.usage {
+        let _ = writeln!(out, "\n## What Claude used\n\n{usage}");
+    }
     out
 }
 
+/// What was finished, by own tab, and by topic for what is in none.
+fn push_finished(
+    out: &mut String,
+    worked: &BTreeMap<i64, Worked<'_>>,
+    done: Vec<&Worked<'_>>,
+    month: &Month,
+) {
+    let heading = |work: &Worked<'_>| {
+        let item = work.item?;
+        // A page about one tab would say its name on every line.
+        let is_one_tab = worked.keys().all(|id| month.tabs.of(*id) == month.tabs.of(item.id));
+        let tab = month.tabs.of(item.id).filter(|_| !is_one_tab);
+        let topic = Some(item.triage.topic.clone()).filter(|topic| !topic.is_empty());
+        tab.map(|tab| tab.name.clone()).or(topic)
+    };
+    let mut groups = BTreeMap::<String, Vec<&Worked<'_>>>::new();
+    for work in done {
+        groups.entry(heading(work).unwrap_or_else(|| NO_TOPIC.into())).or_default().push(work);
+    }
+    // What took most of the month first, and the rest last.
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(name, work)| (name == NO_TOPIC, std::cmp::Reverse(work.len())));
+    if !groups.is_empty() {
+        out.push_str("\n## Finished\n");
+    }
+    let has_names = groups.iter().any(|(name, _)| name != NO_TOPIC);
+    for (name, mut work) in groups {
+        if has_names {
+            let _ = writeln!(out, "\n**{name}**");
+        }
+        out.push('\n');
+        work.sort_by_key(|it| it.done);
+        for it in work {
+            let _ = writeln!(out, "{}", it.line());
+        }
+    }
+}
+
+/// Where an item that was not finished in the month stands now.
+fn now(work: &Worked<'_>) -> String {
+    match work.item.map(|item| (&item.state, item.holder())) {
+        _ if work.done.is_some() => String::new(),
+        Some((State::Waiting { .. }, holder)) if !holder.is_empty() => format!(", {holder} has it"),
+        Some((State::Done { .. }, _)) => ", finished since".into(),
+        _ => String::new(),
+    }
+}
+
 /// Every item of the log, by its number, so the oldest comes first.
-fn worked(
-    log: &[LogEntry],
-    items: &BTreeMap<i64, Item>,
-    day: impl Fn(Timestamp) -> Date,
-) -> BTreeMap<i64, Worked> {
-    let mut worked = BTreeMap::<i64, Worked>::new();
-    for entry in log {
-        let item = items.get(&entry.item_id);
+fn worked(month: &Month, day: impl Fn(Timestamp) -> Date) -> BTreeMap<i64, Worked<'_>> {
+    let mut worked = BTreeMap::<i64, Worked<'_>>::new();
+    for entry in &month.log {
+        let item = month.items.get(&entry.item_id);
         let work = worked.entry(entry.item_id).or_insert_with(|| Worked {
             name: format!("{} {}", entry.name, entry.title).trim().to_owned(),
-            item: item.cloned(),
+            item,
+            since: None,
             done: None,
             did: Vec::new(),
         });
+        // One that was opened again since is not finished.
+        let is_open = item.is_some_and(|item| !item.is_done());
         let did = match entry.kind {
             LogKind::Arrived => continue,
-            LogKind::Done | LogKind::Closed => {
-                // One that was opened again since is not finished.
-                let is_open = item.is_some_and(|item| !item.is_done());
-                work.done = (!is_open).then(|| day(entry.at));
+            LogKind::Done | LogKind::Closed if is_open => continue,
+            LogKind::Done => {
+                work.done = Some(day(entry.at));
                 continue;
+            }
+            LogKind::Closed => {
+                work.done = Some(day(entry.at));
+                CLOSED
             }
             LogKind::Replied => "replied",
             LogKind::Session => "with Claude",
+            LogKind::Step => "worked on its steps",
             LogKind::Merged => "merged",
         };
+        if entry.kind != LogKind::Closed {
+            work.since.get_or_insert_with(|| day(entry.at));
+        }
         if !work.did.contains(&did) {
             work.did.push(did);
         }
@@ -207,7 +298,6 @@ fn in_brackets(words: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inbox::Kind;
 
     #[test]
     fn a_month_tells_what_was_finished_what_goes_on_and_for_whom() {
@@ -223,7 +313,7 @@ mod tests {
         for id in 1..=2 {
             let mut item = Item::new("a", "1", "Header", Kind::Mention, at(0));
             item.from = "Sam".into();
-            item.triage.topic = "Mobile menu".into();
+            (item.triage.topic, item.needs_me) = ("Mobile menu".into(), true);
             if id == 1 {
                 item.state = State::Done { at: at(3) };
             }
@@ -237,18 +327,24 @@ mod tests {
             // Its item is gone for good.
             entry(3, LogKind::Closed, 3),
         ];
-        let month = jiff::civil::date(1970, 1, 1);
-        let text = render(month, &log, &items, Some("12k new tokens"), &TimeZone::UTC);
+        let mut note = Item::new("note", "4", "Call", Kind::Note, at(0));
+        note.state = State::Done { at: at(3) };
+        items.insert(4, note);
+        let log = [&log[..], &[entry(4, LogKind::Done, 3)]].concat();
+        let tabs = OwnTabs::default();
+        let usage = Some("12k new tokens".into());
+        let month = Month { log, items, tabs, usage };
         assert_eq!(
-            text,
-            "# January 1970\n\n- **1** came in\n- **2** finished\n- **1** reply sent\n\
-             - **1** Claude session\n- 12k new tokens\n- Busiest day: Jan 4, with 2 finished\n\n\
-             ## Finished\n\n**Mobile menu**\n\n- Jan 4 WEB-1 Header (replied)\n\n\
-             **Everything else**\n\n- Jan 4 WEB-3 Header\n\n\
+            render("January 1970", &month, &TimeZone::UTC),
+            "# January 1970\n\n- **1** new task came in\n- **3** finished\n- **1** reply sent\n\
+             - **1** Claude session\n- Busiest day: Jan 4, with 3 finished\n\n\
+             ## Finished\n\n**Mobile menu**\n\n- Jan 2 to Jan 4: WEB-1 Header (replied)\n\n\
+             **Everything else**\n\n- Jan 4: WEB-3 Header (closed in its app)\n\n\
              ## Worked on, and not finished\n\n- WEB-2 Header (with Claude)\n\n\
-             ## Who needed you\n\nSam (2)\n"
+             ## Your own notes\n\n- Jan 4: WEB-4 Header\n\n\
+             ## Who needed you\n\nSam (2)\n\n## What Claude used\n\n12k new tokens\n"
         );
-        let empty = render(month, &[], &items, None, &TimeZone::UTC);
+        let empty = render("January 1970", &Month::default(), &TimeZone::UTC);
         assert_eq!(empty, "# January 1970\n\nNothing was written down in this month.\n");
     }
 

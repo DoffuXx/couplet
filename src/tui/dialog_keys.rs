@@ -18,6 +18,7 @@ use super::picks::skill_line;
 use super::reports::RecapKey;
 use super::screen;
 use super::settings::SettingsDialog;
+use super::tabs::TabsDialog;
 use super::undo::Undo;
 use crate::clock::{self, Snooze};
 use crate::commands::standup_text;
@@ -148,6 +149,11 @@ impl App {
             }
             Dialog::Confirm(what) => match key.code {
                 KeyCode::Char('y') => self.do_confirmed(&what),
+                // Back to where the question came from, also for whoever typed a name there.
+                KeyCode::Char('n') if let Confirm::RemoveTab(index, _) = what => {
+                    self.dialog = Some(Dialog::Tabs(TabsDialog { choice: index + 1 }));
+                    Ok(())
+                }
                 KeyCode::Char('n') => Ok(()),
                 _ => {
                     self.dialog = Some(Dialog::Confirm(what));
@@ -387,6 +393,7 @@ impl App {
             Confirm::Finish(_) | Confirm::OpenAgain(_) => self.finish_chosen(),
             Confirm::Mute(_) => self.mute(),
             Confirm::LearnStyle(..) => self.learn_style(),
+            Confirm::RemoveTab(index, name) => self.remove_tab(*index, name),
             Confirm::Forget(id, name) => {
                 if let Some(item) = self.workspace.store.item(*id)? {
                     self.workspace.store.forget(&item)?;
@@ -409,7 +416,10 @@ impl App {
     /// Esc closes a text field, but a sentence is too much to type twice.
     fn keep_words(&mut self, dialog: &TextDialog) {
         let words = dialog.editor.text().trim();
-        let is_name = matches!(dialog.purpose, Purpose::NewTab | Purpose::RenameTab(_));
+        let is_name = matches!(
+            dialog.purpose,
+            Purpose::NewTab | Purpose::RenameTab(_) | Purpose::TabWords(_)
+        );
         if words.is_empty() || is_name {
             // A name is typed again in no time. Everything else was emptied on purpose, maybe after the safety net took the words.
             self.kept_words.remove(&dialog.purpose);
@@ -426,7 +436,7 @@ impl App {
                 Purpose::Topic(_) => ":topic",
                 Purpose::Remember => ":remember",
                 Purpose::Ask => "Q",
-                Purpose::NewTab | Purpose::RenameTab(_) => "F",
+                Purpose::NewTab | Purpose::RenameTab(_) | Purpose::TabWords(_) => "F",
             };
             self.say(format!("{key} brings your words back"));
         }
@@ -491,6 +501,7 @@ impl App {
         }
         match (dialog.editor.text().trim(), dialog.purpose) {
             (topic, Purpose::Topic(_)) => self.set_topic(dialog.items, topic),
+            (words, Purpose::TabWords(index)) => self.fill_tab(index, words),
             ("", _) | (_, Purpose::HandOver(_) | Purpose::Ask) => Ok(()),
             (words, Purpose::Remember) => self.remember_about_me(words),
             (title, Purpose::Note) => self.add_note(title),

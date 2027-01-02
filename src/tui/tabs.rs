@@ -4,33 +4,21 @@
 //! Done like any other, and comes back to the same place.
 
 use crossterm::event::{KeyCode, KeyEvent};
-use serde::{Deserialize, Serialize};
 
 use super::app::{App, Tab};
-use super::dialog::{Dialog, Menu, Purpose};
+use super::dialog::{Confirm, Dialog, Menu, Purpose};
 use super::keys::ItemAction;
 use super::rows;
 use super::undo::Undo;
 use crate::error::{Error, Result};
-use crate::inbox::State;
+use crate::inbox::{Item, OwnTab, OwnTabs, State};
 use crate::text;
-
-/// Name in the database.
-const TABS: &str = "view:tabs";
 
 /// What the header has room for, and the keys 6 to 9.
 const MOST: usize = 4;
 
 /// Longest name of a tab.
 const MAX_NAME_CHARS: usize = 20;
-
-/// A tab that the person made.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OwnTab {
-    pub name: String,
-    /// The numbers of its items, in the person's order.
-    pub items: Vec<i64>,
-}
 
 /// Where the chosen items go, or what happens to the tabs.
 #[derive(Debug)]
@@ -54,8 +42,13 @@ impl App {
 
     /// Reads the tabs again. Another window can have changed them.
     pub(super) fn load_tabs(&mut self) -> Result<()> {
-        let tabs = self.workspace.store.setting(TABS)?;
-        self.own_tabs = tabs.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default();
+        let saved = self.workspace.store.own_tabs()?;
+        let mut tabs = saved.clone();
+        tabs.sort(&self.items);
+        if tabs != saved {
+            self.workspace.store.save_own_tabs(&tabs)?;
+        }
+        (self.own_tabs, self.sorted_until) = (tabs.tabs, tabs.sorted_until);
         if let Tab::Own(index) = self.tab
             && index >= self.own_tabs.len()
         {
@@ -73,7 +66,8 @@ impl App {
     }
 
     pub(super) fn save_tabs(&mut self) -> Result<()> {
-        self.workspace.store.remember(TABS, &serde_json::to_string(&self.own_tabs)?)?;
+        let (tabs, sorted_until) = (self.own_tabs.clone(), self.sorted_until);
+        self.workspace.store.save_own_tabs(&OwnTabs { tabs, sorted_until })?;
         self.reload()
     }
 
@@ -118,7 +112,7 @@ impl App {
         dialog.choice = dialog.choice.min(new);
         let own = dialog.choice.checked_sub(1).filter(|index| *index < self.own_tabs.len());
         match key.code {
-            KeyCode::Char('n') => return self.ask_new_tab(),
+            KeyCode::Char('n') if dialog.choice < new => return self.ask_new_tab(""),
             KeyCode::Char('e') if let Some(index) = own => {
                 let name = self.own_tabs[index].name.clone();
                 self.ask(Purpose::RenameTab(index), &name);
@@ -126,8 +120,12 @@ impl App {
             }
             KeyCode::Char('d') if let Some(index) = own => {
                 let name = self.own_tabs[index].name.clone();
-                self.change_tabs(|tabs| drop(tabs.remove(index)))?;
-                self.say(format!("{name} is gone. Its tasks are in the inbox. u undoes it"));
+                self.dialog = Some(Dialog::Confirm(Confirm::RemoveTab(index, name)));
+                return Ok(());
+            }
+            KeyCode::Char('w') if let Some(index) = own => {
+                let words = self.own_tabs[index].words.join(", ");
+                self.ask(Purpose::TabWords(index), &words);
                 return Ok(());
             }
             KeyCode::Char(side @ ('<' | '>')) if let Some(index) = own => {
@@ -138,9 +136,15 @@ impl App {
                 }
             }
             _ => match Menu::read(key, dialog.choice, new + 1) {
-                Some(Menu::Take(choice)) if choice == new => return self.ask_new_tab(),
+                Some(Menu::Take(choice)) if choice == new => return self.ask_new_tab(""),
                 Some(Menu::Take(choice)) => return self.move_to_tab(choice.checked_sub(1)),
                 Some(Menu::Mark(choice)) => dialog.choice = choice,
+                // Whoever types a name at once means a new tab.
+                None if let KeyCode::Char(first) = key.code
+                    && first.is_alphabetic() =>
+                {
+                    return self.ask_new_tab(&first.to_string());
+                }
                 None => {}
             },
         }
@@ -148,12 +152,44 @@ impl App {
         Ok(())
     }
 
-    fn ask_new_tab(&mut self) -> Result<()> {
+    /// Asks for the name of a new tab, of which the first letter may be typed already.
+    fn ask_new_tab(&mut self, start: &str) -> Result<()> {
         if self.own_tabs.len() >= MOST {
             return Err(Error::other(format!("There is room for {MOST} tabs of your own")));
         }
-        self.ask(Purpose::NewTab, "");
+        self.ask(Purpose::NewTab, start);
         Ok(())
+    }
+
+    /// Removes a tab, and its items go back to the inbox.
+    pub(super) fn remove_tab(&mut self, index: usize, name: &str) -> Result<()> {
+        // Another window can have moved it since the question.
+        if self.own_tabs.get(index).is_none_or(|tab| tab.name != name) {
+            return Ok(());
+        }
+        self.change_tabs(|tabs| drop(tabs.remove(index)))?;
+        self.say(format!("{name} is gone. Its tasks are in the inbox. u undoes it"));
+        Ok(())
+    }
+
+    /// Says what goes into a tab by itself, and sorts what is open already.
+    pub(super) fn fill_tab(&mut self, index: usize, words: &str) -> Result<()> {
+        let words: Vec<_> = words.split(',').map(text::single_line).collect();
+        let words: Vec<_> = words.into_iter().filter(|word| !word.is_empty()).collect();
+        let Some(mut tab) = self.own_tabs.get(index).cloned() else { return Ok(()) };
+        tab.words = words;
+        let is_free = |item: &&Item| !item.is_done() && self.own_tab_of(item.id).is_none();
+        let found = self.items.iter().filter(is_free).filter(|item| tab.wants(item));
+        let found: Vec<_> = found.map(|item| item.id).collect();
+        tab.items.extend(&found);
+        self.say(match (tab.words.as_slice(), found.len()) {
+            ([], _) => format!("Only you put tasks into {} now", tab.name),
+            (_, 1) => format!("1 task went into {}. New ones follow by themselves", tab.name),
+            (_, count) => {
+                format!("{count} tasks went into {}. New ones follow by themselves", tab.name)
+            }
+        });
+        self.change_tabs(|tabs| tabs[index] = tab)
     }
 
     /// Puts the chosen items into a tab, or back into the inbox.
@@ -169,7 +205,15 @@ impl App {
                 format!("Once it is open again, {} goes to", item.short_name())
             }
             [item] => format!("{} is in", item.short_name()),
-            many => format!("{} items are in", many.len()),
+            many => {
+                // The tab shows only what is open, so its number alone would look wrong.
+                let away = many.iter().filter(|item| item.state != State::Open).count();
+                let away = match away {
+                    0 => String::new(),
+                    away => format!(", {away} of them done or away for now,"),
+                };
+                format!("{} items{away} are in", many.len())
+            }
         };
         let items: Vec<_> = chosen.iter().map(|item| item.id).collect();
         let place =
@@ -192,7 +236,7 @@ impl App {
     pub(super) fn new_tab(&mut self, name: &str) -> Result<()> {
         let name = self.tab_name(name, None)?;
         let (before, steps) = (self.own_tabs.clone(), self.undo.len());
-        self.own_tabs.push(OwnTab { name, items: Vec::new() });
+        self.own_tabs.push(OwnTab { name, ..OwnTab::default() });
         self.save_tabs()?;
         self.move_to_tab(Some(self.own_tabs.len() - 1))?;
         // One `u` takes back the tab and what went into it.

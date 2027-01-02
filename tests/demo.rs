@@ -947,11 +947,44 @@ fn tabs_of_ones_own_keep_their_order() {
     terminal.sees("This tab sorts itself");
     terminal.press(&["F", "k", "k", "j", "e"]);
     terminal.sees("What is the tab called now?");
+    // Whoever types a name there never removes a tab with it.
     terminal.press(&["Escape", "F", "k", "k", "j", "d"]);
+    terminal.sees("Remove the tab Release?");
+    terminal.press(&["e", "n", "t", "a", "l"]);
+    terminal.sees("❯ tal");
+    terminal.press(&["Escape", "F", "k", "k", "j", "d", "y"]);
     terminal.sees("Release is gone");
     terminal.sees("Inbox 7");
     terminal.press(&["u"]);
     terminal.sees("Release 2");
+}
+
+#[test]
+fn a_tab_fills_itself_and_has_a_month_of_its_own() {
+    let Some(terminal) = Terminal::open(140, 45) else { return };
+    terminal.press(&["Space", "F", "S", "h", "o", "p", "Enter"]);
+    terminal.sees("WEB-138 is in Shop");
+    terminal.press(&["F", "k", "k", "j", "w"]);
+    terminal.sees("What goes into Shop by itself?");
+    terminal.press(&["W", "E", "B", "-", "Enter"]);
+    terminal.sees("went into Shop");
+    terminal.sees("Shop 3");
+    terminal.press(&["n", "C", "a", "l", "l", "Enter"]);
+    terminal.sees("Inbox 5");
+
+    let home = terminal.home();
+    run(&home, &["done", "Call"]);
+    let all = run(&home, &["recap"]);
+    assert!(all.contains("## Your own notes") && all.contains("Call"), "{all}");
+    let shop = run(&home, &["recap", "--tab", "shop"]);
+    assert!(shop.contains(", Shop\n") && !shop.contains("Call"), "{shop}");
+    assert!(!run(&home, &["standup"]).contains("Call"), "a note is nobody else's business");
+    // A check can write the same thing again, and the standup must not call it done then.
+    run(&home, &["done", "WEB-142"]);
+    run(&home, &["check"]);
+    let standup = run(&home, &["standup"]);
+    let next = standup.split("**Next**").nth(1).expect("a part");
+    assert!(next.contains("WEB-142") && !next.contains("done"), "{standup}");
 }
 
 #[test]

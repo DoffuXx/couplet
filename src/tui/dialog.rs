@@ -77,6 +77,8 @@ pub enum Confirm {
     OpenAgain(usize),
     /// Delete an item, with its number and its name, and everything about it.
     Forget(i64, String),
+    /// Remove a tab of one's own, by its place and its name.
+    RemoveTab(usize, String),
 }
 
 /// The commands to choose from.
@@ -382,6 +384,8 @@ pub enum Purpose {
     NewTab,
     /// Another name for a tab.
     RenameTab(usize),
+    /// What goes into a tab by itself.
+    TabWords(usize),
 }
 
 impl Purpose {
@@ -397,7 +401,7 @@ impl Purpose {
             Self::HandOver(id) => format!("words:hand-over:{id}"),
             Self::Remember => "words:remember".into(),
             Self::Ask => "words:ask".into(),
-            Self::NewTab | Self::RenameTab(_) => "words:tab".into(),
+            Self::NewTab | Self::RenameTab(_) | Self::TabWords(_) => "words:tab".into(),
         }
     }
 }

@@ -14,10 +14,17 @@ Markdown.
 couplet recap                          # this month
 couplet recap last > december.md       # the month before
 couplet recap 2026-11
+couplet recap last --tab "Bike shop"   # only what is in this tab of yours, for an invoice
 ```
 
-It counts what came in, was finished, answered and merged, lists the finished tasks by topic, then those that you worked
-on and that are still open, and names the people who needed you. A private chat is not in it, as in `couplet standup`.
+It counts what came in, was finished, answered and merged, and lists the finished tasks: by [tab](DAILY.md#tabs-of-your-own)
+when they are in one of yours, else by topic. Then come those that you worked on and that are still open. `Tab` on the page
+shows one of your tabs alone.
+
+- **closed in its app** means that the task got a finished status there. By whom, the app doesn't say.
+- **Finished by others** is what was only good to know.
+- **Your own notes** have a part of their own, so you can leave it out when the page goes to somebody else. `couplet
+  standup` never tells about them.
 
 It goes back to the day you started with Couplet. Only how many tasks came in is counted since version 0.5.
 

@@ -217,9 +217,17 @@ impl Jobs {
     }
 
     /// Puts a month together.
-    pub fn count_month(&self, workspace: &Workspace, month: Date) -> Result<()> {
+    pub fn count_month(
+        &self,
+        workspace: &Workspace,
+        month: Date,
+        tab: Option<String>,
+    ) -> Result<()> {
         let count = move |workspace: &Workspace| {
-            JobReport::Counted(recap_text(workspace, month).map(|text| Counted::Recap(month, text)))
+            JobReport::Counted(
+                recap_text(workspace, month, tab.as_deref())
+                    .map(|text| Counted::Recap(month, text)),
+            )
         };
         self.spawn(workspace, count).map(drop)
     }

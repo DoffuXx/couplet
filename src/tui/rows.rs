@@ -3,9 +3,8 @@
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::app::Tab;
-use super::tabs::OwnTab;
 use crate::claude::ListedSession;
-use crate::inbox::{Item, SessionStatus, State, Urgency};
+use crate::inbox::{Item, OwnTab, SessionStatus, State, Urgency};
 
 /// One entry of the list. The numbers point into the lists of the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,7 +315,7 @@ mod tests {
                 item
             })
             .collect();
-        let own = [OwnTab { name: "Release".into(), items: vec![3, 9, 1] }];
+        let own = [OwnTab { name: "Release".into(), items: vec![3, 9, 1], words: Vec::new() }];
         let list = |tab, view| rows(&items, &[], tab, &own, view, &now);
         // The item 9 is gone for good, which bothers nobody.
         assert_eq!(list(Tab::Own(0), View::default()), [Row::Item(2), Row::Item(0)]);

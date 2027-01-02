@@ -4,10 +4,9 @@ use jiff::Timestamp;
 
 use super::app::App;
 use super::dialog::Purpose;
-use super::tabs::OwnTab;
 use crate::claude::{Prompt, save_prompt, unremember};
 use crate::error::Result;
-use crate::inbox::{Draft, LogKind, State, Step, Urgency};
+use crate::inbox::{Draft, LogKind, OwnTab, State, Step, Urgency};
 
 /// How many steps back are possible.
 const MAX_UNDO: usize = 50;

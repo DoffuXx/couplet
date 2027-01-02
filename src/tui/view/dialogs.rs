@@ -184,6 +184,9 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
     }
     if page == Page::Recap {
         hints.splice(0..0, [("h l", "another month"), ("y", "copy it")]);
+        if !app.own_tabs.is_empty() {
+            hints.insert(1, ("Tab", "only one tab"));
+        }
     }
     if page == Page::Help {
         hints.push(("/", "find a command"));
@@ -355,6 +358,11 @@ fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
              Its Claude session stays in Claude Code. A check can bring back what is open in its app. `:mute` keeps it away.",
             "delete it",
         ),
+        Confirm::RemoveTab(_, name) => (
+            format!("Remove the tab {name}?"),
+            "Its tasks go back to the inbox. u takes that back while this window is open.",
+            "remove it",
+        ),
     };
     Sheet {
         title,
@@ -414,14 +422,22 @@ fn tabs(app: &App, dialog: &TabsDialog, width: usize) -> Sheet {
                 (_, 1) => "1 task".into(),
                 (_, count) => format!("{count} tasks"),
             };
+            let words = match tab {
+                Tab::Own(index) if !app.own_tabs[index].words.is_empty() => {
+                    format!(", and new ones with {}", app.own_tabs[index].words.join(", "))
+                }
+                _ => String::new(),
+            };
+            let about = clip(&format!("{about}{words}"), width.saturating_sub(28));
             line.push_span(Span::styled(about, app.theme.faint()));
             line
         })
         .collect();
     lines.push(option(app.theme, lines.len(), dialog.choice, "New tab…"));
-    let mut hints = vec![("Enter", does), ("n", "new tab")];
+    let mut hints = vec![("Enter", does)];
     if (1..=app.own_tabs.len()).contains(&dialog.choice) {
-        hints.extend([("e", "rename"), ("< >", "move the tab"), ("d", "remove")]);
+        hints.extend([("w", "fill it by itself"), ("e", "rename"), ("< >", "move the tab")]);
+        hints.push(("d", "remove"));
     }
     hints.push(("Esc", "cancel"));
     Sheet { title: clip(&title, width), text: Vec::new(), pinned: lines, hints, scroll: 0 }
@@ -718,6 +734,11 @@ fn asks(app: &App, dialog: &TextDialog) -> (String, &'static str, &'static str) 
             (format!("What {what} about?"), "a word or two, such as Checkout", does)
         }
         Purpose::NewTab => ("What is the tab called?".into(), "such as Release", "make it"),
+        Purpose::TabWords(index) => {
+            let name = app.own_tabs.get(index).map_or("this tab", |tab| tab.name.as_str());
+            let title = format!("What goes into {name} by itself?");
+            (title, "a place, a person or a reference: #bike-shop, WEB-", "sort it like that")
+        }
         Purpose::RenameTab(_) => ("What is the tab called now?".into(), "", "rename it"),
         Purpose::NewApp => ("What is the app called?".into(), "such as asana", "write its file"),
     }
@@ -743,6 +764,7 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         | Purpose::NewApp
         | Purpose::NewTab
         | Purpose::RenameTab(_)
+        | Purpose::TabWords(_)
         | Purpose::HandOver(_)
         | Purpose::Topic(_)
         | Purpose::Remember

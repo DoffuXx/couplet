@@ -753,7 +753,10 @@ impl App {
     }
 
     fn mark_step(&mut self, item: &Item, step: usize, done: bool) -> Result<()> {
-        self.change(vec![item.clone()], None, None, |item| {
+        if !done {
+            self.workspace.store.unlog(LogKind::Step, item.id)?;
+        }
+        self.change(vec![item.clone()], None, done.then_some(LogKind::Step), |item| {
             if let Some(step) = item.triage.steps.get_mut(step) {
                 step.done = done;
             }

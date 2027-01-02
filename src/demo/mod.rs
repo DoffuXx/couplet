@@ -179,6 +179,10 @@ fn live_a_little(workspace: &Workspace, shop: &Path) -> Result<()> {
         })?;
     }
 
+    let in_work = store.items()?.into_iter().find(|item| item.reference == "WEB-138");
+    if let Some(item) = in_work {
+        store.log(LogKind::Session, &item, ago(60 * 30))?;
+    }
     for (number, title, from, topic, finished) in FINISHED {
         let external = format!("demo{number}");
         let mut done = Item::new("clickup", &external, title, Kind::Assigned, ago(finished + 600));

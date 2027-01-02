@@ -239,6 +239,9 @@ pub struct ScheduleArgs {
 pub struct RecapArgs {
     /// The month, such as 2026-12, or last. The default is this month.
     pub month: Option<String>,
+    /// Only what is in this tab of your own, such as the one of a client.
+    #[arg(long)]
+    pub tab: Option<String>,
 }
 
 /// Flags of `couplet usage`.
