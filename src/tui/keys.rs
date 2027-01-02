@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::app::Tab;
+use super::dialog::Page;
 use crate::error::{Error, Result};
 
 /// Something a key does. The table below says it in words.
@@ -31,14 +32,13 @@ pub enum Action {
     Check,
     AddNote,
     Undo,
-    Sources,
+    Redo,
+    Suspend,
+    Redraw,
     Settings,
     Apps,
     Prompts,
     Tabs,
-    ChangeLog,
-    Activity,
-    Help,
     Commands,
     NextSession,
     MarkAll,
@@ -49,12 +49,11 @@ pub enum Action {
     Brief,
     LearnStyle,
     Remember,
-    Standup,
     Recap,
     Usage,
-    Sent,
-    Privacy,
     Quit,
+    /// Opens something to read.
+    Read(Page),
     /// Something that needs a selected item.
     Item(ItemAction),
 }
@@ -194,9 +193,9 @@ pub const GROUPS: [Group; 5] = [
     Group {
         title: "Answer",
         bindings: &[
-            bind("send", &[Char('s')], "s", Item(Send), "Send the reply, after you see it once more"),
+            bind("send", &[Char('s')], "s", Item(Send), "Look at the reply once more, and then send it"),
             bind("edit", &[Char('e')], "e", Item(Edit), "Edit the reply in your editor"),
-            bind("write", &[Char('w')], "w", Item(Wish), "Say roughly what you mean, Claude writes it"),
+            bind("write", &[Char('w')], "w", Item(Wish), "Answer: say roughly what you mean and Claude writes it, or take your own words"),
             bind("copy", &[Char('y')], "y", Item(CopyDraft), "Copy the reply"),
         ],
     },
@@ -214,7 +213,8 @@ pub const GROUPS: [Group; 5] = [
             bind("topic", &[], "", Item(Topic), "Say what it is about, so it stands with others about the same"),
             bind("mark", &[Char(' '), Char('v')], "Space v", Item(Mark), "Select it, then d, z, m or b takes all of them"),
             bind("mark-all", &[Char('V')], "V", Action::MarkAll, "Select the whole list, or nothing. Good after a search"),
-            bind("undo", &[Char('u')], "u", Action::Undo, "Undo"),
+            bind("undo", &[Char('u')], "u ^r", Action::Undo, "Undo, and do it again"),
+            bind("redo", &[Ctrl('r')], "", Action::Redo, "Do again what was undone"),
             bind("mute", &[], "", Item(Mute), "Never bring it back, whatever is written there. Again, or d, takes that back"),
             bind("forget", &[], "", Item(Forget), "Delete it here for good, after a question"),
         ],
@@ -262,30 +262,39 @@ pub const GROUPS: [Group; 5] = [
             bind("browser", &[Char('o')], "o", Item(OpenLink), "Open it in the browser"),
             bind("pull-request", &[Char('p')], "p", Item(OpenPull), "Open its pull request"),
             bind("copy-link", &[Char('Y')], "Y", Item(CopyLink), "Copy its link"),
-            bind("activity", &[Char('f')], "f", Action::Activity, "Follow what Claude is doing, step by step"),
-            bind("sources", &[Char('i')], "i", Action::Sources, "Sources, limits and usage"),
+            bind("activity", &[Char('f')], "f", Action::Read(Page::Activity), "Follow what Claude is doing, step by step"),
+            bind("sources", &[Char('i')], "i", Action::Read(Page::Sources), "Sources, limits and usage"),
             bind("settings", &[Char(',')], ",", Action::Settings, "Theme, icons and other settings"),
             bind("apps", &[Char('I')], "I", Action::Apps, "Add apps, turn them off, edit prompts"),
             bind("prompts", &[Char('E')], "E", Action::Prompts, "Every prompt in full: what Claude is told, and how to change it"),
-            bind("change-log", &[Char('c')], "c", Action::ChangeLog, "What changed in Couplet"),
+            bind("change-log", &[Char('c')], "c", Action::Read(Page::ChangeLog), "What changed in Couplet"),
             bind("ask", &[Char('Q')], "Q", Action::Ask, "Ask Claude about your inbox: what did I promise Aisha?"),
             bind("brief", &[Char('B')], "B", Action::Brief, "The morning brief: what needs you today, and who has something of yours"),
             bind("remember", &[], "", Action::Remember, "Tell Claude something about you, for every check and reply"),
             bind("learn-style", &[], "", Action::LearnStyle, "Let Claude look at how you write, so that replies sound like you"),
-            bind("standup", &[], "", Action::Standup, "What you did and what is next, to paste for your team"),
+            bind("standup", &[], "", Action::Read(Page::Standup), "What you did and what is next, to paste for your team"),
             bind("recap", &[], "", Action::Recap, "Your month in one page: what you finished, for whom, and what it took"),
             bind("usage", &[Char('U')], "U", Action::Usage, "How many tokens Claude used, by day and by what it was for"),
-            bind("sent", &[], "", Action::Sent, "Every reply that was posted from here, word for word"),
-            bind("privacy", &[], "", Action::Privacy, "What leaves this machine, and what stays"),
+            bind("sent", &[], "", Action::Read(Page::Sent), "Every reply that was posted from here, word for word"),
+            bind("privacy", &[], "", Action::Read(Page::Privacy), "What leaves this machine, and what stays"),
             bind("commands", &[Char(':'), Ctrl('p')], ": ^p", Action::Commands, "Find a command by its words, and run it"),
-            bind("help", &[Char('?')], "?", Action::Help, "This help"),
+            bind("messages", &[], "", Action::Read(Page::Said), "What was said at the bottom, in case you looked away"),
+            bind("suspend", &[Ctrl('z')], "^z", Action::Suspend, "Go to your shell. `fg` comes back"),
+            bind("redraw", &[Ctrl('l')], "", Action::Redraw, "Draw the screen again"),
+            bind("help", &[Char('?')], "?", Action::Read(Page::Help), "This help"),
             bind("quit", &[Char('q')], "q", Action::Quit, "Quit. Sessions keep running"),
         ],
     },
 ];
 
 /// Other words that people type for a command.
-const ALSO: [(&str, &str); 27] = [
+const ALSO: [(&str, &str); 33] = [
+    ("undo", "go back oops mistake wrong revert restore cancel"),
+    ("write", "answer reply respond message"),
+    ("send", "answer reply respond post"),
+    ("edit", "answer reply respond editor"),
+    ("messages", "history notification toast error warning"),
+    ("redo", "undo back again"),
     ("by-topic", "group similar category"),
     ("skill", "slash command run"),
     ("prompt", "context instructions send message"),
@@ -340,11 +349,15 @@ pub fn commands(typed: &str) -> Vec<&'static Binding> {
             let all = format!("{} {} {also}", binding.name, binding.help).to_lowercase();
             let is_match = is_key || words.iter().all(|word| all.contains(word));
             let is_name = words.first().is_some_and(|word| binding.name.starts_with(word.as_str()));
-            is_match.then_some((!is_key, !is_name, binding))
+            // Words that people say for it mean more than words that only explain it.
+            let is_said = words.iter().all(|word| also.split(' ').any(|it| it.starts_with(word)));
+            is_match.then_some((!is_key, !is_name, !is_said, binding))
         })
         .collect();
     // The order of the table stays, because the most useful ones are on top there.
-    found.sort_by_key(|(is_no_key, is_no_name, _)| (*is_no_key, *is_no_name));
+    found.sort_by_key(|(is_no_key, is_no_name, is_not_said, _)| {
+        (*is_no_key, *is_no_name, *is_not_said)
+    });
     found.into_iter().map(|(.., binding)| binding).collect()
 }
 
@@ -352,6 +365,27 @@ impl Binding {
     /// What it does.
     pub fn action(&self) -> Action {
         self.action
+    }
+
+    /// Whether it starts something that Claude does, and so takes from the person's limits.
+    pub fn uses_claude(&self) -> bool {
+        use ItemAction::{LookCloser, OpenSession, Prepare, SessionOptions, Skill, Tell, Wish};
+        matches!(
+            self.action,
+            Action::Check
+                | Action::Ask
+                | Action::LearnStyle
+                | Item(
+                    OpenSession
+                        | SessionOptions
+                        | Prepare
+                        | Tell
+                        | Skill
+                        | LookCloser
+                        | Wish
+                        | ItemAction::Send
+                )
+        )
     }
 
     /// Its first key, as people read it. Empty when it has none.

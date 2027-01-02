@@ -182,9 +182,8 @@ impl<'a> Page<'a> {
         let here = item.arrived_at.map(|at| clock::exact(at, &self.app.now));
         let here = here.map(|at| format!("Found {at}"));
         let seen = item.seen_at.filter(|_| !item.is_done()).zip(source);
-        let seen = seen.map(|(at, source)| {
-            format!("Checked {}, still open in {}", self.when(at), source.label)
-        });
+        let seen = seen
+            .map(|(at, source)| format!("Last seen open in {} {}", source.label, self.when(at)));
         let times: Vec<_> = here.into_iter().chain(seen).collect();
         if !times.is_empty() {
             self.text(&times.join(". "), Vec::new(), theme.faint());
@@ -307,9 +306,9 @@ impl<'a> Page<'a> {
                     self.theme.icons.reply,
                     "Reply",
                     if item.quick_replies().is_empty() {
-                        "w tell Claude what to say   e write it yourself"
+                        "w say it, with Claude or without   e use your editor"
                     } else {
-                        "w has quick answers   e write it yourself"
+                        "w has quick answers   e use your editor"
                     },
                 );
             }

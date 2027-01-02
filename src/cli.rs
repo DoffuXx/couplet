@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
 
 use crate::paths::Paths;
@@ -131,7 +131,9 @@ pub enum Command {
     /// Remove the worktrees of finished items, after a question
     Tidy,
     /// Delete an item with its messages, replies and log, after a question
-    Forget(ItemArgs),
+    Forget(ForgetArgs),
+    /// Write every item into a folder as Markdown, also what is finished
+    Export(ExportArgs),
     /// Mark an item as done, the same as `d`
     Done(ItemArgs),
     /// Let Claude prepare an item in the background, the same as `b`
@@ -217,6 +219,27 @@ pub struct ItemArgs {
     pub item: Vec<String>,
 }
 
+/// What `couplet forget` needs.
+#[derive(Debug, Args)]
+pub struct ForgetArgs {
+    /// The item: its name such as WEB-142, or words of its title.
+    #[arg(required = true)]
+    pub item: Vec<String>,
+    /// Every item that has these words anywhere, such as everything about one topic or person.
+    #[arg(long)]
+    pub all: bool,
+    /// Leave the Markdown files where they are.
+    #[arg(long)]
+    pub keep_files: bool,
+}
+
+/// What `couplet export` needs.
+#[derive(Debug, Args)]
+pub struct ExportArgs {
+    /// The folder. It is made when it is missing, and nothing in it is changed.
+    pub folder: PathBuf,
+}
+
 /// What `couplet tell` needs.
 #[derive(Debug, Args)]
 pub struct TellArgs {
@@ -230,8 +253,22 @@ pub struct TellArgs {
 /// Flags of `couplet schedule`.
 #[derive(Debug, Args)]
 pub struct ScheduleArgs {
-    /// The time, such as 08:30, or off. Without one, it says what is set.
+    /// The time, such as 08:30, or off. Without one, it says what is set and what it found.
     pub at: Option<String>,
+    /// Which days. Without this, every day.
+    pub days: Option<Days>,
+}
+
+/// The days of `couplet schedule`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub enum Days {
+    /// Every day.
+    #[default]
+    #[value(name = "every-day")]
+    Every,
+    /// Monday to Friday.
+    #[value(alias = "mon-fri")]
+    Weekdays,
 }
 
 /// Flags of `couplet recap`.
@@ -239,6 +276,12 @@ pub struct ScheduleArgs {
 pub struct RecapArgs {
     /// The month, such as 2026-12, or last. The default is this month.
     pub month: Option<String>,
+    /// Only what is in this tab of your own, such as the one of a client.
+    #[arg(long)]
+    pub tab: Option<String>,
+    /// For a manager or a client: without your own notes, and without what is about Claude.
+    #[arg(long)]
+    pub for_others: bool,
 }
 
 /// Flags of `couplet usage`.

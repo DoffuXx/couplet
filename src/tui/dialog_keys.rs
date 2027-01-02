@@ -3,6 +3,8 @@
 //! A dialog is taken out before its key is handled. It stays open only when the code
 //! below puts it back.
 
+use std::time::Duration;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::civil::Time;
 use jiff::{Timestamp, ZonedDateTime};
@@ -18,7 +20,6 @@ use super::picks::skill_line;
 use super::reports::RecapKey;
 use super::screen;
 use super::settings::SettingsDialog;
-use super::undo::Undo;
 use crate::clock::{self, Snooze};
 use crate::commands::standup_text;
 use crate::engine::Trigger;
@@ -36,6 +37,9 @@ pub(super) fn step_while_typing(key: KeyEvent) -> Option<isize> {
         _ => None,
     }
 }
+
+/// How long nobody can have read a question yet. Tests type faster than people.
+const READ_FOR: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 400 });
 
 /// Lines that an arrow key scrolls.
 const SCROLL: u16 = 3;
@@ -83,15 +87,12 @@ impl App {
             }
             // A number goes to the item that it stands for.
             Dialog::Page { page: Page::Brief, .. }
-                if matches!(key.code, KeyCode::Char('1'..='9')) =>
+                if let KeyCode::Char(sign @ '1'..='9') = key.code =>
             {
-                let KeyCode::Char(sign) = key.code else { return Ok(()) };
-                let place = sign.to_digit(10).and_then(|it| usize::try_from(it).ok()).unwrap_or(1);
-                match self.brief.asks.get(place.wrapping_sub(1)).map(|ask| ask.id) {
+                match self.brief.asks.get(sign as usize - '1' as usize).map(|ask| ask.id) {
                     Some(id) => {
                         self.go_to(id);
-                        self.side = Side::Details;
-                        self.step_at = None;
+                        (self.side, self.step_at) = (Side::Details, None);
                     }
                     None => self.dialog = Some(dialog),
                 }
@@ -143,11 +144,18 @@ impl App {
                     return self.keys.action(key).map_or(Ok(()), |action| self.act(action));
                 }
                 // Whoever types a sentence has not seen it yet, and ends it with Enter.
+                let text = if keys.is_empty() { text } else { format!("{text}. Press Esc first") };
                 self.dialog = Some(Dialog::notice(text));
                 Ok(())
             }
             Dialog::Confirm(what) => match key.code {
                 KeyCode::Char('y') => self.do_confirmed(&what),
+                KeyCode::Char('k')
+                    if let Confirm::Forget(it) = &what
+                        && !it.files.is_empty() =>
+                {
+                    self.forget(it, false)
+                }
                 KeyCode::Char('n') => Ok(()),
                 _ => {
                     self.dialog = Some(Dialog::Confirm(what));
@@ -183,6 +191,13 @@ impl App {
             KeyCode::Down => dialog.scroll = (dialog.scroll + 1).min(end),
             KeyCode::PageUp => dialog.scroll = dialog.scroll.min(end).saturating_sub(page),
             KeyCode::PageDown => dialog.scroll = (dialog.scroll + page).min(end),
+            KeyCode::Char(way @ ('p' | 'n')) if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.turn_answers(way == 'p');
+                dialog.scroll = 0;
+            }
+            KeyCode::Char('y') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                result = self.copy_answer();
+            }
             KeyCode::Char('x') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if let Some(question) = self.stop_asking() {
                     dialog.editor = LineEditor::new(&question);
@@ -321,6 +336,11 @@ impl App {
                 _ if dialog.scroll < self.sizes.dialog_scroll_end => {
                     dialog.scroll += SCROLL.min(self.sizes.dialog_page);
                 }
+                // The second half of a double press has read nothing.
+                _ if dialog.opened.elapsed() < READ_FOR => {
+                    dialog.alert =
+                        Some("That was quick. Read where it goes, and press Enter again");
+                }
                 then => return self.send(dialog, then),
             },
             None => dialog.scroll = self.scrolled(dialog.scroll, key).unwrap_or(dialog.scroll),
@@ -387,29 +407,17 @@ impl App {
             Confirm::Finish(_) | Confirm::OpenAgain(_) => self.finish_chosen(),
             Confirm::Mute(_) => self.mute(),
             Confirm::LearnStyle(..) => self.learn_style(),
-            Confirm::Forget(id, name) => {
-                if let Some(item) = self.workspace.store.item(*id)? {
-                    self.workspace.store.forget(&item)?;
-                    self.undo.retain(|step| !step.is_about(item.id));
-                    self.drop_from_tabs(item.id)?;
-                    // A question or its answer can hold words of any item.
-                    self.asked = None;
-                    self.kept_words.remove(&Purpose::Ask);
-                    self.save_words(Purpose::Ask, "");
-                    self.kept_words.remove(&Purpose::Wish(item.id));
-                    self.kept_words.remove(&Purpose::Tell(item.id));
-                    self.remember(Undo::Forgotten(name.clone()));
-                    self.say(format!("Deleted {name}"));
-                }
-                self.reload()
-            }
+            Confirm::Forget(what) => self.forget(what, true),
         }
     }
 
     /// Esc closes a text field, but a sentence is too much to type twice.
     fn keep_words(&mut self, dialog: &TextDialog) {
         let words = dialog.editor.text().trim();
-        let is_name = matches!(dialog.purpose, Purpose::NewTab | Purpose::RenameTab(_));
+        let is_name = matches!(
+            dialog.purpose,
+            Purpose::NewTab | Purpose::RenameTab(_) | Purpose::TabWords(_)
+        );
         if words.is_empty() || is_name {
             // A name is typed again in no time. Everything else was emptied on purpose, maybe after the safety net took the words.
             self.kept_words.remove(&dialog.purpose);
@@ -426,7 +434,7 @@ impl App {
                 Purpose::Topic(_) => ":topic",
                 Purpose::Remember => ":remember",
                 Purpose::Ask => "Q",
-                Purpose::NewTab | Purpose::RenameTab(_) => "F",
+                Purpose::NewTab | Purpose::RenameTab(_) | Purpose::TabWords(_) => "F",
             };
             self.say(format!("{key} brings your words back"));
         }
@@ -448,6 +456,12 @@ impl App {
     }
 
     fn handle_text(&mut self, mut dialog: TextDialog, key: KeyEvent) -> Result<()> {
+        if let (KeyCode::Tab, Purpose::Wish(id)) = (key.code, dialog.purpose)
+            && !dialog.editor.text().trim().is_empty()
+        {
+            self.save_words(dialog.purpose, "");
+            return self.use_own_words(id, dialog.editor.text().trim());
+        }
         if key.code != KeyCode::Enter {
             let is_empty = dialog.editor.text().is_empty();
             if self.handle_picks(&mut dialog, key) {
@@ -491,6 +505,7 @@ impl App {
         }
         match (dialog.editor.text().trim(), dialog.purpose) {
             (topic, Purpose::Topic(_)) => self.set_topic(dialog.items, topic),
+            (words, Purpose::TabWords(index)) => self.fill_tab(index, words),
             ("", _) | (_, Purpose::HandOver(_) | Purpose::Ask) => Ok(()),
             (words, Purpose::Remember) => self.remember_about_me(words),
             (title, Purpose::Note) => self.add_note(title),

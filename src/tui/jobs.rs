@@ -6,10 +6,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use jiff::civil::Date;
 
 use super::dialog::SendChoice;
-use super::reports::Counted;
+use super::reports::{Counted, RecapView};
 use crate::claude::{Answer, Cancel, Doing, ListedSession};
 use crate::commands::{USAGE_DAYS, asked, recap_text, usage_report};
 use crate::config::Config;
@@ -217,9 +216,17 @@ impl Jobs {
     }
 
     /// Puts a month together.
-    pub fn count_month(&self, workspace: &Workspace, month: Date) -> Result<()> {
+    pub fn count_month(
+        &self,
+        workspace: &Workspace,
+        view: RecapView,
+        tab: Option<String>,
+    ) -> Result<()> {
         let count = move |workspace: &Workspace| {
-            JobReport::Counted(recap_text(workspace, month).map(|text| Counted::Recap(month, text)))
+            JobReport::Counted(
+                recap_text(workspace, view.month, tab.as_deref(), view.is_for_others)
+                    .map(|text| Counted::Recap(view, text)),
+            )
         };
         self.spawn(workspace, count).map(drop)
     }

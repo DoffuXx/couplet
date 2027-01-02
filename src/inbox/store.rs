@@ -4,6 +4,8 @@
 //! every running session. Each change is therefore one short transaction that reads
 //! the newest version of an item before it writes.
 
+use std::cell::RefCell;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,7 +13,7 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::item::{Item, State};
-use super::journal::Journal;
+use super::journal::{ItemFile, Journal};
 use super::merge::{Change, merge};
 use crate::error::{Error, Result};
 use crate::paths::create_private_file;
@@ -21,6 +23,11 @@ pub const ASKED: &str = "Asked about ";
 
 /// Finished items that are still listed.
 const DONE_LIMIT: i64 = 200;
+
+/// Name in the settings of the folder with the Markdown files, and of what tells this inbox
+/// apart from others in it.
+const FILES_IN: &str = "files:folder";
+const INBOX: &str = "files:inbox";
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS items (
@@ -92,6 +99,8 @@ pub struct Store {
     pub(super) db: Connection,
     /// Keeps a Markdown file for each item, when the person wants that.
     journal: Option<Journal>,
+    /// Why the last Markdown file could not be written.
+    file_problem: RefCell<Option<String>>,
 }
 
 /// Something the person did or that got done, for the standup.
@@ -142,11 +151,23 @@ pub enum LogKind {
     Merged,
     /// It came into the inbox for the first time.
     Arrived,
+    /// A step of it was ticked.
+    Step,
+    /// The person gave it to somebody else.
+    Handed,
 }
 
 impl LogKind {
-    const ALL: [Self; 6] =
-        [Self::Done, Self::Closed, Self::Replied, Self::Session, Self::Merged, Self::Arrived];
+    const ALL: [Self; 8] = [
+        Self::Done,
+        Self::Closed,
+        Self::Replied,
+        Self::Session,
+        Self::Merged,
+        Self::Arrived,
+        Self::Step,
+        Self::Handed,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -156,6 +177,8 @@ impl LogKind {
             Self::Session => "session",
             Self::Merged => "merged",
             Self::Arrived => "arrived",
+            Self::Step => "step",
+            Self::Handed => "handed",
         }
     }
 }
@@ -175,6 +198,13 @@ pub struct CheckRecord {
     pub cost_usd: f64,
     /// Why it failed, if it did.
     pub error: Option<String>,
+}
+
+impl CheckRecord {
+    /// Whether the inbox may be out of date because of it.
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
+    }
 }
 
 /// What Claude read and wrote, counted in tokens.
@@ -296,27 +326,84 @@ impl Store {
         // What is changed or deleted would otherwise stay readable in the free parts of the file.
         db.pragma_update(None, "secure_delete", true)?;
         db.execute_batch(SCHEMA)?;
-        Ok(Self { db, journal: None })
+        Ok(Self { db, journal: None, file_problem: RefCell::default() })
     }
 
     /// The same database, which also keeps Markdown files in this folder.
     #[must_use]
     pub fn with_journal(self, folder: Option<PathBuf>) -> Self {
-        Self { journal: folder.map(Journal::new), ..self }
+        if let Some(folder) = &folder {
+            // For whoever turns the files off and deletes an item later.
+            let _ = self.remember(FILES_IN, &folder.to_string_lossy());
+        }
+        Self { journal: folder.map(|folder| self.journal_in(folder)), ..self }
+    }
+
+    fn journal_in(&self, folder: PathBuf) -> Journal {
+        let inbox = self.setting(INBOX).ok().flatten().unwrap_or_else(|| {
+            let inbox = uuid::Uuid::new_v4().simple().to_string();
+            let _ = self.remember(INBOX, &inbox);
+            inbox
+        });
+        Journal::new(folder, inbox)
+    }
+
+    /// Makes a Markdown file in any folder for each item that has none there, also for what is
+    /// finished. Returns how many there are now.
+    pub fn export(&self, folder: PathBuf) -> Result<usize> {
+        let journal = self.journal_in(folder);
+        let items = self.items()?;
+        for item in &items {
+            journal.note(Some(item), item, None)?;
+        }
+        Ok(items.len())
+    }
+
+    /// The Markdown files of an item, also when they are turned off by now.
+    pub fn files_of(&self, item: &Item) -> Vec<ItemFile> {
+        let last_folder = || Some(PathBuf::from(self.setting(FILES_IN).ok()??));
+        let old = match &self.journal {
+            Some(_) => None,
+            None => last_folder().map(|folder| self.journal_in(folder)),
+        };
+        let Some(journal) = self.journal.as_ref().or(old.as_ref()) else { return Vec::new() };
+        let last = self.setting(&file_key(&journal.mark_of(item))).ok().flatten();
+        journal.files_with(item, last.as_deref())
+    }
+
+    /// Why the last Markdown file could not be written. It is told once.
+    pub fn take_file_problem(&self) -> Option<String> {
+        self.file_problem.take()
     }
 
     /// Starts the Markdown files of what is open, for whoever just turned them on.
     pub fn start_journal(&self) -> Result<()> {
         if let Some(journal) = &self.journal {
             let items = self.items()?;
-            items.iter().filter(|item| !item.is_done()).for_each(|item| journal.start(item));
+            for item in items.iter().filter(|item| !item.is_done()) {
+                self.note_in(journal, Some(item), item);
+            }
         }
         Ok(())
     }
 
     fn note(&self, before: Option<&Item>, after: &Item) {
         if let Some(journal) = &self.journal {
-            journal.note(before, after);
+            self.note_in(journal, before, after);
+        }
+    }
+
+    /// A file that can't be written must not stop the inbox.
+    fn note_in(&self, journal: &Journal, before: Option<&Item>, after: &Item) {
+        let key = file_key(&journal.mark_of(after));
+        let last = self.setting(&key).ok().flatten();
+        let written = journal
+            .note(before, after, last.as_deref())
+            .and_then(|written| written.map_or(Ok(()), |written| self.remember(&key, &written)));
+        if let Err(error) = written {
+            let name = after.short_name();
+            let problem = format!("The Markdown file of {name} could not be written: {error}");
+            self.file_problem.replace(Some(problem));
         }
     }
 
@@ -393,17 +480,25 @@ impl Store {
         Ok(Some(item))
     }
 
-    /// Removes an item for good.
+    /// Removes an item that was added by mistake. A file with words of the person stays.
     pub fn remove(&self, id: i64) -> Result<()> {
+        let item = self.item(id)?;
+        let files = item.as_ref().map(|item| self.files_of(item)).unwrap_or_default();
         self.db.execute("DELETE FROM items WHERE id = ?1", [id])?;
-        self.journal.as_ref().map_or(Ok(()), |journal| journal.forget(id))?;
+        self.db.execute("DELETE FROM log WHERE item_id = ?1", [id])?;
+        for file in files.iter().filter(|file| !file.has_own_words) {
+            fs::remove_file(&file.path)?;
+        }
         Ok(())
     }
 
     /// Removes an item and everything that is written down about it. Of a reply that was
     /// posted, only the words go: that something was said in the person's name stays on record.
-    pub fn forget(&self, item: &Item) -> Result<()> {
-        self.journal.as_ref().map_or(Ok(()), |journal| journal.forget(item.id))?;
+    /// Its Markdown files go too, unless the person wants to keep them.
+    pub fn forget(&self, item: &Item, with_files: bool) -> Result<()> {
+        for file in self.files_of(item).iter().filter(|_| with_files) {
+            fs::remove_file(&file.path)?;
+        }
         let transaction = self.begin()?;
         transaction.execute("DELETE FROM log WHERE item_id = ?1", [item.id])?;
         transaction.execute("UPDATE sent SET text = '' WHERE item_id = ?1", [item.id])?;
@@ -500,15 +595,15 @@ impl Store {
         log(&self.db, kind, item, at)
     }
 
-    /// Takes back the newest entry of a kind for an item.
-    pub fn unlog(&self, kind: LogKind, item_id: i64) -> Result<()> {
-        self.db.execute(
+    /// Takes back the newest entry of a kind for an item. Says whether there was one.
+    pub fn unlog(&self, kind: LogKind, item_id: i64) -> Result<bool> {
+        let gone = self.db.execute(
             "DELETE FROM log WHERE rowid = (
                  SELECT max(rowid) FROM log WHERE kind = ?1 AND item_id = ?2
              )",
             params![kind.name(), item_id],
         )?;
-        Ok(())
+        Ok(gone > 0)
     }
 
     /// The log since a moment, oldest first.
@@ -694,9 +789,9 @@ impl Store {
     }
 }
 
-/// The log is for the standup, so private items stay out of it.
+/// What looks like a scam stays out of it, because nobody wants to report on that.
 fn log(db: &Connection, kind: LogKind, item: &Item, at: Timestamp) -> Result<()> {
-    if !item.is_public() {
+    if !item.triage.warning.is_empty() {
         return Ok(());
     }
     db.execute(
@@ -704,6 +799,11 @@ fn log(db: &Connection, kind: LogKind, item: &Item, at: Timestamp) -> Result<()>
         params![at.as_millisecond(), kind.name(), item.id, item.reference, item.title],
     )?;
     Ok(())
+}
+
+/// Name in the settings of what was last written into a Markdown file.
+fn file_key(mark: &str) -> String {
+    format!("file:{mark}")
 }
 
 /// Finds one item by a condition.
@@ -847,7 +947,7 @@ mod tests {
         }
         let asked = format!("{ASKED}2 items: what about the budget?");
         store.add_activity(super::super::ActivityKind::Start, "", &asked).expect("activity");
-        store.forget(&item).expect("forget");
+        store.forget(&item, true).expect("forget");
         let activity = store.activity(10).expect("activity");
         assert!(activity.iter().all(|(_, it)| !it.text.contains("budget")), "{activity:?}");
         assert_eq!(store.items().expect("items").len(), 1);
@@ -868,7 +968,7 @@ mod tests {
             let title = "hunter2 ".repeat(times);
             store.change(item.id, |item| item.title = title).expect("change");
         }
-        store.forget(&item).expect("forget");
+        store.forget(&item, true).expect("forget");
         for file in std::fs::read_dir(dir.path()).expect("files") {
             let path = file.expect("a file").path();
             let bytes = std::fs::read(&path).expect("bytes");

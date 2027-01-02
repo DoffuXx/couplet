@@ -19,14 +19,14 @@ use crate::tui::actions::HandOver;
 use crate::tui::app::{App, Tab};
 use crate::tui::apps::{AppsDialog, AppsRow};
 use crate::tui::dialog::{
-    CommandsDialog, Confirm, Dialog, FolderDialog, Page, Purpose, SendChoice, SendDialog,
+    CommandsDialog, Confirm, Dialog, FolderDialog, Forget, Page, Purpose, SendChoice, SendDialog,
     SessionDialog, SessionField, SnoozeDialog, TextDialog,
 };
 use crate::tui::dialog_keys::snooze_until;
 use crate::tui::keys;
 use crate::tui::line_editor::LineEditor;
 use crate::tui::settings::{SettingsDialog, SettingsField};
-use crate::tui::tabs::TabsDialog;
+use crate::tui::tabs::{TabChange, TabsDialog};
 use crate::tui::theme::{AUTO, Theme};
 
 /// Folders that are listed at once.
@@ -88,11 +88,15 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     };
 
     // The dialog covers the place where problems are told.
-    if let Some(toast) = app.toast.as_ref().filter(|toast| toast.is_problem) {
-        let mark = Span::styled("! ", theme.bad());
-        let problem = wrap(&toast.text, room, vec![mark], theme.bad());
-        sheet.pinned.splice(0..0, problem);
+    let is_read = matches!(dialog, Dialog::Page { .. });
+    if let Some(toast) = app.toast.as_ref().filter(|toast| toast.is_problem || is_read) {
+        let (mark, style) =
+            if toast.is_problem { ("! ", theme.bad()) } else { ("· ", theme.accent()) };
+        let said = wrap(&toast.text, room, vec![Span::styled(mark, style)], style);
+        sheet.pinned.splice(0..0, said);
     }
+
+    sheet.hints.sort_by_key(|(key, _)| *key == "Esc");
 
     // A rule, the title, a gap, the text, a gap, the pinned lines, a gap and the hints.
     let count = |lines: &[Line<'_>]| u16::try_from(lines.len()).unwrap_or(u16::MAX);
@@ -170,6 +174,7 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         Page::Sent => ("Replies that were posted", pages::sent(app, room)),
         Page::Privacy => ("What leaves this machine", pages::privacy(app, room)),
         Page::Prompt => ("What Claude gets, word for word", pages::prompt(app, room)),
+        Page::Said => ("What was said at the bottom", pages::said(app, room)),
     };
     let is_log = page == Page::Activity;
     let mut hints = vec![("Space", "next page"), ("j k", "scroll"), ("Esc", "close")];
@@ -183,7 +188,17 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         hints.insert(0, ("y", "copy it with links"));
     }
     if page == Page::Recap {
-        hints.splice(0..0, [("h l", "another month"), ("y", "copy it")]);
+        hints.splice(
+            0..0,
+            [
+                ("h l", "another month"),
+                ("y", "copy it"),
+                ("o", if app.recap_view.is_for_others { "with everything" } else { "for others" }),
+            ],
+        );
+        if !app.own_tabs.is_empty() {
+            hints.insert(2, ("Tab", "only one tab"));
+        }
     }
     if page == Page::Help {
         hints.push(("/", "find a command"));
@@ -285,7 +300,7 @@ fn settings(app: &App, dialog: &SettingsDialog, width: usize, height: usize) -> 
                 SettingsField::Notify => ("Notifications", on_off(dialog.notify)),
                 SettingsField::Markdown => ("Markdown files", markdown.as_str()),
             };
-            choice(theme, field == dialog.field, name, value)
+            choice(theme, field == dialog.field, name, &clip(value, width.saturating_sub(20)))
         })
         .collect();
     Sheet {
@@ -349,18 +364,39 @@ fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
             "They go back to the inbox. u takes that back while this window is open.",
             "open them again",
         ),
-        Confirm::Forget(_, name) => (
-            format!("Delete {name} for good?"),
-            "Its messages, its reply and its log go. Of what you posted, only time and place stay. \
-             Its Claude session stays in Claude Code. A check can bring back what is open in its app. `:mute` keeps it away.",
-            "delete it",
-        ),
+        Confirm::Forget(Forget { name, titles, files, .. }) => {
+            let own = if files.iter().any(|file| file.has_own_words) {
+                " with what you wrote into it"
+            } else {
+                ""
+            };
+            let lines = files
+                .iter()
+                .map(|file| format!("\nThis Markdown file goes too{own}: {}", file.path.display()));
+            let files = lines.collect::<Vec<_>>().concat();
+            let lines = titles.iter().map(|title| format!("· {}\n", title.trim()));
+            let titles = lines.collect::<Vec<_>>().concat();
+            (
+                format!("Delete {name} for good?"),
+                &*format!(
+                    "{titles}The messages, the reply and what was written down about it go. Of \
+                     replies that you sent, :sent keeps when and where, without the words. A \
+                     Claude session stays in Claude Code. A check can bring back what is open in \
+                     its app, and :mute keeps that away.{files}"
+                ),
+                "delete",
+            )
+        }
     };
+    let mut hints = vec![("y", does), ("n", "cancel"), ("Esc", "cancel")];
+    if matches!(what, Confirm::Forget(Forget { files, .. }) if !files.is_empty()) {
+        hints.insert(1, ("k", "delete, but keep the files"));
+    }
     Sheet {
         title,
         text: wrap(text, width, Vec::new(), theme.text()),
         pinned: Vec::new(),
-        hints: vec![("y", does), ("n", "cancel"), ("Esc", "cancel")],
+        hints,
         scroll: 0,
     }
 }
@@ -379,8 +415,16 @@ fn commands(theme: Theme, dialog: &CommandsDialog, width: usize, height: usize) 
             Span::styled(if is_marked { "❯ " } else { "  " }, theme.accent()),
             Span::styled(format!("{key:<6}"), theme.accent()),
             Span::styled(
-                clip(binding.help, width.saturating_sub(8)),
+                clip(binding.help, width.saturating_sub(10)),
                 if is_marked { theme.strong() } else { theme.text() },
+            ),
+            Span::styled(
+                if binding.uses_claude() {
+                    format!(" {}", pages::USES_CLAUDE)
+                } else {
+                    String::new()
+                },
+                theme.accent(),
             ),
         ]));
     }
@@ -398,6 +442,18 @@ fn commands(theme: Theme, dialog: &CommandsDialog, width: usize, height: usize) 
 
 /// The tabs of one's own, and where the chosen items go.
 fn tabs(app: &App, dialog: &TabsDialog, width: usize) -> Sheet {
+    let tab = dialog.choice.checked_sub(1).and_then(|index| app.own_tabs.get(index));
+    if let Some((marked, tab)) = dialog.change.zip(tab) {
+        let label = |it: TabChange| clip(it.label(), width.saturating_sub(5));
+        let rows = TabChange::ALL.into_iter().enumerate();
+        return Sheet {
+            title: clip(&format!("The tab {}", tab.name), width),
+            text: Vec::new(),
+            pinned: rows.map(|(row, it)| option(app.theme, row, marked, &label(it))).collect(),
+            hints: vec![("Enter", "do it"), ("←", "back"), ("Esc", "close")],
+            scroll: 0,
+        };
+    }
     let (title, does) = match app.chosen().as_slice() {
         [] => ("Your own tabs".into(), "go there"),
         [item] => (format!("Where does {} belong?", item.short_name()), "put it there"),
@@ -414,14 +470,21 @@ fn tabs(app: &App, dialog: &TabsDialog, width: usize) -> Sheet {
                 (_, 1) => "1 task".into(),
                 (_, count) => format!("{count} tasks"),
             };
+            let words = match tab {
+                Tab::Own(index) if !app.own_tabs[index].words.is_empty() => {
+                    format!(", and new ones with {}", app.own_tabs[index].words.join(", "))
+                }
+                _ => String::new(),
+            };
+            let about = clip(&format!("{about}{words}"), width.saturating_sub(28));
             line.push_span(Span::styled(about, app.theme.faint()));
             line
         })
         .collect();
     lines.push(option(app.theme, lines.len(), dialog.choice, "New tab…"));
-    let mut hints = vec![("Enter", does), ("n", "new tab")];
+    let mut hints = vec![("Enter", does)];
     if (1..=app.own_tabs.len()).contains(&dialog.choice) {
-        hints.extend([("e", "rename"), ("< >", "move the tab"), ("d", "remove")]);
+        hints.push(("→", "change the tab"));
     }
     hints.push(("Esc", "cancel"));
     Sheet { title: clip(&title, width), text: Vec::new(), pinned: lines, hints, scroll: 0 }
@@ -718,6 +781,11 @@ fn asks(app: &App, dialog: &TextDialog) -> (String, &'static str, &'static str) 
             (format!("What {what} about?"), "a word or two, such as Checkout", does)
         }
         Purpose::NewTab => ("What is the tab called?".into(), "such as Release", "make it"),
+        Purpose::TabWords(index) => {
+            let name = app.own_tabs.get(index).map_or("this tab", |tab| tab.name.as_str());
+            let title = format!("What goes into {name} by itself?");
+            (title, "a place, a person or a reference: #bike-shop, WEB-", "sort it like that")
+        }
         Purpose::RenameTab(_) => ("What is the tab called now?".into(), "", "rename it"),
         Purpose::NewApp => ("What is the app called?".into(), "such as asana", "write its file"),
     }
@@ -743,12 +811,14 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         | Purpose::NewApp
         | Purpose::NewTab
         | Purpose::RenameTab(_)
+        | Purpose::TabWords(_)
         | Purpose::HandOver(_)
         | Purpose::Topic(_)
         | Purpose::Remember
         | Purpose::Ask => None,
     };
     let quote = |text| wrap(text, width, vec!["│ ".into()], app.theme.muted());
+    let is_wish = matches!(dialog.purpose, Purpose::Wish(_));
     let does = match dialog.purpose {
         // It is ready as it is, so Claude has nothing to write.
         Purpose::Wish(id)
@@ -764,6 +834,9 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         return asking(app, dialog, width, title, lines);
     }
     let mut hints = vec![("Enter", does), ("Esc", "cancel")];
+    if is_wish && !dialog.editor.text().trim().is_empty() {
+        hints.insert(1, ("Tab", "use my words as they are"));
+    }
     if matches!(dialog.purpose, Purpose::Tell(_) | Purpose::Topic(_)) {
         let is_open = !app.picks(dialog).is_empty();
         if is_open && app.picked(dialog).is_none() {
@@ -794,9 +867,12 @@ fn asking(
             if is_empty && !asked.items.is_empty() {
                 hints[0] = ("1 Enter", "go to number 1");
             }
-            hints.push(("↑↓", "scroll"));
+            hints.extend([("↑↓", "scroll"), ("^y", "copy")]);
         }
         None => {}
+    }
+    if !app.asked_before.is_empty() || !app.asked_after.is_empty() {
+        hints.push(("^p ^n", "other questions"));
     }
     hints.push(CHANGE_PROMPT);
     Sheet { title, text: pages::answer(app, width), pinned, hints, scroll: dialog.scroll }
@@ -844,13 +920,9 @@ fn below_field(app: &App, dialog: &TextDialog, width: usize) -> Vec<Line<'static
             }
             return replies
                 .iter()
-                .enumerate()
-                .map(|(index, reply)| {
+                .map(|reply| {
                     let is_marked = reply == typed;
-                    // Beside the one that the key would take next.
-                    let marked = replies.iter().position(|reply| reply == typed);
-                    let is_next = index == marked.map_or(0, |marked| marked + 1);
-                    let key = if is_next { "  ↓ " } else { "    " };
+                    let key = if is_marked { "  ❯ " } else { "    " };
                     let style = if is_marked { theme.strong() } else { theme.muted() };
                     Line::from(vec![
                         Span::styled(key, theme.accent()),

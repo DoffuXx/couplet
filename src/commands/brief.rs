@@ -4,15 +4,17 @@ use std::io::{self, Write};
 
 use jiff::ZonedDateTime;
 
-use crate::engine::items_of_now;
+use crate::engine::brief_of_now;
 use crate::error::Result;
-use crate::inbox::morning;
 use crate::workspace::Workspace;
 
 /// Prints the brief.
 pub fn brief(workspace: &Workspace) -> Result<()> {
-    let brief = morning(&items_of_now(workspace)?, &ZonedDateTime::now());
+    let brief = brief_of_now(workspace, &ZonedDateTime::now())?;
     let mut out = io::stdout().lock();
+    if !brief.warning.is_empty() {
+        writeln!(out, "! {}\n", brief.warning)?;
+    }
     writeln!(out, "{}", brief.title)?;
     for (index, ask) in brief.asks.iter().enumerate() {
         writeln!(out, "  {}. {}", index + 1, ask.name)?;

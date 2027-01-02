@@ -4,11 +4,12 @@
 use std::fs;
 use std::time::Duration;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
+use crate::clock;
 use crate::config::Config;
 use crate::error::Result;
-use crate::inbox::{Item, Kind, SessionStatus, State};
+use crate::inbox::{Item, Kind, Morning, SessionStatus, State, morning};
 use crate::paths::Paths;
 use crate::process::is_running;
 use crate::workspace::Workspace;
@@ -60,6 +61,18 @@ pub fn items_of_now(workspace: &Workspace) -> Result<Vec<Item>> {
         bring_back(item, workspace.config.follow_up_days, Timestamp::now());
     }
     Ok(items)
+}
+
+/// The brief as it is now, and whether what it says can be out of date.
+pub fn brief_of_now(workspace: &Workspace, now: &ZonedDateTime) -> Result<Morning> {
+    let mut brief = morning(&items_of_now(workspace)?, now);
+    if let Some(check) = workspace.store.last_check()?
+        && let Some(error) = &check.error
+    {
+        let ago = clock::ago(check.at, now.timestamp());
+        brief.warning = format!("The last check failed, {ago}: {error}. This is from before");
+    }
+    Ok(brief)
 }
 
 fn reason_to_wake(item: &Item, follow_up_days: u16, now: Timestamp) -> Option<String> {

@@ -8,8 +8,8 @@ use jiff::Timestamp;
 use super::app::Side;
 use super::app::{App, Jump, Request, RunningCheck, Target, Work};
 use super::dialog::{
-    Confirm, Dialog, FolderDialog, Page, Purpose, SessionDialog, SessionField, SnoozeDialog,
-    TextDialog, Then,
+    Confirm, Dialog, FolderDialog, Forget, Page, Purpose, SessionDialog, SessionField,
+    SnoozeDialog, TextDialog, Then,
 };
 use super::keys::ItemAction;
 use super::line_editor::LineEditor;
@@ -21,12 +21,16 @@ use crate::clock::{self, Reminder};
 use crate::config::OpenIn;
 use crate::engine::Trigger;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Kind, LogKind, Message, Session, SessionStatus, State};
+use crate::inbox::{Item, Kind, LogKind, Message, SessionStatus, State};
 use crate::session::{self, LaunchOptions, Opened};
 use crate::text;
 
 /// From more items than this, finishing asks first. It is what fits on a screen.
 const MANY: usize = 20;
+/// Two presses of `d` within this time are one. Tests press faster than people.
+const DOUBLE_PRESS: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 250 });
+/// Whoever stops a check within this time after its end came too late, and wants no other one.
+const JUST_ENDED: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 1500 });
 /// Longest title of a note. A longer one is kept whole below its title.
 const MAX_TITLE_CHARS: usize = 300;
 
@@ -43,6 +47,35 @@ pub(super) struct HandOver {
 }
 
 impl App {
+    /// Whether the key may be meant for another item than this one. Says so, if it is.
+    fn is_unsure(&mut self, item: &Item, action: ItemAction) -> bool {
+        // `dd` is one thing in Vim, and a key that is held down is one press. The second item
+        // would be gone before anybody saw its name.
+        if action == ItemAction::Finish
+            && self.put_away_at.is_some_and(|at| at.elapsed() < DOUBLE_PRESS)
+        {
+            self.put_away_at = Some(Instant::now());
+            return true;
+        }
+        let is_moved = self.guard_until.take().is_some_and(|until| Instant::now() < until);
+        if is_moved && self.marked.is_empty() {
+            let say = format!("This is {} now. Press it again if you mean it", item.short_name());
+            // Whoever types a sentence next would run its letters as commands. A box takes them.
+            let key = match action {
+                ItemAction::Wish => "w",
+                ItemAction::HandOver => "M",
+                ItemAction::Tell => "T",
+                _ => {
+                    self.say(say);
+                    return true;
+                }
+            };
+            self.dialog = Some(Dialog::Notice { text: say, keys: key });
+            return true;
+        }
+        false
+    }
+
     /// Does what a key stands for, to the selected item.
     pub(super) fn act_on_item(&mut self, action: ItemAction) -> Result<()> {
         if self.other().is_some() {
@@ -56,20 +89,7 @@ impl App {
         let Some(item) = self.item().cloned() else {
             return Ok(());
         };
-        let is_moved = self.guard_until.take().is_some_and(|until| Instant::now() < until);
-        if is_moved && self.marked.is_empty() {
-            let say = format!("This is {} now. Press it again if you mean it", item.short_name());
-            // Whoever types a sentence next would run its letters as commands. A box takes them.
-            let key = match action {
-                ItemAction::Wish => "w",
-                ItemAction::HandOver => "M",
-                ItemAction::Tell => "T",
-                _ => {
-                    self.say(say);
-                    return Ok(());
-                }
-            };
-            self.dialog = Some(Dialog::Notice { text: say, keys: key });
+        if self.is_unsure(&item, action) {
             return Ok(());
         }
         if !self.marked.is_empty() && !is_for_many(action) {
@@ -117,7 +137,7 @@ impl App {
             ItemAction::Wish => self.ask_wish(&item),
             ItemAction::CopyDraft => self.copy(item.draft.as_ref().map(|it| &*it.text), "reply")?,
             ItemAction::Finish => self.finish_chosen()?,
-            ItemAction::Forget => self.ask_forget(&item),
+            ItemAction::Forget => self.ask_forget(),
             ItemAction::Snooze => {
                 let is_snoozed = |item: &Item| matches!(item.state, State::Snoozed { .. });
                 let items = self.chosen();
@@ -153,11 +173,20 @@ impl App {
     /// Starts a check, or stops the one that runs.
     pub(super) fn check(&mut self, trigger: Trigger) -> Result<()> {
         if self.check.is_some() {
-            if matches!(trigger, Trigger::Item(_)) {
-                self.say("A check is running. Press R again when it is done");
+            if let Trigger::Item(id) = trigger {
+                let name = self.item_by_id(id).map(Item::short_name).unwrap_or_default();
+                if !self.check_next.contains(&id) {
+                    self.check_next.push_back(id);
+                }
+                self.say(format!("A check is running. {name} is read again right after it"));
             } else {
                 self.cancel_check();
             }
+            return Ok(());
+        }
+        if trigger == Trigger::Person && self.checked_at.is_some_and(|at| at.elapsed() < JUST_ENDED)
+        {
+            self.say("That check was done already. r starts another one");
             return Ok(());
         }
         let cancel = Cancel::default();
@@ -468,27 +497,10 @@ impl App {
             let changed =
                 self.workspace.store.change_and_log(item.id, log.as_slice(), |item| edit(item))?;
             let Some(changed) = changed else { continue };
-            steps_back.push(Before {
-                item_id: item.id,
-                state: item.state,
-                note: item.note,
-                steps: item.triage.steps,
-                waits_on: item.waits_on,
-                follow_up_at: item.follow_up_at,
-                is_muted: item.is_muted,
-                urgency: item.triage.urgency,
-                own_urgency: item.own_urgency,
-                needs_me: item.needs_me,
-                topic: item.triage.topic,
-                after: (
-                    changed.state,
-                    changed.triage.steps,
-                    changed.own_urgency,
-                    changed.triage.topic,
-                    changed.note,
-                ),
-                logged: log,
-            });
+            let mut before = Before::of(&item);
+            before.came_to(&changed);
+            (before.logged, before.is_logged) = (log, true);
+            steps_back.push(before);
         }
         match (say, steps_back.len()) {
             _ if has_news.is_some() => {
@@ -504,7 +516,11 @@ impl App {
             (Some(say), count) => self.say(format!("{say}, {count} items. Press u to undo")),
         }
         self.remember(Undo::Items(steps_back));
+        let before = self.selected.clone();
         self.reload()?;
+        if self.selected != before {
+            self.put_away_at = Some(Instant::now());
+        }
         self.go_on_in_search(place);
         Ok(())
     }
@@ -529,13 +545,49 @@ impl App {
     }
 
     /// Asks before an item is deleted. An open session would only write it again.
-    fn ask_forget(&mut self, item: &Item) {
-        let is_open = |session: &Session| session.status != SessionStatus::Closed;
-        self.dialog = Some(if item.session.as_ref().is_some_and(is_open) {
-            Dialog::notice("Its session is still open. Close it first")
-        } else {
-            Dialog::Confirm(Confirm::Forget(item.id, item.short_name()))
-        });
+    fn ask_forget(&mut self) {
+        let is_open = |item: &&Item| {
+            item.session.as_ref().is_some_and(|it| it.status != SessionStatus::Closed)
+        };
+        let items = self.chosen();
+        if let Some(item) = items.iter().find(is_open) {
+            let text = format!("The session of {} is still open. Close it first", item.name());
+            self.dialog = Some(Dialog::notice(text));
+            return;
+        }
+        let (name, titles) = match items.as_slice() {
+            [item] => (item.short_name(), Vec::new()),
+            many => (
+                format!("these {}", many.len()),
+                many.iter().map(|item| format!("{} {}", item.reference, item.title)).collect(),
+            ),
+        };
+        let files = items.iter().flat_map(|item| self.workspace.store.files_of(item)).collect();
+        let items = items.iter().map(|item| item.id).collect();
+        self.dialog = Some(Dialog::Confirm(Confirm::Forget(Forget { items, name, titles, files })));
+    }
+
+    /// Deletes items for good, and everything of them that is still around in here.
+    pub(super) fn forget(&mut self, what: &Forget, with_files: bool) -> Result<()> {
+        self.marked.clear();
+        for id in &what.items {
+            let Some(item) = self.workspace.store.item(*id)? else { continue };
+            self.workspace.store.forget(&item, with_files)?;
+            self.keep_steps(|step| !step.is_about(item.id));
+            self.drop_from_tabs(item.id)?;
+            self.kept_words.remove(&Purpose::Wish(item.id));
+            self.kept_words.remove(&Purpose::Tell(item.id));
+        }
+        // A question, its answer or a message can hold words of any item.
+        (self.asked, self.asked_before, self.asked_after) = (None, Vec::new(), Vec::new());
+        self.said.clear();
+        self.kept_words.remove(&Purpose::Ask);
+        self.save_words(Purpose::Ask, "");
+        self.remember(Undo::Forgotten(what.name.clone()));
+        let kept =
+            if with_files || what.files.is_empty() { "" } else { ". Its files are still there" };
+        self.say(format!("Deleted {}{kept}", what.name));
+        self.reload()
     }
 
     pub(super) fn finish_chosen(&mut self) -> Result<()> {
@@ -554,9 +606,8 @@ impl App {
     /// Brings the chosen items back to the inbox. The key that put them away does it.
     fn open_again(&mut self) -> Result<()> {
         let chosen = self.take_chosen();
-        for item in chosen.iter().filter(|item| item.is_done()) {
-            self.workspace.store.unlog(LogKind::Done, item.id)?;
-        }
+        let done = chosen.iter().filter(|item| item.is_done());
+        let done: Vec<_> = done.map(|item| item.id).collect();
         self.change(chosen, Some("Back in the inbox"), None, |item| {
             // The next check would only finish it again.
             item.stays_open |= item.is_done();
@@ -564,7 +615,8 @@ impl App {
             item.is_over_in_app = false;
             item.state = State::Open;
             item.note.clear();
-        })
+        })?;
+        self.unlog(LogKind::Done, &done)
     }
 
     fn wait(&mut self) -> Result<()> {
@@ -633,7 +685,7 @@ impl App {
             return Ok(());
         }
         let say = format!("{} has it now", given.name);
-        self.change(items, Some(&say), None, |item| {
+        self.change(items, Some(&say), Some(LogKind::Handed), |item| {
             item.wait_for(&given.name, given.back, Timestamp::now());
         })
     }
@@ -753,11 +805,12 @@ impl App {
     }
 
     fn mark_step(&mut self, item: &Item, step: usize, done: bool) -> Result<()> {
-        self.change(vec![item.clone()], None, None, |item| {
+        self.change(vec![item.clone()], None, done.then_some(LogKind::Step), |item| {
             if let Some(step) = item.triage.steps.get_mut(step) {
                 step.done = done;
             }
-        })
+        })?;
+        if done { Ok(()) } else { self.unlog(LogKind::Step, &[item.id]) }
     }
 
     pub(super) fn read_reminder<'a>(&self, note: &'a str) -> Reminder<'a> {
@@ -870,11 +923,21 @@ impl App {
 /// Whether a key works on all marked items, or on none.
 fn is_for_many(action: ItemAction) -> bool {
     use ItemAction::{
-        Finish, HandOver, LessUrgent, Mark, MoreUrgent, Mute, Prepare, Snooze, Topic, Wait,
+        Finish, Forget, HandOver, LessUrgent, Mark, MoreUrgent, Mute, Prepare, Snooze, Topic, Wait,
     };
     matches!(
         action,
-        Finish | HandOver | LessUrgent | Mark | MoreUrgent | Mute | Prepare | Snooze | Topic | Wait
+        Finish
+            | Forget
+            | HandOver
+            | LessUrgent
+            | Mark
+            | MoreUrgent
+            | Mute
+            | Prepare
+            | Snooze
+            | Topic
+            | Wait
     )
 }
 

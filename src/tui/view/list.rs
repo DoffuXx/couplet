@@ -361,6 +361,12 @@ fn empty(app: &App, width: usize) -> Vec<Line<'static>> {
                 ("All clear", "Nothing needs you. Press r to check again, or n to add a note.")
             }
         }
+        (Tab::Waiting, _) if app.items.iter().any(|it| it.state == State::Open && it.is_back()) => {
+            (
+                "Nothing waits here now",
+                "Some waited long enough, so they are back in the inbox. Ask again there, or press m.",
+            )
+        }
         (Tab::Waiting, _) => (
             "Nobody owes you an answer",
             "What you replied to waits here, and comes back when they write or when they don't.",

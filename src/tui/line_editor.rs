@@ -46,6 +46,9 @@ impl LineEditor {
             KeyCode::Char('e') if is_control => self.cursor = self.text.len(),
             KeyCode::Char('u') if is_control => self.remove_back_to(0),
             KeyCode::Char('w') if is_control => self.remove_back_to(self.word_start()),
+            KeyCode::Char('k') if is_control => self.text.truncate(self.cursor),
+            KeyCode::Left if is_control => self.cursor = self.word_start(),
+            KeyCode::Right if is_control => self.cursor = self.word_end(),
             KeyCode::Char(c) if !is_control => {
                 self.text.insert(self.cursor, c);
                 self.cursor += c.len_utf8();
@@ -143,6 +146,10 @@ mod tests {
         let mut editor = LineEditor::new("say it is  ");
         press(&mut editor, KeyCode::Char('w'), KeyModifiers::CONTROL);
         assert_eq!(editor.text(), "say it ");
+        press(&mut editor, KeyCode::Left, KeyModifiers::CONTROL);
+        assert_eq!(editor.split(), ("say ", "it "));
+        press(&mut editor, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(editor.text(), "say ");
         press(&mut editor, KeyCode::Char('u'), KeyModifiers::CONTROL);
         assert_eq!(editor.text(), "");
     }

@@ -22,7 +22,8 @@ use crate::config::{Config, change_file};
 use crate::engine::{self, Trigger};
 use crate::error::{AtPath, Result};
 use crate::inbox::{
-    Item, Kind, LogKind, PullState, RunKind, RunRecord, Session, SessionStatus, State, Tokens,
+    CheckRecord, Item, Kind, LogKind, PullState, RunKind, RunRecord, SentReply, Session,
+    SessionStatus, State, Store, Tokens,
 };
 use crate::paths::{HOME_VARIABLE, Paths, create_private_dir};
 use crate::process::{end_signals_on_screen, wait_until};
@@ -109,6 +110,7 @@ fn furnish(home: &Path) -> Result<()> {
     dress(&paths)?;
 
     let workspace = Workspace::open(paths)?;
+    use_claude(&workspace.store)?;
     engine::check(&workspace, Trigger::Person, &Cancel::default(), &mut |_| {})?;
     live_a_little(&workspace, &shop)
 }
@@ -179,6 +181,10 @@ fn live_a_little(workspace: &Workspace, shop: &Path) -> Result<()> {
         })?;
     }
 
+    let in_work = store.items()?.into_iter().find(|item| item.reference == "WEB-138");
+    if let Some(item) = in_work {
+        store.log(LogKind::Session, &item, ago(60 * 30))?;
+    }
     for (number, title, from, topic, finished) in FINISHED {
         let external = format!("demo{number}");
         let mut done = Item::new("clickup", &external, title, Kind::Assigned, ago(finished + 600));
@@ -188,8 +194,29 @@ fn live_a_little(workspace: &Workspace, shop: &Path) -> Result<()> {
         let (done, _) = store.merge(done)?;
         store.change(done.id, |item| item.state = State::Done { at: ago(finished) })?;
         store.log(LogKind::Replied, &done, ago(finished + 1))?;
+        store.record_sent(&SentReply {
+            at: ago(finished + 1),
+            item_id: done.id,
+            target: format!("ClickUp WEB-{number}"),
+            address: format!("demo{number}"),
+            text: "Done, and live since this morning.".into(),
+            url: String::new(),
+        })?;
         store.log(LogKind::Done, &done, ago(finished))?;
     }
+    // All of it came in with the first check just now. The month should tell when it was written.
+    for item in store.items()? {
+        store.unlog(LogKind::Arrived, item.id)?;
+        let at = item.messages.first().map_or(item.active_at, |message| message.at);
+        store.log(LogKind::Arrived, &item, at)?;
+    }
+    Ok(())
+}
+
+/// What Claude did on the days before. Written down ahead of the first check, which is the last
+/// one.
+fn use_claude(store: &Store) -> Result<()> {
+    let ago = |minutes| Timestamp::now() - SignedDuration::from_mins(minutes);
     for (at, run) in (0..).zip(RUNS) {
         for (kind, thousands) in RunKind::ALL.into_iter().zip(run) {
             let fresh = thousands * 1_000;
@@ -207,6 +234,16 @@ fn live_a_little(workspace: &Workspace, shop: &Path) -> Result<()> {
                     tokens,
                     cost_usd,
                 })?;
+                if kind == RunKind::Check {
+                    store.record_check(&CheckRecord {
+                        at: ago(at * 24 * 60 + 101),
+                        is_whole: true,
+                        automatic: false,
+                        seconds: 60.0,
+                        cost_usd,
+                        error: None,
+                    })?;
+                }
             }
         }
     }

@@ -3,9 +3,8 @@
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::app::Tab;
-use super::tabs::OwnTab;
 use crate::claude::ListedSession;
-use crate::inbox::{Item, SessionStatus, State, Urgency};
+use crate::inbox::{Item, OwnTab, SessionStatus, State, Urgency};
 
 /// One entry of the list. The numbers point into the lists of the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,20 +119,9 @@ pub fn search(items: &[Item], words: &str) -> Vec<Row> {
         .enumerate()
         .filter_map(|(index, item)| {
             let name = format!("{} {}", item.reference, item.title).to_lowercase();
-            let triage = &item.triage;
-            let rest = format!(
-                "{} {} {} {} {}",
-                item.source, item.place, item.from, triage.topic, triage.why
-            )
-            .to_lowercase();
-            let in_messages = |word: &String| {
-                item.messages.iter().any(|message| message.text.to_lowercase().contains(word))
-            };
-            let is_match =
-                words.iter().all(|w| name.contains(w) || rest.contains(w) || in_messages(w));
             let in_name = words.iter().all(|word| name.contains(word));
             let is_away = item.state != State::Open;
-            is_match.then_some((is_away, !in_name, order(item, Tab::Inbox), index))
+            item.has_words(&words).then_some((is_away, !in_name, order(item, Tab::Inbox), index))
         })
         .collect();
     found.sort_unstable();
@@ -316,7 +304,7 @@ mod tests {
                 item
             })
             .collect();
-        let own = [OwnTab { name: "Release".into(), items: vec![3, 9, 1] }];
+        let own = [OwnTab { name: "Release".into(), items: vec![3, 9, 1], words: Vec::new() }];
         let list = |tab, view| rows(&items, &[], tab, &own, view, &now);
         // The item 9 is gone for good, which bothers nobody.
         assert_eq!(list(Tab::Own(0), View::default()), [Row::Item(2), Row::Item(0)]);

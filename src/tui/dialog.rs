@@ -2,6 +2,7 @@
 //! they look.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::{Timestamp, ZonedDateTime};
@@ -14,7 +15,7 @@ use crate::claude::Prompt;
 use crate::clock;
 use crate::config::{OpenIn, SessionMode};
 use crate::connector::OutgoingReply;
-use crate::inbox::Item;
+use crate::inbox::{Item, ItemFile};
 use crate::session::LaunchOptions;
 
 /// The dialog on top of the inbox.
@@ -64,6 +65,18 @@ impl Dialog {
     }
 }
 
+/// Items that are about to be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forget {
+    pub items: Vec<i64>,
+    /// What they are called in a sentence.
+    pub name: String,
+    /// Their titles, when it is more than one.
+    pub titles: Vec<String>,
+    /// Their Markdown files. They go too, unless the person keeps them.
+    pub files: Vec<ItemFile>,
+}
+
 /// What [`Dialog::Confirm`] asks about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirm {
@@ -75,8 +88,8 @@ pub enum Confirm {
     LearnStyle(usize, String),
     /// Bring this many finished items back at once.
     OpenAgain(usize),
-    /// Delete an item, with its number and its name, and everything about it.
-    Forget(i64, String),
+    /// Delete items for good.
+    Forget(Forget),
 }
 
 /// The commands to choose from.
@@ -115,11 +128,18 @@ pub enum Page {
     Privacy,
     /// What Claude gets about the selected item.
     Prompt,
+    /// What was said at the bottom.
+    Said,
 }
 
 impl Page {
     /// Scrolls to the end of a page, and stays there when it gets longer.
     pub const END: u16 = u16::MAX;
+
+    /// The line that it opens at. A log opens at its newest one.
+    pub fn start(self) -> u16 {
+        if matches!(self, Self::Activity | Self::Sent | Self::Said) { Self::END } else { 0 }
+    }
 }
 
 /// When items come back.
@@ -151,6 +171,8 @@ pub struct SendDialog {
     pub address: String,
     /// The exact call.
     pub reply: OutgoingReply,
+    /// When these words came to the screen.
+    pub opened: Instant,
     /// What changed while the dialog was open. It stays until the next key.
     pub alert: Option<&'static str>,
     /// What the person should know first.
@@ -382,6 +404,8 @@ pub enum Purpose {
     NewTab,
     /// Another name for a tab.
     RenameTab(usize),
+    /// What goes into a tab by itself.
+    TabWords(usize),
 }
 
 impl Purpose {
@@ -397,7 +421,7 @@ impl Purpose {
             Self::HandOver(id) => format!("words:hand-over:{id}"),
             Self::Remember => "words:remember".into(),
             Self::Ask => "words:ask".into(),
-            Self::NewTab | Self::RenameTab(_) => "words:tab".into(),
+            Self::NewTab | Self::RenameTab(_) | Self::TabWords(_) => "words:tab".into(),
         }
     }
 }

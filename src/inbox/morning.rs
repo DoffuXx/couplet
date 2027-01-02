@@ -30,6 +30,8 @@ pub struct Ask {
 /// The brief.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Morning {
+    /// Why it can be out of date. Empty when the last check worked.
+    pub warning: String,
     /// How the day looks, in one line.
     pub title: String,
     /// What needs the person, the most pressing first.
@@ -94,12 +96,23 @@ pub fn morning(items: &[Item], now: &ZonedDateTime) -> Morning {
     });
 
     let ready = items.iter().filter(|it| !it.is_done() && it.session_is_your_turn()).map(name);
+    // So that the numbers of the inbox and of this page agree.
+    let scams = items.iter().filter(|it| it.needs_action() && !it.is_work());
+    let scams = scams.map(|it| format!("Looks like a scam, so leave it alone: {}", name(it)));
+    let quiet = items.iter().filter(|it| it.state == State::Open && !it.needs_me).count();
+    let quiet = match quiet {
+        0 => None,
+        1 => Some("1 is only good to know".into()),
+        count => Some(format!("{count} are only good to know")),
+    };
     let parts = [
         ("Claude is ready", some_of(ready)),
         ("Comes back today", some_of(back)),
         ("You wait longest for", some_of(waiting)),
+        ("Also in the inbox", some_of(scams.chain(quiet))),
     ];
     Morning {
+        warning: String::new(),
         title,
         asks: asks
             .into_iter()
@@ -170,6 +183,10 @@ mod tests {
             [
                 ("Comes back today", vec!["14:00: Call the printer".to_owned()]),
                 ("You wait longest for", vec!["Tomasz has Photo storage, for 2d".to_owned()]),
+                (
+                    "Also in the inbox",
+                    vec!["Looks like a scam, so leave it alone: Password please".to_owned()]
+                ),
             ]
         );
         assert_eq!(morning(&[], &now).title, "Nothing needs you");

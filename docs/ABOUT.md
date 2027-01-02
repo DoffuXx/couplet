@@ -25,5 +25,5 @@ which run gets what.
 | `session` | The first message of a session |
 
 Your files are Markdown in `~/.config/couplet/prompts/`, next to your settings. One that you changed doesn't get the
-improvements of later versions, so change only what you need. Empty or delete it to go back to the built-in text. The form
+improvements of later versions, so change only what you need. `b` in `E` goes back to the built-in text. The form
 of the answer can't be changed.

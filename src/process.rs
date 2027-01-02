@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process_group, test_kill_process};
+use rustix::process::{Pid, Signal, getpgrp, kill_process_group, test_kill_process};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 /// Time between two looks at a program that should end soon.
@@ -39,6 +39,12 @@ pub fn end_signals_on_screen() -> io::Result<Arc<AtomicBool>> {
     }
     signal_hook::flag::register(SIGINT, Arc::default())?;
     Ok(is_ending)
+}
+
+/// Stops this program until the shell goes on with it, together with the demo that may have
+/// started it. Without a shell, as in a tmux popup, the system ignores it.
+pub fn suspend() -> crate::error::Result<()> {
+    Ok(kill_process_group(getpgrp(), Signal::TSTP).map_err(io::Error::from)?)
 }
 
 /// Finds a program on `PATH`.

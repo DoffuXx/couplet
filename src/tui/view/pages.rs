@@ -10,7 +10,7 @@ use crate::connector::{Accent, Connector, ReadTool};
 use crate::inbox::SessionStatus;
 use crate::text::clip;
 use crate::text::join_words;
-use crate::tui::app::App;
+use crate::tui::app::{App, Said};
 use crate::tui::keys;
 use crate::tui::theme::Theme;
 
@@ -23,13 +23,28 @@ pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
         lines.extend(wrap(does, width, vec![key], theme.text()));
     }
     lines.push(Line::default());
+    let costs = commands::usual_costs(&app.workspace).unwrap_or_default();
+    let costs: Vec<_> =
+        costs.iter().map(|(what, used)| format!("{} for {what}", commands::short(*used))).collect();
+    let usual = if costs.is_empty() {
+        "What that takes shows here after the first check".into()
+    } else {
+        let costs: Vec<_> = costs.iter().map(String::as_str).collect();
+        format!("Usually about {}, in new tokens", join_words(&costs))
+    };
+    let mark = Span::styled(format!("  {USES_CLAUDE:<9}"), theme.accent());
+    let text = format!("A key with this sign uses your Claude limits. {usual}");
+    lines.extend(wrap(&text, width, vec![mark], theme.text()));
+    lines.push(Line::default());
     marks(app, &mut lines);
     for group in keys::GROUPS {
         lines.push(Line::default());
         lines.push(Line::styled(group.title, theme.section()));
         for binding in group.bindings.iter().filter(|binding| !binding.shown.is_empty()) {
             let key = Span::styled(format!("  {:<9}", binding.shown), theme.accent());
-            lines.extend(wrap(binding.help, width, vec![key], theme.text()));
+            let sign = if binding.uses_claude() { USES_CLAUDE } else { "" };
+            let help = format!("{} {sign}", binding.help);
+            lines.extend(wrap(help.trim_end(), width, vec![key], theme.text()));
         }
     }
     for (index, (key, help)) in app.keys.own().enumerate() {
@@ -42,6 +57,9 @@ pub fn help(app: &App, width: usize) -> Vec<Line<'static>> {
     }
     lines
 }
+
+/// Stands behind what a key does when that uses Claude.
+pub const USES_CLAUDE: &str = "✦";
 
 /// The keys of a whole round: find it, read it, answer it, put it away, take that back.
 const STARTERS: [(&str, &str); 5] = [
@@ -133,7 +151,13 @@ pub fn style(app: &App, width: usize) -> Vec<Line<'static>> {
 pub fn brief(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
     let brief = &app.brief;
-    let mut lines = vec![Line::styled(brief.title.clone(), theme.strong()), Line::default()];
+    let mut lines = Vec::new();
+    if !brief.warning.is_empty() {
+        let mark = Span::styled("! ", theme.bad());
+        lines.extend(wrap(&brief.warning, width, vec![mark], theme.text()));
+        lines.push(Line::default());
+    }
+    lines.extend([Line::styled(brief.title.clone(), theme.strong()), Line::default()]);
     for (index, ask) in brief.asks.iter().enumerate() {
         let number = Span::styled(format!("{}  ", index + 1), theme.accent());
         lines.extend(wrap(&ask.name, width, vec![number], theme.text()));
@@ -203,7 +227,10 @@ pub fn usage(app: &App, width: usize) -> Vec<Line<'static>> {
         UsageLine::Bar(name, pieces, words) => {
             let mut spans = vec![Span::styled(format!("  {name:<11}"), theme.muted())];
             spans.extend(pieces.into_iter().map(|(part, columns)| {
-                Span::styled("█".repeat(columns), theme.tag(PART_COLORS[part]))
+                Span::styled(
+                    commands::USAGE_FILLS[part].repeat(columns),
+                    theme.tag(PART_COLORS[part]),
+                )
             }));
             spans.push(Span::styled(format!(" {words}"), theme.text()));
             vec![Line::from(spans)]
@@ -238,6 +265,22 @@ pub fn sent(app: &App, width: usize) -> Vec<Line<'static>> {
         lines.push(Line::default());
     }
     lines
+}
+
+/// The messages of the bottom line, for whoever looked away.
+pub fn said(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    if app.said.is_empty() {
+        return vec![Line::styled("Nothing yet", theme.muted())];
+    }
+    let line = |said: &Said| {
+        let at = clock::exact(said.at, &app.now);
+        let mark = if said.is_problem { "! " } else { "  " };
+        let first =
+            vec![Span::styled(format!("{at}  "), theme.faint()), Span::styled(mark, theme.bad())];
+        wrap(&said.text, width, first, theme.text())
+    };
+    app.said.iter().flat_map(line).collect()
 }
 
 /// What the session of the selected item gets, word for word.
@@ -392,21 +435,26 @@ pub fn sources(app: &App, width: usize) -> Vec<Line<'static>> {
             every.as_mins(),
             config.check.max_per_day
         ),
-        None => "Checks only when you press r. Set check.every to change that".into(),
+        None => "While it is open, it checks only when you press r. Set check.every to change that"
+            .into(),
     };
     lines.extend(wrap(&automatic, width, Vec::new(), theme.text()));
+    for line in commands::schedule_lines(&app.workspace, &app.now) {
+        lines.extend(wrap(&line, width, Vec::new(), theme.text()));
+    }
     for (name, usage) in &app.usage {
         let checks = if usage.checks == 1 { "check" } else { "checks" };
-        let text = format!(
-            "{} {checks}, {} without a key press, about ${:.2} by Claude Code's estimate",
-            usage.checks, usage.automatic, usage.cost_usd
-        );
+        let text =
+            format!("{} {checks}, {} of them started without you", usage.checks, usage.automatic);
         let first = vec![Span::styled(format!("{name:<15}"), theme.muted())];
         lines.extend(wrap(&text, width, first, theme.muted()));
     }
-    let note =
-        "On a Claude plan the estimate is not a bill. It shows how much of your limits it takes.";
-    lines.extend(wrap(note, width, Vec::new(), theme.faint()));
+    let note = format!(
+        "One check may use about ${:.2} at most, by Claude Code's estimate. Set \
+         claude.max_usd_per_check to change that. U shows what everything used",
+        config.claude.max_usd_per_check
+    );
+    lines.extend(wrap(&note, width, Vec::new(), theme.faint()));
     lines.push(Line::default());
     let file = app.workspace.paths.config_file();
     lines.extend(wrap(&format!("Settings: {}", file.display()), width, Vec::new(), theme.faint()));

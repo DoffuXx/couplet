@@ -111,6 +111,12 @@ impl Terminal {
         }
     }
 
+    /// Presses Enter after the time that it takes to read a question.
+    fn read_and_agree(&self) {
+        thread::sleep(Duration::from_millis(450));
+        self.press(&["Enter"]);
+    }
+
     fn screen(&self) -> String {
         let output = self.tmux(&["capture-pane", "-p", "-t", "demo:0.0"]);
         String::from_utf8_lossy(&output.stdout).into_owned()
@@ -172,7 +178,8 @@ fn a_reply_is_sent_once_and_only_after_the_question() {
     // A number only chooses. Enter sends, and a second try finds it on its way.
     terminal.press(&["s", "1"]);
     terminal.sees("Send this to");
-    terminal.press(&["Enter", "s"]);
+    terminal.read_and_agree();
+    terminal.press(&["s"]);
     terminal.sees("on the way");
     terminal.sees("It is in Waiting now");
     terminal.press(&["Escape", "Escape", "2"]);
@@ -799,7 +806,7 @@ fn a_promise_comes_back_at_its_time() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
     terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w", "Down", "Enter"]);
     terminal.sees("❯ 5. Send, and remind me");
-    terminal.press(&["Enter"]);
+    terminal.read_and_agree();
     terminal.sees("It comes back");
     terminal.press(&["Escape", "3"]);
     terminal.sees("Later 2");
@@ -905,6 +912,182 @@ fn undo_of_a_topic_keeps_the_news() {
 }
 
 #[test]
+fn what_was_undone_can_be_done_again() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["j", "d"]);
+    terminal.sees("Inbox 6");
+    terminal.press(&["u"]);
+    terminal.sees("Inbox 7");
+    terminal.press(&["C-r"]);
+    terminal.sees("Redone: ");
+    terminal.sees("Inbox 6");
+    // And it is in the log only once.
+    assert_eq!(run(&terminal.home(), &["standup"]).matches("Sticky header").count(), 1);
+    terminal.press(&["u"]);
+    terminal.sees("Inbox 7");
+    terminal.press(&["z", "Enter", "C-r"]);
+    terminal.sees("Nothing to do again");
+    terminal.press(&[":", "m", "e", "s", "s", "a", "g", "e", "s", "Enter"]);
+    terminal.sees("What was said at the bottom");
+    terminal.sees("Redone: ");
+}
+
+#[test]
+fn a_month_keeps_what_was_opened_again_by_mistake() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let home = terminal.home();
+    let before = run(&home, &["recap", "last"]) + &run(&home, &["recap"]);
+    terminal.press(&["4", "j", "k", "d"]);
+    terminal.sees("Back in the inbox");
+    terminal.press(&["u"]);
+    terminal.sees("Undone: ");
+    assert_eq!(run(&home, &["recap", "last"]) + &run(&home, &["recap"]), before);
+
+    // What somebody else has now is told too, and a page for others says nothing of Claude.
+    terminal.press(&["1", "j", "k", "j", "M", "M", "i", "n", "a", "Enter"]);
+    terminal.sees("has it now");
+    let page = run(&home, &["recap", "--for-others"]);
+    assert!(page.contains("## Handed to others"), "{page}");
+    assert!(!page.contains("Claude"), "{page}");
+}
+
+#[test]
+fn a_late_stop_starts_no_other_check() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["r"]);
+    terminal.wait("the end", |screen| screen.contains("Inbox 5") && !screen.contains("checking"));
+    terminal.press(&["r"]);
+    terminal.sees("That check was done already");
+    terminal.press(&["?"]);
+    terminal.sees("A key with this sign uses your Claude limits. Usually about");
+}
+
+#[test]
+fn a_topic_is_forgotten_with_its_files_or_without() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let home = terminal.home();
+    let folder = home.join("notes");
+    let settings = format!("markdown = '{}'\n{}", folder.display(), terminal.settings());
+    let settings = settings.replace("sam's", "sam\\u0027s").replace('\'', "\"");
+    fs::write(home.join("config.toml"), settings).expect("settings");
+    run(&home, &["add", "Call the printer"]);
+    let notes = || {
+        let files = fs::read_dir(&folder).expect("a folder").flatten();
+        files.map(|file| file.path()).collect::<Vec<_>>()
+    };
+    let [note] = &notes()[..] else { panic!("one file") };
+    let text = fs::read_to_string(note).expect("file") + "\nA thought of my own\n";
+    fs::write(note, text).expect("written");
+
+    terminal.press(&["/", "p", "r", "i", "n", "t", "e", "r", "Enter"]);
+    terminal.press(&[":", "f", "o", "r", "g", "e", "t", "Enter"]);
+    terminal.sees("This Markdown file goes too with what you wrote into it");
+    terminal.press(&["k"]);
+    terminal.sees("Its files are still there");
+    assert_eq!(notes().len(), 1);
+
+    terminal.press(&["/", "C-u", "c", "h", "e", "c", "k", "o", "u", "t", "Enter", "V"]);
+    terminal.press(&[":", "f", "o", "r", "g", "e", "t", "Enter"]);
+    terminal.sees("Delete these ");
+    terminal.press(&["y"]);
+    terminal.sees("Deleted these ");
+    assert!(!run(&home, &["list", "--json"]).contains("Which discount wins"));
+
+    let out = home.join("out");
+    let said = run(&home, &["export", &out.display().to_string()]);
+    assert!(said.contains("one Markdown file for each"), "{said}");
+    assert!(fs::read_dir(out).expect("a folder").count() > 5);
+}
+
+#[test]
+fn own_words_go_out_as_they_are() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w"]);
+    terminal.press(&["O", "n", "Space", "i", "t", "!", "Tab"]);
+    terminal.sees("Send this to Slack #bike-shop?");
+    terminal.sees("│ On it!");
+    terminal.read_and_agree();
+    terminal.misses("Send this to");
+    terminal.sees("You wrote last");
+    terminal.press(&["u"]);
+    terminal.sees("is sent. That can't be undone");
+    terminal.press(&["u"]);
+    terminal.sees("Nothing to undo");
+}
+
+#[test]
+fn everyday_words_find_the_way_back() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["j", "d"]);
+    terminal.sees("Inbox 6");
+    terminal.press(&[":", "g", "o", "Space", "b", "a", "c", "k", "Enter"]);
+    terminal.sees("Undone: ");
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn the_shell_and_back() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let demo = format!(
+        "TMPDIR='{}' '{}' demo",
+        terminal.dir.path().display(),
+        env!("CARGO_BIN_EXE_couplet")
+    );
+    terminal.tmux(&["respawn-pane", "-k", "-t", "demo:0.0", "bash --norc -i"]);
+    terminal.press(&[&demo, "Enter"]);
+    terminal.sees("WEB-142");
+    terminal.press(&["C-z"]);
+    terminal.sees("Stopped");
+    terminal.press(&["fg", "Enter"]);
+    terminal.sees("Inbox 7");
+    terminal.press(&["q"]);
+    terminal.misses("Inbox 7");
+}
+
+#[test]
+fn a_double_press_is_one_press() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["j"]);
+    // In one call, so that no time passes between them.
+    terminal.tmux(&["send-keys", "-t", "demo:0.0", "d", "d"]);
+    terminal.sees("Inbox 6");
+    terminal.press(&["u", "/", "s", "t", "i", "c", "k", "y", "Enter"]);
+    terminal.sees("drafted by Claude, not sent");
+    terminal.tmux(&["send-keys", "-t", "demo:0.0", "s", "Enter"]);
+    terminal.sees("press Enter again");
+    terminal.sees("Send this to ClickUp WEB-142?");
+}
+
+#[test]
+fn an_item_is_read_again_after_the_check_that_runs() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["j", "r", "R"]);
+    terminal.sees("is read again right after it");
+    let home = terminal.home();
+    terminal.wait("a second run", |_| run(&home, &["log"]).contains("Reading WEB-142 again"));
+}
+
+#[test]
+fn a_failed_check_shows_in_every_window() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let home = terminal.home();
+    let settings = terminal.settings();
+    let line = settings.lines().find(|line| line.starts_with("command = ")).expect("claude");
+    let broken = settings.replace(line, "command = '/no/claude'");
+    fs::write(home.join("config.toml"), broken).expect("settings");
+    let printed = run(&home, &["morning"]);
+    assert!(printed.starts_with("! The last check failed"), "{printed}");
+    terminal.sees("! check failed");
+    for (width, height) in [("80", "24"), ("46", "20")] {
+        terminal.resize(width, height);
+        terminal.sees("! The last check failed");
+        terminal.wait("a sign at the top", |screen| {
+            screen.starts_with('!') || screen.contains("! check")
+        });
+    }
+}
+
+#[test]
 fn what_claude_gets_is_shown_word_for_word() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
     terminal.press(&["P"]);
@@ -945,13 +1128,51 @@ fn tabs_of_ones_own_keep_their_order() {
     // The inbox sorts itself, and says so.
     terminal.press(&["1", "j", "k", "<"]);
     terminal.sees("This tab sorts itself");
-    terminal.press(&["F", "k", "k", "j", "e"]);
+    terminal.press(&["F", "k", "k", "j", "Right", "Enter"]);
     terminal.sees("What is the tab called now?");
-    terminal.press(&["Escape", "F", "k", "k", "j", "d"]);
+    // Whoever types a name there never changes a tab with it.
+    terminal.press(&["Escape", "F", "k", "k", "j", "d", "e", "w"]);
+    terminal.sees("❯ dew");
+    terminal.press(&["Escape", "9"]);
+    terminal.sees("There is no tab 9 yet");
+    terminal.press(&["F", "k", "k", "j", "Right"]);
+    terminal.sees("The tab Release");
+    terminal.press(&["5"]);
     terminal.sees("Release is gone");
     terminal.sees("Inbox 7");
     terminal.press(&["u"]);
     terminal.sees("Release 2");
+    terminal.press(&["C-r"]);
+    terminal.sees("Redone. Your tabs");
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn a_tab_fills_itself_and_has_a_month_of_its_own() {
+    let Some(terminal) = Terminal::open(140, 45) else { return };
+    terminal.press(&["Space", "F", "S", "h", "o", "p", "Enter"]);
+    terminal.sees("WEB-138 is in Shop");
+    terminal.press(&["F", "k", "k", "j", "Right", "2"]);
+    terminal.sees("What goes into Shop by itself?");
+    terminal.press(&["W", "E", "B", "-", "Enter"]);
+    terminal.sees("went into Shop");
+    terminal.sees("Shop 3");
+    terminal.press(&["n", "C", "a", "l", "l", "Enter"]);
+    terminal.sees("Inbox 5");
+
+    let home = terminal.home();
+    run(&home, &["done", "Call"]);
+    let all = run(&home, &["recap"]);
+    assert!(all.contains("## Your own notes") && all.contains("Call"), "{all}");
+    let shop = run(&home, &["recap", "--tab", "shop"]);
+    assert!(shop.contains(", Shop\n") && !shop.contains("Call"), "{shop}");
+    assert!(!run(&home, &["standup"]).contains("Call"), "a note is nobody else's business");
+    // A check can write the same thing again, and the standup must not call it done then.
+    run(&home, &["done", "WEB-142"]);
+    run(&home, &["check"]);
+    let standup = run(&home, &["standup"]);
+    let next = standup.split("**Next**").nth(1).expect("a part");
+    assert!(next.contains("WEB-142") && !next.contains("done"), "{standup}");
 }
 
 #[test]
@@ -1002,6 +1223,8 @@ fn usage_and_months_are_told_in_the_inbox_and_in_the_shell() {
     terminal.press(&["U"]);
     terminal.sees("By what it was for");
     terminal.sees("Checks     █");
+    // Each part has a look of its own, for whoever does not see the colours.
+    terminal.sees("Replies    ▓");
     terminal.press(&["Escape", ":", "r", "e", "c", "a", "p", "Enter"]);
     terminal.sees("came in");
     terminal.sees("Who needed you");

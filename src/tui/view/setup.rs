@@ -119,8 +119,15 @@ fn keys(setup: &Setup, width: usize) -> Line<'static> {
         }
         (Step::Prompts, 0) if setup.is_from_inbox => &[("Enter", "back to the inbox"), MOVE],
         (Step::Prompts, 0) => &[("Enter", "finish"), MOVE, ("Esc", "back to the apps")],
+        (Step::Prompts, row) if setup.prompts.get(row - 1).is_some_and(|it| it.is_own) => &[
+            ("Enter", "change it"),
+            ("b", "back to the built-in one"),
+            MOVE,
+            ("J K", "scroll"),
+            ("Esc", "back"),
+        ],
         (Step::Prompts, _) => {
-            &[("Enter", "change it in your editor"), MOVE, ("Esc", "back"), ("J K", "scroll")]
+            &[("Enter", "change it in your editor"), MOVE, ("J K", "scroll"), ("Esc", "back")]
         }
     };
     let mut line = vec![" ".into()];
@@ -172,7 +179,7 @@ fn draw_list(frame: &mut Frame<'_>, setup: &mut Setup, area: Rect, is_tall: bool
             let first = Span::styled(label, setup.theme.strong());
             add(&mut lines, 0, Line::from(first));
             lines.extend(is_tall.then(Line::default));
-            lines.push(Line::styled(" Or change one", setup.theme.section()));
+            lines.push(Line::styled(" Or change what Claude is told", setup.theme.section()));
             for (index, row) in setup.prompts.iter().enumerate() {
                 let left =
                     vec![Span::styled(format!(" {}", row.prompt.name()), setup.theme.text())];
@@ -283,7 +290,15 @@ fn app_details(setup: &Setup, width: usize) -> Vec<Line<'static>> {
         lines.extend(wrap(text, width, Vec::new(), theme.text()));
         return lines;
     };
-    lines.push(Line::styled("What it may do", theme.section()));
+    let plain = if app.reply.is_some() {
+        "Claude reads what is for you there. It writes nothing on its own: a reply goes out only \
+         after you saw it and pressed Enter."
+    } else {
+        "Claude only reads what is for you there."
+    };
+    lines.extend(wrap(plain, width, Vec::new(), theme.text()));
+    lines.push(Line::default());
+    lines.push(Line::styled("The exact permissions", theme.section()));
     // The first line is the name, which stands above.
     for line in app.permissions().iter().skip(1) {
         let style = if line.contains("! ") { theme.warn() } else { theme.text() };
@@ -297,9 +312,9 @@ fn prompt_details(setup: &Setup, width: usize) -> Vec<Line<'static>> {
     let theme = setup.theme;
     let Some(index) = setup.place().row.checked_sub(1) else {
         if setup.is_from_inbox {
-            let text = "These are all the words that Couplet adds when it talks to Claude. Your own \
-                        ones stay when Couplet is updated. Empty one in your editor, and the \
-                        built-in one is back.\n\nP on an item shows what Claude gets about it.";
+            let text = "These are the instructions that Couplet gives to Claude, and you can change \
+                        each of them. Behind every one stands a fixed line about safety. Your own \
+                        ones stay when Couplet is updated, and b goes back to the built-in one.\n\nP on an item shows what Claude gets about it.";
             return wrap(text, width, Vec::new(), theme.text());
         }
         return summary(setup, width);
@@ -311,6 +326,10 @@ fn prompt_details(setup: &Setup, width: usize) -> Vec<Line<'static>> {
     lines.extend(wrap(row.prompt.about(), width, Vec::new(), theme.muted()));
     lines.push(Line::default());
     lines.extend(wrap(&row.text, width, Vec::new(), theme.text()));
+    if row.is_own {
+        lines.extend([Line::default(), Line::styled("The built-in one", theme.section())]);
+        lines.extend(wrap(row.prompt.built_in(), width, Vec::new(), theme.muted()));
+    }
     lines
 }
 

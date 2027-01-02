@@ -40,10 +40,7 @@ pub fn edit_reply(paths: &Paths, item: &Item) -> Result<String> {
 /// Opens a file in `$VISUAL` or `$EDITOR`, and waits until the person is done. When the
 /// editor fails, `then` says how to go on.
 pub fn edit(file: &Path, then: &str) -> Result<()> {
-    let editor = ["VISUAL", "EDITOR"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|value| !value.trim().is_empty()))
-        .unwrap_or_else(|| default_editor().into());
+    let editor = editor();
     // The variable can hold flags, such as `code --wait`, so a shell has to split it.
     let status =
         Command::new("sh").args(["-c", &format!("{editor} \"$1\""), "sh"]).arg(file).status()?;
@@ -57,6 +54,13 @@ pub fn edit(file: &Path, then: &str) -> Result<()> {
     }
 }
 
+fn editor() -> String {
+    ["VISUAL", "EDITOR"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.trim().is_empty()))
+        .unwrap_or_else(|| default_editor().into())
+}
+
 /// Whoever set no editor may not know how to leave vi, and nano says it on the screen.
 fn default_editor() -> &'static str {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -65,8 +69,10 @@ fn default_editor() -> &'static str {
 
 /// The reply, and the conversation below it for a last look.
 fn page(item: &Item, reply: &str, now: Timestamp) -> String {
+    // Nobody who never saw nano knows what its `^X` means.
+    let how = if editor().contains("nano") { " That is Ctrl+X, then Y, then Enter." } else { "" };
     let mut out = format!(
-        "{reply}\n\n{SCISSORS}\n# Everything below this line is ignored. Save and close the editor to keep the reply.\n\
+        "{reply}\n\n{SCISSORS}\n# Everything below this line is ignored. Save and close the editor to keep the reply.{how}\n\
          # Nothing is sent yet.\n#\n"
     );
     let _ = writeln!(out, "# {}", item.title);

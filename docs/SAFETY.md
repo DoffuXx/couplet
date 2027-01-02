@@ -19,7 +19,7 @@
 - **Sending can be turned off.** `send = false` in the settings leaves only copying, and `couplet doctor` says so. It is a
   setting and not a lock: whoever can change the file can turn it on again.
 - **`:privacy` lists it all**: what goes to Claude, which tools may read and which one posts, and what stays here.
-- **You can delete it.** `couplet forget` deletes one item, also from the free parts of the file. To delete everything, close Couplet and remove the two folders
+- **You can delete it.** `couplet forget` deletes one item, and with `--all` everything that has some words, so that nothing of it is left in the database either. To delete everything, close Couplet and remove the two folders
   that `couplet doctor` names. A copy of the data folder is a backup. [Markdown files](LOOKBACK.md#a-file-for-each-task)
   are off at first. When you turn them on, they are in the folder you chose, and `couplet forget` deletes them too.
 - **It looks for secrets.** A reply that seems to hold a password or a key, or that answers a suspicious message, gets a

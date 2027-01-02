@@ -21,6 +21,8 @@ For each item:
   product or event, such as "Checkout" or "Hosting costs". When it is about the same thing as a topic in use, take that
   one word for word. Never the name of an app, a channel, a list or a status.
 - urgency: "now" when somebody is blocked or it is due today, "today" for normal work, "later" when it can wait.
+- due: the date that somebody named for it, such as "Jan 9" or "Jan 9 16:00". Never only a weekday, because a week later
+  it means another one. Empty when nobody named one.
 - why: one short sentence about who needs what. Start with the person: "Sam needs the header live before the demo".
 - next_step: the one thing to do next, starting with a verb.
 - steps: the breakdown, two to six short steps that start with a verb. Base it on what you read. Do not invent facts.
