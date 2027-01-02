@@ -466,6 +466,12 @@ impl App {
     }
 
     fn handle_text(&mut self, mut dialog: TextDialog, key: KeyEvent) -> Result<()> {
+        if let (KeyCode::Tab, Purpose::Wish(id)) = (key.code, dialog.purpose)
+            && !dialog.editor.text().trim().is_empty()
+        {
+            self.save_words(dialog.purpose, "");
+            return self.use_own_words(id, dialog.editor.text().trim());
+        }
         if key.code != KeyCode::Enter {
             let is_empty = dialog.editor.text().is_empty();
             if self.handle_picks(&mut dialog, key) {

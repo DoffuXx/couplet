@@ -67,11 +67,7 @@ impl App {
             return Ok(());
         };
         if item.quick_replies().iter().any(|reply| reply == wish) {
-            self.save_draft(item_id, wish.to_owned(), DraftOrigin::You, item.newest())?;
-            return match self.item_by_id(item_id).cloned() {
-                Some(item) => self.confirm_send(&item),
-                None => Ok(()),
-            };
+            return self.use_own_words(item_id, wish);
         }
         if text::has_secret(wish) {
             self.kept_words.insert(Purpose::Wish(item_id), wish.to_owned());
@@ -83,6 +79,13 @@ impl App {
         self.busy.insert(item_id, Work::Drafting);
         self.undo_at.insert(item_id, self.undo.len());
         Ok(())
+    }
+
+    /// Takes words as they are, and asks whether to send them.
+    pub(super) fn use_own_words(&mut self, item_id: i64, words: &str) -> Result<()> {
+        let Some(item) = self.workspace.store.item(item_id)? else { return Ok(()) };
+        self.save_draft(item_id, words.to_owned(), DraftOrigin::You, item.newest())?;
+        self.item_by_id(item_id).cloned().map_or(Ok(()), |item| self.confirm_send(&item))
     }
 
     /// Closes the box that said why a key did nothing, once the reason is gone.
@@ -342,6 +345,10 @@ impl App {
             if item.is_done() {
                 self.workspace.store.log(LogKind::Done, &item, now)?;
             }
+            // Another version of these words would bring nothing back.
+            self.keep_steps(
+                |step| !matches!(step, Undo::Draft { item_id: id, .. } if *id == item_id),
+            );
             self.remember(Undo::Sent { item_id, name: item.name().to_owned() });
             let and =
                 if item.has_news_since(newest) { ". Meanwhile somebody wrote again" } else { "" };

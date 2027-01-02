@@ -172,7 +172,7 @@ fn draw_list(frame: &mut Frame<'_>, setup: &mut Setup, area: Rect, is_tall: bool
             let first = Span::styled(label, setup.theme.strong());
             add(&mut lines, 0, Line::from(first));
             lines.extend(is_tall.then(Line::default));
-            lines.push(Line::styled(" Or change one", setup.theme.section()));
+            lines.push(Line::styled(" Or change what Claude is told", setup.theme.section()));
             for (index, row) in setup.prompts.iter().enumerate() {
                 let left =
                     vec![Span::styled(format!(" {}", row.prompt.name()), setup.theme.text())];
@@ -283,7 +283,15 @@ fn app_details(setup: &Setup, width: usize) -> Vec<Line<'static>> {
         lines.extend(wrap(text, width, Vec::new(), theme.text()));
         return lines;
     };
-    lines.push(Line::styled("What it may do", theme.section()));
+    let plain = if app.reply.is_some() {
+        "Claude reads what is for you there. It writes nothing on its own: a reply goes out only \
+         after you saw it and pressed Enter."
+    } else {
+        "Claude only reads what is for you there."
+    };
+    lines.extend(wrap(plain, width, Vec::new(), theme.text()));
+    lines.push(Line::default());
+    lines.push(Line::styled("The exact permissions", theme.section()));
     // The first line is the name, which stands above.
     for line in app.permissions().iter().skip(1) {
         let style = if line.contains("! ") { theme.warn() } else { theme.text() };

@@ -10,8 +10,8 @@
 | `a` | Open the Claude session of an item, or go back to it |
 | `A` | The same, but choose first: folder, mode, a separate git worktree. Once a session exists, it stays in its folder |
 | `b` | Let Claude prepare the item in the background |
-| `s` | Look at the reply once more: the exact words, where they go, whom they mention. A number chooses, `Enter` sends |
-| `w` | Say roughly what you mean, and Claude writes the reply. `↓` picks one of the short answers that a check prepared, and `Enter` shows it before it is sent. When a reply names a time, such as "by noon", the dialog can remind you half an hour before |
+| `s` | Look at the reply once more: the exact words, where they go, whom they mention. A number chooses, and only `Enter` there sends |
+| `w` | Say roughly what you mean, and Claude writes the reply. `Tab` takes your own words as they are. `↓` picks one of the short answers that a check prepared, and `Enter` shows it before it is sent. When a reply names a time, such as "by noon", the dialog can remind you half an hour before |
 | `e` | Edit the reply in `$EDITOR` |
 | `B` | The morning brief: what needs you today, what comes back, and who has something of yours. It opens by itself the first time you are back on a day, and a number goes to the item |
 | `d` `z` `m` | Done, later, their turn. The same key on a finished, later or waiting item brings it back. After `z`, type a time of your own, such as `17:30`, `3d`, `fri 14` or `15 jan` |

@@ -780,6 +780,7 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         | Purpose::Ask => None,
     };
     let quote = |text| wrap(text, width, vec!["│ ".into()], app.theme.muted());
+    let is_wish = matches!(dialog.purpose, Purpose::Wish(_));
     let does = match dialog.purpose {
         // It is ready as it is, so Claude has nothing to write.
         Purpose::Wish(id)
@@ -795,6 +796,9 @@ fn text(app: &App, dialog: &TextDialog, width: usize, height: usize) -> Sheet {
         return asking(app, dialog, width, title, lines);
     }
     let mut hints = vec![("Enter", does), ("Esc", "cancel")];
+    if is_wish && !dialog.editor.text().trim().is_empty() {
+        hints.insert(1, ("Tab", "use my words as they are"));
+    }
     if matches!(dialog.purpose, Purpose::Tell(_) | Purpose::Topic(_)) {
         let is_open = !app.picks(dialog).is_empty();
         if is_open && app.picked(dialog).is_none() {

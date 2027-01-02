@@ -79,7 +79,7 @@ impl CheckReport {
         }
         let others = self.changed - self.needs_you.len();
         if others > 0 {
-            parts.push(format!("{others} updated"));
+            parts.push(format!("{others} more changed, without work for you"));
         }
         match self.finished.as_slice() {
             [] => {}

@@ -165,7 +165,10 @@ fn fulfil(screen: &mut Screen, app: &mut App, request: Request) -> Result<()> {
                 let old = item.draft.as_ref().map_or("", |draft| &draft.text).to_owned();
                 match screen.lend(|| editor::edit_reply(&workspace.paths, &item))? {
                     // Looking at a draft does not make it the person's own.
-                    Ok(text) if text == old => app.approve_draft(id, item.newest()),
+                    Ok(text) if text == old => {
+                        app.say("Nothing was changed");
+                        app.approve_draft(id, item.newest())
+                    }
                     Ok(text) => app.save_draft(id, text, DraftOrigin::You, item.newest()),
                     Err(error) => Err(error),
                 }
@@ -182,7 +185,7 @@ fn fulfil(screen: &mut Screen, app: &mut App, request: Request) -> Result<()> {
         }
         Request::Redraw => screen.clear(),
         Request::Suspend => screen.lend(|| {
-            println!("Couplet waits. fg brings it back");
+            println!("Couplet waits. Type fg to come back. To undo something in there, press u");
             suspend()
         })?,
         Request::Prompts => setup::show_prompts(screen, app.theme, workspace),

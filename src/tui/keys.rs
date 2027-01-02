@@ -193,9 +193,9 @@ pub const GROUPS: [Group; 5] = [
     Group {
         title: "Answer",
         bindings: &[
-            bind("send", &[Char('s')], "s", Item(Send), "Send the reply, after you see it once more"),
+            bind("send", &[Char('s')], "s", Item(Send), "Look at the reply once more, and then send it"),
             bind("edit", &[Char('e')], "e", Item(Edit), "Edit the reply in your editor"),
-            bind("write", &[Char('w')], "w", Item(Wish), "Say roughly what you mean, Claude writes it"),
+            bind("write", &[Char('w')], "w", Item(Wish), "Answer: say roughly what you mean and Claude writes it, or take your own words"),
             bind("copy", &[Char('y')], "y", Item(CopyDraft), "Copy the reply"),
         ],
     },
@@ -288,7 +288,11 @@ pub const GROUPS: [Group; 5] = [
 ];
 
 /// Other words that people type for a command.
-const ALSO: [(&str, &str); 29] = [
+const ALSO: [(&str, &str); 33] = [
+    ("undo", "go back oops mistake wrong revert restore cancel"),
+    ("write", "answer reply respond message"),
+    ("send", "answer reply respond post"),
+    ("edit", "answer reply respond editor"),
     ("messages", "history notification toast error warning"),
     ("redo", "undo back again"),
     ("by-topic", "group similar category"),
@@ -345,11 +349,15 @@ pub fn commands(typed: &str) -> Vec<&'static Binding> {
             let all = format!("{} {} {also}", binding.name, binding.help).to_lowercase();
             let is_match = is_key || words.iter().all(|word| all.contains(word));
             let is_name = words.first().is_some_and(|word| binding.name.starts_with(word.as_str()));
-            is_match.then_some((!is_key, !is_name, binding))
+            // Words that people say for it mean more than words that only explain it.
+            let is_said = words.iter().all(|word| also.split(' ').any(|it| it.starts_with(word)));
+            is_match.then_some((!is_key, !is_name, !is_said, binding))
         })
         .collect();
     // The order of the table stays, because the most useful ones are on top there.
-    found.sort_by_key(|(is_no_key, is_no_name, _)| (*is_no_key, *is_no_name));
+    found.sort_by_key(|(is_no_key, is_no_name, is_not_said, _)| {
+        (*is_no_key, *is_no_name, *is_not_said)
+    });
     found.into_iter().map(|(.., binding)| binding).collect()
 }
 

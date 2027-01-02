@@ -550,6 +550,11 @@ impl Item {
         self.state == State::Open && self.needs_me
     }
 
+    /// The same without what looks like a scam, which is best left alone.
+    pub fn is_work(&self) -> bool {
+        self.needs_action() && self.triage.warning.is_empty()
+    }
+
     /// Reserves the reply for one window before it leaves, so it is never sent twice.
     pub fn claim_reply(&mut self, text: &str, now: Timestamp) -> Result<(), &'static str> {
         if self.sending_since.is_some() {

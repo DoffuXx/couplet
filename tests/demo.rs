@@ -933,6 +933,51 @@ fn what_was_undone_can_be_done_again() {
 }
 
 #[test]
+fn own_words_go_out_as_they_are() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["/", "d", "i", "s", "c", "o", "u", "n", "t", "Enter", "w"]);
+    terminal.press(&["O", "n", "Space", "i", "t", "!", "Tab"]);
+    terminal.sees("Send this to Slack #bike-shop?");
+    terminal.sees("│ On it!");
+    terminal.read_and_agree();
+    terminal.misses("Send this to");
+    terminal.sees("You wrote last");
+    terminal.press(&["u"]);
+    terminal.sees("is sent. That can't be undone");
+    terminal.press(&["u"]);
+    terminal.sees("Nothing to undo");
+}
+
+#[test]
+fn everyday_words_find_the_way_back() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    terminal.press(&["j", "d"]);
+    terminal.sees("Inbox 6");
+    terminal.press(&[":", "g", "o", "Space", "b", "a", "c", "k", "Enter"]);
+    terminal.sees("Undone: ");
+    terminal.sees("Inbox 7");
+}
+
+#[test]
+fn the_shell_and_back() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let demo = format!(
+        "TMPDIR='{}' '{}' demo",
+        terminal.dir.path().display(),
+        env!("CARGO_BIN_EXE_couplet")
+    );
+    terminal.tmux(&["respawn-pane", "-k", "-t", "demo:0.0", "bash --norc -i"]);
+    terminal.press(&[&demo, "Enter"]);
+    terminal.sees("WEB-142");
+    terminal.press(&["C-z"]);
+    terminal.sees("Stopped");
+    terminal.press(&["fg", "Enter"]);
+    terminal.sees("Inbox 7");
+    terminal.press(&["q"]);
+    terminal.misses("Inbox 7");
+}
+
+#[test]
 fn a_double_press_is_one_press() {
     let Some(terminal) = Terminal::open(120, 40) else { return };
     terminal.press(&["j"]);

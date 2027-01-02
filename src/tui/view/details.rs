@@ -306,9 +306,9 @@ impl<'a> Page<'a> {
                     self.theme.icons.reply,
                     "Reply",
                     if item.quick_replies().is_empty() {
-                        "w tell Claude what to say   e write it yourself"
+                        "w say it, with Claude or without   e use your editor"
                     } else {
-                        "w has quick answers   e write it yourself"
+                        "w has quick answers   e use your editor"
                     },
                 );
             }

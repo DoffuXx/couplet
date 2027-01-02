@@ -73,7 +73,7 @@ fn render(log: &[LogEntry], items: &[Item], has_links: bool) -> String {
         kinds.filter(|kind| ![DONE, CLOSED].contains(kind)).collect::<Vec<_>>().join(", ")
     };
     let public = || items.iter().filter(|item| item.is_public());
-    let is_left = |item: &&Item| item.needs_action();
+    let is_left = |item: &&Item| item.is_work();
     let is_waiting = |item: &&Item| matches!(item.state, State::Waiting { .. });
 
     let done = worked.iter().filter_map(|(entry, kinds)| {

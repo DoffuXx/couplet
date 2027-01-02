@@ -179,7 +179,7 @@ fn item_keys(app: &App, item: &Item, is_narrow: bool) -> Vec<Hint> {
         keys.push(match (item.draft.is_some(), is_narrow) {
             (true, _) if !app.workspace.config.send => ("y", "copy reply"),
             (true, true) => ("s", "send"),
-            (true, false) => ("s", "send reply"),
+            (true, false) => ("s", "see and send reply"),
             (false, true) => ("w", "reply"),
             (false, false) => ("w", "write reply"),
         });

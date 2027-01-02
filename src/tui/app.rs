@@ -889,7 +889,7 @@ impl App {
     pub fn window_title(&self) -> String {
         let name = self.workspace.paths.profile.as_ref();
         let name = name.map_or_else(|| "couplet".into(), |name| format!("couplet {name}"));
-        match self.items.iter().filter(|item| item.needs_action()).count() {
+        match self.items.iter().filter(|item| item.is_work()).count() {
             0 => name,
             1 => format!("{name} · 1 needs you"),
             count => format!("{name} · {count} need you"),

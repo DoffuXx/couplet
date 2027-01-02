@@ -52,7 +52,7 @@ fn summary(items: &[Item]) -> String {
         (count > 0).then(|| format!("{mark}{count}"))
     };
     // Each item counts once, so the numbers add up.
-    let is_left = |item: &&Item| item.needs_action() && !item.session_waits();
+    let is_left = |item: &&Item| item.is_work() && !item.session_waits();
     [
         count("◆", &|item| item.session_asks_you() && !item.is_done()),
         count("●", &|item| item.session_is_your_turn() && !item.is_done()),
