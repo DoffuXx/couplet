@@ -15,7 +15,7 @@
 | `e` | Edit the reply in `$EDITOR` |
 | `B` | The morning brief: what needs you today, what comes back, and who has something of yours. It opens by itself the first time you are back on a day, and a number goes to the item |
 | `d` `z` `m` | Done, later, their turn. The same key on a finished, later or waiting item brings it back. After `z`, type a time of your own, such as `17:30`, `3d`, `fri 14` or `15 jan` |
-| `Q` | Ask Claude about your inbox: "what did I promise Aisha?" The answer names the items, and `1` `Enter` goes to the first. It stays until the next question, which can ask on |
+| `Q` | Ask Claude about your inbox: "what did I promise Aisha?" The answer names the items, and `1` `Enter` goes to the first. The next question can ask on. `Ctrl+p` `Ctrl+n` go through the earlier ones, and `Ctrl+y` copies the answer |
 | `M` | Somebody else has it now. Name them, and when you want to ask again: `jonas fri`. Nobody is told. `w` then writes the reply for them, into the same conversation |
 | `+` `-` | More or less urgent. Checks keep that until there is news |
 | `n` | Add something yourself. With `@fri 14:00` or `@5pm` at the end, it goes away and comes back then |
@@ -33,18 +33,21 @@
 | `I` | Apps and prompts: turn apps on or off, add one, change what Claude is told |
 | `E` | Every prompt in full, and `Enter` changes one. `Ctrl+o` in the fields for `Q`, `w` and `:remember` changes the prompt behind them |
 | `U` | How many tokens Claude used, by day and by what for |
-| `u` | Undo |
+| `u` `Ctrl+r` | Undo, and do it again |
 | `f` | Follow what Claude is doing: every search, how long it took, and what came of it |
 | `/` | A new search through everything, also what is done |
 | `,` | Settings: theme, icons, where sessions open |
 | `c` | What changed in Couplet |
-| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:topic`, `:remember`, `:learn-style`, `:mute`, `:standup`, `:recap`, `:sent`, `:privacy` and `:forget` |
+| `:` | Find a command by its words, such as `:theme`, and run it. `Ctrl+p` does the same. Some have no key: `:topic`, `:remember`, `:learn-style`, `:mute`, `:standup`, `:recap`, `:sent`, `:messages` (what was said at the bottom), `:privacy` and `:forget` |
 | `?` | All keys, and what the marks mean |
 
 **Vim keys** work everywhere: `j` `k` `gg` `G` in lists, `h` `l` between the list and the details, `Ctrl+d` `Ctrl+u`
 `Ctrl+f` `Ctrl+b` for pages of the list or the details, `{` `}` from section to section, `H` `L` or `gT` `gt` from tab to tab, and `J` `K` to scroll the
 details while you stay in the list. In the search and other text fields, `Ctrl+n` and `Ctrl+p` move through the list.
-Replies open in your own editor, so there you have all of Vim.
+Replies open in your own editor, so there you have all of Vim. `Ctrl+z` goes to your shell, and `fg` comes back.
+
+The title of the window says how many items need you, so you see it from another window. Over SSH, the bell rings where a
+notification would not reach you.
 
 Before a reply leaves, you see where it goes and whom it mentions:
 
@@ -61,10 +64,11 @@ The inbox sorts itself. For a release, a client or "after lunch", make a tab and
 ![A tab of your own, with two tasks in it](images/tabs.png)
 
 - `F` asks where the task goes: into the inbox, into a tab, or into a new one. With several selected, all of them go.
-- In the same place, `w` lets a tab fill itself: with `WEB-, #bike-shop`, every new task from there goes into it. What you
-  put elsewhere stays there.
-- `e` renames a tab, `<` `>` move it, and `d` removes it after a question. Its tasks go back to the inbox, and `u` takes
-  back any of this.
+  Typing starts the name of a new one.
+- In the same place, `→` on a tab changes it: rename it, move it, or remove it, which puts its tasks back into the
+  inbox. `u` takes back any of this.
+- A tab can fill itself: `→`, then words such as `WEB-, #bike-shop`. Every open task with one of them goes into it, and
+  new ones follow. What you put elsewhere stays there.
 - `6` to `9` go to your tabs. There is room for four.
 - In your tab, `<` and `>` move a task up and down. Nothing else changes that order, so an urgent task doesn't jump to the
   top there. The number next to the tab is red when something in it can't wait.
@@ -107,7 +111,7 @@ The inbox sorts itself. For a release, a client or "after lunch", make a tab and
 | `couplet ask what did I promise Aisha` | The same as `Q`, with the answer in the shell |
 | `couplet brief` | The morning brief, the same as `B`. Good for the end of a `.bashrc` |
 | `couplet morning` | One check, and then the brief in the shell and as a notification |
-| `couplet schedule 08:30` | Does that every day at this time. Without a time it says what is set, and `off` ends it |
+| `couplet schedule 08:30` | Does that every day at this time, or `couplet schedule 08:30 weekdays`. Without a time it says what is set and what the last one found, and `off` ends it |
 | `couplet recap` | This month on one page of Markdown. `couplet recap last` is the month before, and `couplet recap 2026-12` any other one |
 | `couplet usage` | The tokens of the last 14 days. `--days 30` goes back further |
 | `couplet standup` | One bullet for each item with its status: what is done, next and waiting. `--days 0` is only today, `--links` makes each title a link |
@@ -145,8 +149,17 @@ couplet schedule 08:30
 
 Your system starts `couplet morning` at that time: one check, and a notification with what needs you. It is a timer of
 systemd on Linux and of launchd on macOS, so no part of Couplet keeps running in between. A computer that was asleep does
-it when it wakes up. `couplet schedule` says what is set, and `couplet schedule off` ends it. With a
-[profile](PROFILES.md), `couplet -p NAME schedule 08:30` is a timer of its own.
+it when it wakes up. `couplet schedule 08:30 weekdays` leaves out the weekend. With a [profile](PROFILES.md),
+`couplet -p NAME schedule 08:30` is a timer of its own.
+
+```console
+$ couplet schedule
+Every day at 08:30, it checks by the timer of this computer
+Last time, today 08:30: 2 items need you. Finished elsewhere: WEB-131
+```
+
+`i` in the inbox says the same, and `couplet schedule off` ends it. After a check that failed, the brief starts with the
+reason, so an old list never looks like a quiet morning.
 
 Where neither of them runs, the command says which line to put into cron. When `claude` or `couplet` moves to another
 folder, run it once more, because the timer remembers where they are.

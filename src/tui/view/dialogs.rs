@@ -26,7 +26,7 @@ use crate::tui::dialog_keys::snooze_until;
 use crate::tui::keys;
 use crate::tui::line_editor::LineEditor;
 use crate::tui::settings::{SettingsDialog, SettingsField};
-use crate::tui::tabs::TabsDialog;
+use crate::tui::tabs::{TabChange, TabsDialog};
 use crate::tui::theme::{AUTO, Theme};
 
 /// Folders that are listed at once.
@@ -93,6 +93,8 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         let problem = wrap(&toast.text, room, vec![mark], theme.bad());
         sheet.pinned.splice(0..0, problem);
     }
+
+    sheet.hints.sort_by_key(|(key, _)| *key == "Esc");
 
     // A rule, the title, a gap, the text, a gap, the pinned lines, a gap and the hints.
     let count = |lines: &[Line<'_>]| u16::try_from(lines.len()).unwrap_or(u16::MAX);
@@ -170,6 +172,7 @@ fn read_only(app: &App, page: Page, scroll: u16, room: usize) -> Sheet {
         Page::Sent => ("Replies that were posted", pages::sent(app, room)),
         Page::Privacy => ("What leaves this machine", pages::privacy(app, room)),
         Page::Prompt => ("What Claude gets, word for word", pages::prompt(app, room)),
+        Page::Said => ("What was said at the bottom", pages::said(app, room)),
     };
     let is_log = page == Page::Activity;
     let mut hints = vec![("Space", "next page"), ("j k", "scroll"), ("Esc", "close")];
@@ -288,7 +291,7 @@ fn settings(app: &App, dialog: &SettingsDialog, width: usize, height: usize) -> 
                 SettingsField::Notify => ("Notifications", on_off(dialog.notify)),
                 SettingsField::Markdown => ("Markdown files", markdown.as_str()),
             };
-            choice(theme, field == dialog.field, name, value)
+            choice(theme, field == dialog.field, name, &clip(value, width.saturating_sub(20)))
         })
         .collect();
     Sheet {
@@ -358,11 +361,6 @@ fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
              Its Claude session stays in Claude Code. A check can bring back what is open in its app. `:mute` keeps it away.",
             "delete it",
         ),
-        Confirm::RemoveTab(_, name) => (
-            format!("Remove the tab {name}?"),
-            "Its tasks go back to the inbox. u takes that back while this window is open.",
-            "remove it",
-        ),
     };
     Sheet {
         title,
@@ -406,6 +404,18 @@ fn commands(theme: Theme, dialog: &CommandsDialog, width: usize, height: usize) 
 
 /// The tabs of one's own, and where the chosen items go.
 fn tabs(app: &App, dialog: &TabsDialog, width: usize) -> Sheet {
+    let tab = dialog.choice.checked_sub(1).and_then(|index| app.own_tabs.get(index));
+    if let Some((marked, tab)) = dialog.change.zip(tab) {
+        let label = |it: TabChange| clip(it.label(), width.saturating_sub(5));
+        let rows = TabChange::ALL.into_iter().enumerate();
+        return Sheet {
+            title: clip(&format!("The tab {}", tab.name), width),
+            text: Vec::new(),
+            pinned: rows.map(|(row, it)| option(app.theme, row, marked, &label(it))).collect(),
+            hints: vec![("Enter", "do it"), ("←", "back"), ("Esc", "close")],
+            scroll: 0,
+        };
+    }
     let (title, does) = match app.chosen().as_slice() {
         [] => ("Your own tabs".into(), "go there"),
         [item] => (format!("Where does {} belong?", item.short_name()), "put it there"),
@@ -436,8 +446,7 @@ fn tabs(app: &App, dialog: &TabsDialog, width: usize) -> Sheet {
     lines.push(option(app.theme, lines.len(), dialog.choice, "New tab…"));
     let mut hints = vec![("Enter", does)];
     if (1..=app.own_tabs.len()).contains(&dialog.choice) {
-        hints.extend([("w", "fill it by itself"), ("e", "rename"), ("< >", "move the tab")]);
-        hints.push(("d", "remove"));
+        hints.push(("→", "change the tab"));
     }
     hints.push(("Esc", "cancel"));
     Sheet { title: clip(&title, width), text: Vec::new(), pinned: lines, hints, scroll: 0 }
@@ -816,9 +825,12 @@ fn asking(
             if is_empty && !asked.items.is_empty() {
                 hints[0] = ("1 Enter", "go to number 1");
             }
-            hints.push(("↑↓", "scroll"));
+            hints.extend([("↑↓", "scroll"), ("^y", "copy")]);
         }
         None => {}
+    }
+    if !app.asked_before.is_empty() || !app.asked_after.is_empty() {
+        hints.push(("^p ^n", "other questions"));
     }
     hints.push(CHANGE_PROMPT);
     Sheet { title, text: pages::answer(app, width), pinned, hints, scroll: dialog.scroll }
@@ -866,13 +878,9 @@ fn below_field(app: &App, dialog: &TextDialog, width: usize) -> Vec<Line<'static
             }
             return replies
                 .iter()
-                .enumerate()
-                .map(|(index, reply)| {
+                .map(|reply| {
                     let is_marked = reply == typed;
-                    // Beside the one that the key would take next.
-                    let marked = replies.iter().position(|reply| reply == typed);
-                    let is_next = index == marked.map_or(0, |marked| marked + 1);
-                    let key = if is_next { "  ↓ " } else { "    " };
+                    let key = if is_marked { "  ❯ " } else { "    " };
                     let style = if is_marked { theme.strong() } else { theme.muted() };
                     Line::from(vec![
                         Span::styled(key, theme.accent()),

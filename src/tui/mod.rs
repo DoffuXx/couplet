@@ -44,7 +44,7 @@ use crate::config::{Config, create_file};
 use crate::error::{Error, Result};
 use crate::inbox::DraftOrigin;
 use crate::paths::Paths;
-use crate::process::end_signals_on_screen;
+use crate::process::{end_signals_on_screen, suspend};
 use crate::session;
 use crate::workspace::Workspace;
 use app::{App, Closing, Request};
@@ -90,12 +90,18 @@ pub fn run(workspace: Workspace, start: &Start, is_popup: bool) -> Result<()> {
     let mut is_dirty = true;
     let mut last_draw = Instant::now();
     let mut next_tick = Instant::now();
+    let mut title = String::new();
 
     while app.closing != Closing::Now && !is_ending.load(Ordering::Relaxed) {
         if is_dirty || app.is_animated() || last_draw.elapsed() >= REDRAW_AFTER {
             screen.draw(|frame| view::draw(frame, &mut app))?;
             is_dirty = false;
             last_draw = Instant::now();
+            let new_title = app.window_title();
+            if title != new_title {
+                screen::set_title(&new_title)?;
+                title = new_title;
+            }
         }
         if event::poll(FRAME)? {
             match event::read()? {
@@ -126,6 +132,8 @@ pub fn run(workspace: Workspace, start: &Start, is_popup: bool) -> Result<()> {
         }
         if let Some(request) = app.request.take() {
             fulfil(&mut screen, &mut app, request)?;
+            // Another program can have set its own.
+            title.clear();
             is_dirty = true;
         }
     }
@@ -172,6 +180,11 @@ fn fulfil(screen: &mut Screen, app: &mut App, request: Request) -> Result<()> {
                 create_file(&file).and_then(|_| screen.lend(|| editor::edit(&file, then))?);
             result.and_then(|()| app.load_settings())
         }
+        Request::Redraw => screen.clear(),
+        Request::Suspend => screen.lend(|| {
+            println!("Couplet waits. fg brings it back");
+            suspend()
+        })?,
         Request::Prompts => setup::show_prompts(screen, app.theme, workspace),
         request @ (Request::EditApp(_) | Request::EditPrompt(_)) => {
             match app.file_to_edit(&request) {

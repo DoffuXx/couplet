@@ -10,7 +10,7 @@ use crate::connector::{Accent, Connector, ReadTool};
 use crate::inbox::SessionStatus;
 use crate::text::clip;
 use crate::text::join_words;
-use crate::tui::app::App;
+use crate::tui::app::{App, Said};
 use crate::tui::keys;
 use crate::tui::theme::Theme;
 
@@ -133,7 +133,13 @@ pub fn style(app: &App, width: usize) -> Vec<Line<'static>> {
 pub fn brief(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
     let brief = &app.brief;
-    let mut lines = vec![Line::styled(brief.title.clone(), theme.strong()), Line::default()];
+    let mut lines = Vec::new();
+    if !brief.warning.is_empty() {
+        let mark = Span::styled("! ", theme.bad());
+        lines.extend(wrap(&brief.warning, width, vec![mark], theme.text()));
+        lines.push(Line::default());
+    }
+    lines.extend([Line::styled(brief.title.clone(), theme.strong()), Line::default()]);
     for (index, ask) in brief.asks.iter().enumerate() {
         let number = Span::styled(format!("{}  ", index + 1), theme.accent());
         lines.extend(wrap(&ask.name, width, vec![number], theme.text()));
@@ -238,6 +244,22 @@ pub fn sent(app: &App, width: usize) -> Vec<Line<'static>> {
         lines.push(Line::default());
     }
     lines
+}
+
+/// The messages of the bottom line, for whoever looked away.
+pub fn said(app: &App, width: usize) -> Vec<Line<'static>> {
+    let theme = app.theme;
+    if app.said.is_empty() {
+        return vec![Line::styled("Nothing yet", theme.muted())];
+    }
+    let line = |said: &Said| {
+        let at = clock::exact(said.at, &app.now);
+        let mark = if said.is_problem { "! " } else { "  " };
+        let first =
+            vec![Span::styled(format!("{at}  "), theme.faint()), Span::styled(mark, theme.bad())];
+        wrap(&said.text, width, first, theme.text())
+    };
+    app.said.iter().flat_map(line).collect()
 }
 
 /// What the session of the selected item gets, word for word.
@@ -392,9 +414,13 @@ pub fn sources(app: &App, width: usize) -> Vec<Line<'static>> {
             every.as_mins(),
             config.check.max_per_day
         ),
-        None => "Checks only when you press r. Set check.every to change that".into(),
+        None => "While it is open, it checks only when you press r. Set check.every to change that"
+            .into(),
     };
     lines.extend(wrap(&automatic, width, Vec::new(), theme.text()));
+    for line in commands::schedule_lines(&app.workspace, &app.now) {
+        lines.extend(wrap(&line, width, Vec::new(), theme.text()));
+    }
     for (name, usage) in &app.usage {
         let checks = if usage.checks == 1 { "check" } else { "checks" };
         let text = format!(

@@ -1,5 +1,7 @@
 //! Writing, checking and sending replies.
 
+use std::time::Instant;
+
 use jiff::Timestamp;
 
 use super::app::{App, Jump, Request, Target, Work};
@@ -217,6 +219,7 @@ impl App {
             item_id: item.id,
             target: target(connector, item),
             title: item.title.clone(),
+            opened: Instant::now(),
             alert: None,
             warnings: warnings(item, &reply, &draft.text),
             facts: facts(item, self.now.timestamp()),

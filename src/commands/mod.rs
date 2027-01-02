@@ -39,7 +39,7 @@ pub use list::{list, status};
 pub use log::{log, receipt};
 pub use profile::profile;
 pub use recap::{recap, recap_text, this_month};
-pub use schedule::{run_morning, schedule};
+pub use schedule::{run_morning, schedule, schedule_lines};
 pub use sessions::{done, forget, next, prepare, prompt, tell, tidy};
 pub use standup::{standup, standup_text};
 pub use usage::{

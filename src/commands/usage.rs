@@ -123,7 +123,9 @@ impl UsageReport {
 
         let mut lines = vec![UsageLine::Text(summary), UsageLine::Title("By day")];
         let most = self.days.iter().map(|(_, parts)| parts.iter().sum()).max().unwrap_or(0);
-        lines.extend(self.days.iter().map(|(day, parts)| {
+        // Days before the first use say nothing, and in a small window they are all there is.
+        let used = self.days.iter().skip_while(|(_, parts)| parts.iter().all(|used| *used == 0));
+        lines.extend(used.map(|(day, parts)| {
             let used: u64 = parts.iter().sum();
             let words = if used == 0 { String::new() } else { short(used) };
             UsageLine::Bar(day.strftime("%a %b %e").to_string(), bar(parts, most, room), words)

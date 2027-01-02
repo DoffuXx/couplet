@@ -3,6 +3,8 @@
 //! A dialog is taken out before its key is handled. It stays open only when the code
 //! below puts it back.
 
+use std::time::Duration;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::civil::Time;
 use jiff::{Timestamp, ZonedDateTime};
@@ -18,7 +20,6 @@ use super::picks::skill_line;
 use super::reports::RecapKey;
 use super::screen;
 use super::settings::SettingsDialog;
-use super::tabs::TabsDialog;
 use super::undo::Undo;
 use crate::clock::{self, Snooze};
 use crate::commands::standup_text;
@@ -37,6 +38,9 @@ pub(super) fn step_while_typing(key: KeyEvent) -> Option<isize> {
         _ => None,
     }
 }
+
+/// How long nobody can have read a question yet. Tests type faster than people.
+const READ_FOR: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 400 });
 
 /// Lines that an arrow key scrolls.
 const SCROLL: u16 = 3;
@@ -84,15 +88,12 @@ impl App {
             }
             // A number goes to the item that it stands for.
             Dialog::Page { page: Page::Brief, .. }
-                if matches!(key.code, KeyCode::Char('1'..='9')) =>
+                if let KeyCode::Char(sign @ '1'..='9') = key.code =>
             {
-                let KeyCode::Char(sign) = key.code else { return Ok(()) };
-                let place = sign.to_digit(10).and_then(|it| usize::try_from(it).ok()).unwrap_or(1);
-                match self.brief.asks.get(place.wrapping_sub(1)).map(|ask| ask.id) {
+                match self.brief.asks.get(sign as usize - '1' as usize).map(|ask| ask.id) {
                     Some(id) => {
                         self.go_to(id);
-                        self.side = Side::Details;
-                        self.step_at = None;
+                        (self.side, self.step_at) = (Side::Details, None);
                     }
                     None => self.dialog = Some(dialog),
                 }
@@ -144,16 +145,12 @@ impl App {
                     return self.keys.action(key).map_or(Ok(()), |action| self.act(action));
                 }
                 // Whoever types a sentence has not seen it yet, and ends it with Enter.
+                let text = if keys.is_empty() { text } else { format!("{text}. Press Esc first") };
                 self.dialog = Some(Dialog::notice(text));
                 Ok(())
             }
             Dialog::Confirm(what) => match key.code {
                 KeyCode::Char('y') => self.do_confirmed(&what),
-                // Back to where the question came from, also for whoever typed a name there.
-                KeyCode::Char('n') if let Confirm::RemoveTab(index, _) = what => {
-                    self.dialog = Some(Dialog::Tabs(TabsDialog { choice: index + 1 }));
-                    Ok(())
-                }
                 KeyCode::Char('n') => Ok(()),
                 _ => {
                     self.dialog = Some(Dialog::Confirm(what));
@@ -189,6 +186,13 @@ impl App {
             KeyCode::Down => dialog.scroll = (dialog.scroll + 1).min(end),
             KeyCode::PageUp => dialog.scroll = dialog.scroll.min(end).saturating_sub(page),
             KeyCode::PageDown => dialog.scroll = (dialog.scroll + page).min(end),
+            KeyCode::Char(way @ ('p' | 'n')) if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.turn_answers(way == 'p');
+                dialog.scroll = 0;
+            }
+            KeyCode::Char('y') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                result = self.copy_answer();
+            }
             KeyCode::Char('x') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if let Some(question) = self.stop_asking() {
                     dialog.editor = LineEditor::new(&question);
@@ -327,6 +331,11 @@ impl App {
                 _ if dialog.scroll < self.sizes.dialog_scroll_end => {
                     dialog.scroll += SCROLL.min(self.sizes.dialog_page);
                 }
+                // The second half of a double press has read nothing.
+                _ if dialog.opened.elapsed() < READ_FOR => {
+                    dialog.alert =
+                        Some("That was quick. Read where it goes, and press Enter again");
+                }
                 then => return self.send(dialog, then),
             },
             None => dialog.scroll = self.scrolled(dialog.scroll, key).unwrap_or(dialog.scroll),
@@ -393,11 +402,10 @@ impl App {
             Confirm::Finish(_) | Confirm::OpenAgain(_) => self.finish_chosen(),
             Confirm::Mute(_) => self.mute(),
             Confirm::LearnStyle(..) => self.learn_style(),
-            Confirm::RemoveTab(index, name) => self.remove_tab(*index, name),
             Confirm::Forget(id, name) => {
                 if let Some(item) = self.workspace.store.item(*id)? {
                     self.workspace.store.forget(&item)?;
-                    self.undo.retain(|step| !step.is_about(item.id));
+                    self.keep_steps(|step| !step.is_about(item.id));
                     self.drop_from_tabs(item.id)?;
                     // A question or its answer can hold words of any item.
                     self.asked = None;

@@ -83,7 +83,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Changelog) => std::io::stdout().write_all(CHANGE_LOG.as_bytes())?,
         Some(Command::Init) => commands::init(&Paths::discover()?)?,
         Some(Command::Doctor) => return commands::doctor(Paths::discover()?),
-        Some(Command::Schedule(args)) => commands::schedule(&Paths::discover()?, &args)?,
         Some(Command::Profile { action }) => commands::profile(action.as_ref())?,
         command => {
             let paths = Paths::discover()?;
@@ -97,6 +96,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             match command {
                 None => tui::run(workspace, &start, cli.popup)?,
                 Some(Command::Check) => commands::check(&workspace)?,
+                Some(Command::Schedule(args)) => commands::schedule(&workspace, &args)?,
                 Some(Command::Watch) => commands::watch(&workspace)?,
                 Some(Command::List(args)) => commands::list(&workspace, &args)?,
                 Some(Command::Add(args)) => commands::add(&workspace, args)?,

@@ -31,7 +31,7 @@ use pull_requests::PullRequests;
 pub use check::{CheckReport, Trigger, check};
 pub use notify::notify;
 pub use recorder::Recorder;
-pub use upkeep::{items_of_now, lost_after};
+pub use upkeep::{brief_of_now, items_of_now, lost_after};
 
 /// Time between two looks at what is due.
 const TICK: Duration = Duration::from_secs(1);

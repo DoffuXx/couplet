@@ -22,6 +22,7 @@ use super::app::{App, Side, Tab};
 use super::icons;
 use super::theme::Theme;
 use crate::clock;
+use crate::inbox::CheckRecord;
 use crate::text::{clip, for_screen};
 pub use setup::draw as draw_setup;
 
@@ -125,6 +126,12 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
         }
     }
     left.extend(line.spans);
+    let has_failed =
+        app.check.is_none() && app.last_check.as_ref().is_some_and(CheckRecord::failed);
+    if has_failed && taken_by(&left) + taken_by(&right) >= width {
+        // There is no room to say how long ago, but nobody may take an old list for a new one.
+        left[0] = Span::styled("!", theme.bad());
+    }
     let mut lines = vec![between(left, right, width)];
     if area.height > 1 {
         lines.push(rule(theme.rule(), width));
@@ -185,7 +192,7 @@ fn freshness(app: &App) -> Span<'static> {
     match &app.last_check {
         Some(check) => {
             let ago = clock::ago(check.at, app.now.timestamp());
-            if check.error.is_some() {
+            if check.failed() {
                 Span::styled(format!("! check failed {ago} "), theme.bad())
             } else if app.now.timestamp().duration_since(check.at) > OLD {
                 Span::styled(format!("checked {ago} "), theme.warn())
@@ -228,14 +235,17 @@ fn draw_bar(frame: &mut Frame<'_>, theme: Theme, area: Rect, offset: usize, tota
 /// Text on the left and on the right of one line. The right side goes first when there
 /// is not enough room.
 fn between(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let left_width: usize = left.iter().map(Span::width).sum();
-    let right_width: usize = right.iter().map(Span::width).sum();
+    let (left_width, right_width) = (taken_by(&left), taken_by(&right));
     let mut spans = left;
     if left_width + right_width < width {
         spans.push(" ".repeat(width - left_width - right_width).into());
         spans.extend(right);
     }
     Line::from(spans)
+}
+
+fn taken_by(spans: &[Span<'_>]) -> usize {
+    spans.iter().map(Span::width).sum()
 }
 
 /// Frames of the spinner, one per 100 ms.
@@ -272,16 +282,22 @@ fn wrap(text: &str, width: usize, first: Vec<Span<'static>>, style: Style) -> Ve
 /// A key and what it does.
 type Hint = (&'static str, &'static str);
 
-/// The hints that fit, most useful first. The space after the last one may stick out.
+/// The hints that fit, most useful first. The last one is the way out, so it stays as long as
+/// the first one does. The space after it may stick out.
 fn hints(theme: Theme, hints: &[Hint], width: usize) -> Vec<Span<'static>> {
+    let room = |(key, does): &Hint| key.width() + 1 + does.width();
+    let last = hints.last().map_or(0, room);
     let mut spans = Vec::new();
     let mut used = 0;
-    for (key, does) in hints {
-        used += key.width() + 1 + does.width();
-        if used > width {
-            break;
+    let mut is_full = false;
+    for (index, hint @ (key, does)) in hints.iter().enumerate() {
+        let is_last = index + 1 == hints.len();
+        let after = if is_last || index == 0 { 0 } else { 3 + last };
+        is_full |= used + room(hint) + after > width;
+        if is_full && !(is_last && used + last <= width) {
+            continue;
         }
-        used += 3;
+        used += room(hint) + 3;
         spans.push(Span::styled(*key, theme.accent()));
         spans.push(Span::styled(format!(" {does}   "), theme.muted()));
     }

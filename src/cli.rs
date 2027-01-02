@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use clap_complete::engine::{ArgValueCandidates, CompletionCandidate};
 
 use crate::paths::Paths;
@@ -230,8 +230,22 @@ pub struct TellArgs {
 /// Flags of `couplet schedule`.
 #[derive(Debug, Args)]
 pub struct ScheduleArgs {
-    /// The time, such as 08:30, or off. Without one, it says what is set.
+    /// The time, such as 08:30, or off. Without one, it says what is set and what it found.
     pub at: Option<String>,
+    /// Which days. Without this, every day.
+    pub days: Option<Days>,
+}
+
+/// The days of `couplet schedule`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub enum Days {
+    /// Every day.
+    #[default]
+    #[value(name = "every-day")]
+    Every,
+    /// Monday to Friday.
+    #[value(alias = "mon-fri")]
+    Weekdays,
 }
 
 /// Flags of `couplet recap`.

@@ -49,6 +49,8 @@ pub enum Trigger {
     Item(i64),
     /// The timer or the doorbell.
     Automatic,
+    /// `couplet morning`. It looks as far as one that the person starts.
+    Morning,
 }
 
 /// What a check did to the inbox.
@@ -119,6 +121,7 @@ pub fn check(
         },
         Trigger::Person => "Check".into(),
         Trigger::Automatic => "Automatic check".into(),
+        Trigger::Morning => "Morning check".into(),
     };
     let mut recorder = Recorder::start(&workspace.store, &title);
     let result = look(workspace, trigger, &now, cancel, &mut |doing| {
@@ -133,8 +136,11 @@ pub fn check(
         at: now.timestamp(),
         // One item that was read again, or a check that was stopped, says nothing about
         // how fresh the inbox is.
-        is_whole: !matches!(trigger, Trigger::Item(_)) && !matches!(result, Err(Error::Cancelled)),
-        automatic: trigger == Trigger::Automatic,
+        // Without an app there is nothing to read, and that is over once one is on.
+        is_whole: !matches!(trigger, Trigger::Item(_))
+            && !matches!(result, Err(Error::Cancelled))
+            && !workspace.connectors.is_empty(),
+        automatic: matches!(trigger, Trigger::Automatic | Trigger::Morning),
         seconds: started.elapsed().as_secs_f64(),
         cost_usd: match &result {
             Ok((_, cost_usd)) => *cost_usd,
@@ -239,7 +245,9 @@ fn to_recheck(
 ) -> Result<Vec<Item>> {
     let (limit, fresh) = match trigger {
         Trigger::Automatic => (RECHECK_ALONE, FRESH_ALONE),
-        Trigger::Person | Trigger::Item(_) => (RECHECK_FOR_PERSON, FRESH_FOR_PERSON),
+        Trigger::Person | Trigger::Morning | Trigger::Item(_) => {
+            (RECHECK_FOR_PERSON, FRESH_FOR_PERSON)
+        }
     };
     let is_broken = |item: &Item| {
         report.health.iter().any(|source| source.source == item.source && source.problem.is_some())
@@ -279,7 +287,7 @@ fn read(
 ) -> Result<CheckOutcome> {
     let focus = match trigger {
         Trigger::Item(id) => workspace.store.item(id)?,
-        Trigger::Person | Trigger::Automatic => None,
+        Trigger::Person | Trigger::Automatic | Trigger::Morning => None,
     };
     let records = workspace.store.sources()?;
     let first_look =

@@ -187,6 +187,13 @@ pub struct CheckRecord {
     pub error: Option<String>,
 }
 
+impl CheckRecord {
+    /// Whether the inbox may be out of date because of it.
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+}
+
 /// What Claude read and wrote, counted in tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Tokens {

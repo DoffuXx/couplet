@@ -6,7 +6,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::app::{App, Tab};
-use super::dialog::{Confirm, Dialog, Menu, Purpose};
+use super::dialog::{Dialog, Menu, Purpose};
 use super::keys::ItemAction;
 use super::rows;
 use super::undo::Undo;
@@ -25,6 +25,33 @@ const MAX_NAME_CHARS: usize = 20;
 pub struct TabsDialog {
     /// The marked row: the inbox, each tab, and a new one.
     pub choice: usize,
+    /// The marked row of what can be done to that tab, when its menu is open.
+    pub change: Option<usize>,
+}
+
+/// What can be done to a tab. It is a menu of its own, so that every letter in the dialog can
+/// start the name of a new tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabChange {
+    Rename,
+    Fill,
+    Left,
+    Right,
+    Remove,
+}
+
+impl TabChange {
+    pub const ALL: [Self; 5] = [Self::Rename, Self::Fill, Self::Left, Self::Right, Self::Remove];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rename => "Rename it",
+            Self::Fill => "Put tasks in by their words, now and later",
+            Self::Left => "Move it to the left",
+            Self::Right => "Move it to the right",
+            Self::Remove => "Remove it. Its tasks go back to the inbox",
+        }
+    }
 }
 
 impl App {
@@ -78,7 +105,7 @@ impl App {
         }
         self.own_tabs.iter_mut().for_each(|tab| tab.items.retain(|it| *it != id));
         // Those of before would bring it back.
-        self.undo.retain(|step| !matches!(step, Undo::Tabs(_)));
+        self.keep_steps(|step| !matches!(step, Undo::Tabs(_)));
         self.save_tabs()
     }
 
@@ -103,7 +130,7 @@ impl App {
             _ if self.own_tabs.is_empty() => 1,
             _ => self.last_tab.map_or(1, |index| (index + 1).min(self.own_tabs.len())),
         };
-        self.dialog = Some(Dialog::Tabs(TabsDialog { choice }));
+        self.dialog = Some(Dialog::Tabs(TabsDialog { choice, change: None }));
     }
 
     pub(super) fn handle_tabs(&mut self, mut dialog: TabsDialog, key: KeyEvent) -> Result<()> {
@@ -111,29 +138,14 @@ impl App {
         // Another window can have removed a tab since.
         dialog.choice = dialog.choice.min(new);
         let own = dialog.choice.checked_sub(1).filter(|index| *index < self.own_tabs.len());
+        if let (Some(index), Some(marked)) = (own, dialog.change) {
+            return self.handle_tab_change(index, marked, key);
+        }
+        dialog.change = None;
         match key.code {
-            KeyCode::Char('n') if dialog.choice < new => return self.ask_new_tab(""),
-            KeyCode::Char('e') if let Some(index) = own => {
-                let name = self.own_tabs[index].name.clone();
-                self.ask(Purpose::RenameTab(index), &name);
-                return Ok(());
-            }
-            KeyCode::Char('d') if let Some(index) = own => {
-                let name = self.own_tabs[index].name.clone();
-                self.dialog = Some(Dialog::Confirm(Confirm::RemoveTab(index, name)));
-                return Ok(());
-            }
-            KeyCode::Char('w') if let Some(index) = own => {
-                let words = self.own_tabs[index].words.join(", ");
-                self.ask(Purpose::TabWords(index), &words);
-                return Ok(());
-            }
+            KeyCode::Right if own.is_some() => dialog.change = Some(0),
             KeyCode::Char(side @ ('<' | '>')) if let Some(index) = own => {
-                let to = if side == '<' { index.checked_sub(1) } else { Some(index + 1) };
-                if let Some(to) = to.filter(|to| *to < self.own_tabs.len()) {
-                    self.change_tabs(|tabs| tabs.swap(index, to))?;
-                    dialog.choice = to + 1;
-                }
+                dialog.choice = self.shift_tab(index, side == '<')? + 1;
             }
             _ => match Menu::read(key, dialog.choice, new + 1) {
                 Some(Menu::Take(choice)) if choice == new => return self.ask_new_tab(""),
@@ -152,6 +164,48 @@ impl App {
         Ok(())
     }
 
+    /// The menu of one tab.
+    fn handle_tab_change(&mut self, index: usize, marked: usize, key: KeyEvent) -> Result<()> {
+        let mut dialog = TabsDialog { choice: index + 1, change: Some(marked) };
+        match Menu::read(key, marked, TabChange::ALL.len()) {
+            Some(Menu::Mark(marked)) => dialog.change = Some(marked),
+            Some(Menu::Take(choice)) => {
+                let tab = &self.own_tabs[index];
+                match TabChange::ALL[choice] {
+                    TabChange::Rename => {
+                        let name = tab.name.clone();
+                        self.ask(Purpose::RenameTab(index), &name);
+                        return Ok(());
+                    }
+                    TabChange::Fill => {
+                        let words = tab.words.join(", ");
+                        self.ask(Purpose::TabWords(index), &words);
+                        return Ok(());
+                    }
+                    TabChange::Remove => return self.remove_tab(index),
+                    side => {
+                        let to = self.shift_tab(index, side == TabChange::Left)?;
+                        dialog = TabsDialog { choice: to + 1, change: Some(choice) };
+                    }
+                }
+            }
+            None if key.code == KeyCode::Left => dialog.change = None,
+            None => {}
+        }
+        self.dialog = Some(Dialog::Tabs(dialog));
+        Ok(())
+    }
+
+    /// Moves a tab one place, and says where it is then.
+    fn shift_tab(&mut self, index: usize, is_left: bool) -> Result<usize> {
+        let to = index.saturating_add_signed(if is_left { -1 } else { 1 });
+        if to == index || to >= self.own_tabs.len() {
+            return Ok(index);
+        }
+        self.change_tabs(|tabs| tabs.swap(index, to))?;
+        Ok(to)
+    }
+
     /// Asks for the name of a new tab, of which the first letter may be typed already.
     fn ask_new_tab(&mut self, start: &str) -> Result<()> {
         if self.own_tabs.len() >= MOST {
@@ -162,11 +216,8 @@ impl App {
     }
 
     /// Removes a tab, and its items go back to the inbox.
-    pub(super) fn remove_tab(&mut self, index: usize, name: &str) -> Result<()> {
-        // Another window can have moved it since the question.
-        if self.own_tabs.get(index).is_none_or(|tab| tab.name != name) {
-            return Ok(());
-        }
+    fn remove_tab(&mut self, index: usize) -> Result<()> {
+        let name = self.own_tabs[index].name.clone();
         self.change_tabs(|tabs| drop(tabs.remove(index)))?;
         self.say(format!("{name} is gone. Its tasks are in the inbox. u undoes it"));
         Ok(())

@@ -30,6 +30,8 @@ pub struct Ask {
 /// The brief.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Morning {
+    /// Why it can be out of date. Empty when the last check worked.
+    pub warning: String,
     /// How the day looks, in one line.
     pub title: String,
     /// What needs the person, the most pressing first.
@@ -100,6 +102,7 @@ pub fn morning(items: &[Item], now: &ZonedDateTime) -> Morning {
         ("You wait longest for", some_of(waiting)),
     ];
     Morning {
+        warning: String::new(),
         title,
         asks: asks
             .into_iter()

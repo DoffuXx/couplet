@@ -85,15 +85,22 @@ fn status(app: &App, width: usize) -> Option<Line<'static>> {
             Span::styled(" shows it", theme.text()),
         ]));
     }
+    if let Some(error) = app.last_check.as_ref().and_then(|check| check.error.as_ref()) {
+        return Some(problem(app, &format!("The last check failed: {error}"), width));
+    }
     // An app that is off keeps its last problem, and nobody has to hear about it.
     let is_on = |name: &str| app.workspace.connectors.iter().any(|app| app.name == name);
     let mut sources = app.sources.iter().filter(|source| is_on(&source.name));
-    let problem = sources.find_map(|source| source.problem.as_ref())?;
-    Some(Line::from(vec![
-        Span::styled(" ! ", theme.warn()),
-        Span::styled(clip(problem, width.saturating_sub(12)), theme.muted()),
-        Span::styled("  i", theme.accent()),
-    ]))
+    Some(problem(app, sources.find_map(|source| source.problem.as_ref())?, width))
+}
+
+/// What is wrong with the last check. `i` has the rest.
+fn problem(app: &App, text: &str, width: usize) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(" ! ", app.theme.warn()),
+        Span::styled(clip(text, width.saturating_sub(12)), app.theme.muted()),
+        Span::styled("  i", app.theme.accent()),
+    ])
 }
 
 /// The few keys that fit the selected item, most useful first. `?` has the rest.

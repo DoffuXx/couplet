@@ -6,6 +6,7 @@ use std::time::Instant;
 use super::app::{App, Asked};
 use super::dialog::{Confirm, Dialog, Page, Purpose};
 use super::line_editor::LineEditor;
+use super::screen;
 use super::undo::Undo;
 use crate::claude::{Answer, keep_style, own_messages};
 use crate::engine::items_of_now;
@@ -21,7 +22,11 @@ impl App {
         if text::has_secret(question) {
             return Err(Error::other("That looks like a password, so Claude was not asked"));
         }
-        let before = self.asked.take().and_then(|asked| Some((asked.question, asked.answer?)));
+        // A new question goes to the end, wherever in the earlier ones the person was.
+        let before = self.asked.as_ref();
+        let before = before.and_then(|it| Some((it.question.clone(), it.answer.clone()?)));
+        self.asked_before.extend(self.asked.take().filter(|asked| asked.answer.is_some()));
+        self.asked_before.extend(self.asked_after.drain(..).rev());
         let items = items_of_now(&self.workspace)?;
         let (question, at) = (question.to_owned(), Instant::now());
         self.jobs.ask(&self.workspace, items, question.clone(), at, before)?;
@@ -35,6 +40,28 @@ impl App {
     pub(super) fn answer_item(&self, number: &str) -> Option<i64> {
         let place = number.trim().parse::<usize>().ok()?.checked_sub(1)?;
         self.asked.as_ref()?.items.get(place).copied()
+    }
+
+    /// Shows the question before the one that is shown, or after it.
+    pub(super) fn turn_answers(&mut self, is_back: bool) {
+        let is_waiting = self.asked.as_ref().is_some_and(|asked| asked.answer.is_none());
+        let (from, to) = if is_back {
+            (&mut self.asked_before, &mut self.asked_after)
+        } else {
+            (&mut self.asked_after, &mut self.asked_before)
+        };
+        if !is_waiting && let Some(asked) = from.pop() {
+            to.extend(self.asked.replace(asked));
+        }
+    }
+
+    /// Copies the answer that is shown.
+    pub(super) fn copy_answer(&mut self) -> Result<()> {
+        if let Some(answer) = self.asked.as_ref().and_then(|asked| asked.answer.as_ref()) {
+            screen::copy(answer)?;
+            self.say("Copied the answer");
+        }
+        Ok(())
     }
 
     /// Stops the question that Claude is answering, and gives it back.

@@ -2,6 +2,7 @@
 //! they look.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::{Timestamp, ZonedDateTime};
@@ -77,8 +78,6 @@ pub enum Confirm {
     OpenAgain(usize),
     /// Delete an item, with its number and its name, and everything about it.
     Forget(i64, String),
-    /// Remove a tab of one's own, by its place and its name.
-    RemoveTab(usize, String),
 }
 
 /// The commands to choose from.
@@ -117,11 +116,18 @@ pub enum Page {
     Privacy,
     /// What Claude gets about the selected item.
     Prompt,
+    /// What was said at the bottom.
+    Said,
 }
 
 impl Page {
     /// Scrolls to the end of a page, and stays there when it gets longer.
     pub const END: u16 = u16::MAX;
+
+    /// The line that it opens at. A log opens at its newest one.
+    pub fn start(self) -> u16 {
+        if matches!(self, Self::Activity | Self::Sent | Self::Said) { Self::END } else { 0 }
+    }
 }
 
 /// When items come back.
@@ -153,6 +159,8 @@ pub struct SendDialog {
     pub address: String,
     /// The exact call.
     pub reply: OutgoingReply,
+    /// When these words came to the screen.
+    pub opened: Instant,
     /// What changed while the dialog was open. It stays until the next key.
     pub alert: Option<&'static str>,
     /// What the person should know first.

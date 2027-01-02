@@ -1,6 +1,6 @@
 //! The state of the terminal UI, and what each event does to it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use super::jobs::{JobReport, Jobs};
 use super::keys::{Action, Keymap};
 use super::line_editor::LineEditor;
 use super::rows::{Row, View};
+use super::screen;
 use super::theme::{Theme, is_terminal_light};
 use super::undo::Undo;
 use crate::claude::{Cancel, Doing, ListedSession, Prompt, Skill};
@@ -23,17 +24,17 @@ use crate::clock;
 use crate::commands::{UsageReport, this_month};
 use crate::config::{IconSet, Look};
 use crate::connector::{Accent, Connector};
-use crate::engine::{CheckReport, Engine, News, Trigger, items_of_now};
+use crate::engine::{CheckReport, Engine, News, Trigger, brief_of_now};
 use crate::error::{Error, Result};
-use crate::inbox::{
-    Activity, CheckRecord, Item, Kind, Morning, OwnTab, SourceRecord, Usage, morning,
-};
+use crate::inbox::{Activity, CheckRecord, Item, Kind, Morning, OwnTab, SourceRecord, Usage};
 use crate::session::PaneOptions;
 use crate::text;
 use crate::workspace::Workspace;
 
 /// How long an item has to be on the screen before it counts as read.
 const READ_AFTER: Duration = Duration::from_millis(1500);
+/// Messages that can still be read after they left the bottom line.
+const MAX_SAID: usize = 50;
 /// Without a key for this long, nobody may be looking.
 const AWAY_AFTER: Duration = Duration::from_mins(1);
 /// Without a key for this long, the person comes back and wants to know what is new.
@@ -136,6 +137,14 @@ pub struct Asked {
     pub is_new: bool,
 }
 
+/// A message that was at the bottom.
+#[derive(Debug)]
+pub struct Said {
+    pub at: Timestamp,
+    pub text: String,
+    pub is_problem: bool,
+}
+
 /// Something that needs the whole terminal, so the main loop has to do it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -153,6 +162,10 @@ pub enum Request {
     EditPrompt(Prompt),
     /// Show every prompt in full.
     Prompts,
+    /// Go to the shell, until `fg`.
+    Suspend,
+    /// Draw everything again, after another program wrote over it.
+    Redraw,
 }
 
 /// A place in the details.
@@ -310,6 +323,15 @@ pub struct App {
     pub(super) request: Option<Request>,
     pub(super) closing: Closing,
     pub(super) undo: Vec<Undo>,
+    /// What was undone, for doing it again.
+    pub(super) redo: Vec<Undo>,
+    /// Items to read again once the check that runs is done.
+    pub(super) check_next: VecDeque<i64>,
+    /// What was said at the bottom, oldest first. A line there is gone after some seconds.
+    pub(super) said: VecDeque<Said>,
+    /// Earlier questions with their answers, before and after the one that is shown.
+    pub(super) asked_before: Vec<Asked>,
+    pub(super) asked_after: Vec<Asked>,
     /// The colours of people and topics.
     pub(super) colors: Colors,
     /// The item whose session the key for the next one went to.
@@ -325,6 +347,8 @@ pub struct App {
     /// Until when a key for the selected item only says which one that is. The selection moved
     /// without the person, or a moment ago.
     pub(super) guard_until: Option<Instant>,
+    /// When a key last put the selected item away. The next one is under the cursor by then.
+    pub(super) put_away_at: Option<Instant>,
     /// When `g` was pressed, the first half of `gg`, `gt` and `gT`.
     pressed_g: Option<Instant>,
     /// How many undo steps there were when Claude started to write a reply.
@@ -407,6 +431,11 @@ impl App {
             request: None,
             closing: Closing::No,
             undo: Vec::new(),
+            redo: Vec::new(),
+            check_next: VecDeque::new(),
+            said: VecDeque::new(),
+            asked_before: Vec::new(),
+            asked_after: Vec::new(),
             colors: Colors::default(),
             last_visit: None,
             jobs: Jobs::new(reports),
@@ -416,6 +445,7 @@ impl App {
             shown_since: Instant::now(),
             last_key: Instant::now(),
             guard_until: None,
+            put_away_at: None,
             pressed_g: None,
             undo_at: BTreeMap::new(),
             asked_to_quit: None,
@@ -459,7 +489,7 @@ impl App {
 
     fn show_brief(&mut self) -> Result<()> {
         // A reminder can be due before the engine has looked.
-        self.brief = morning(&items_of_now(&self.workspace)?, &self.now);
+        self.brief = brief_of_now(&self.workspace, &self.now)?;
         self.dialog = Some(Dialog::Page { page: Page::Brief, scroll: 0 });
         Ok(())
     }
@@ -741,7 +771,9 @@ impl App {
                 };
             }
             Action::Back => self.back(),
-            Action::Show(Tab::Own(index)) if index >= self.own_tabs.len() => self.open_tabs(),
+            Action::Show(Tab::Own(index)) if index >= self.own_tabs.len() => {
+                self.say(format!("There is no tab {} yet. F makes one", index + 6));
+            }
             Action::Show(tab) => self.show(tab),
             Action::NextTab => self.show(cycle(&self.tabs(), self.tab, 1)),
             Action::PreviousTab => self.show(cycle(&self.tabs(), self.tab, -1)),
@@ -756,7 +788,9 @@ impl App {
                 self.is_typing_search = true;
                 self.side = Side::List;
             }
-            Action::Help => self.dialog = Some(Dialog::Page { page: Page::Help, scroll: 0 }),
+            Action::Read(page) => {
+                self.dialog = Some(Dialog::Page { page, scroll: page.start() });
+            }
             Action::Commands => {
                 self.dialog = Some(Dialog::Commands(CommandsDialog::default()));
             }
@@ -787,15 +821,6 @@ impl App {
                     "Sorted by urgency"
                 });
             }
-            Action::Sources => {
-                self.dialog = Some(Dialog::Page { page: Page::Sources, scroll: 0 });
-            }
-            Action::ChangeLog => {
-                self.dialog = Some(Dialog::Page { page: Page::ChangeLog, scroll: 0 });
-            }
-            Action::Activity => {
-                self.dialog = Some(Dialog::Page { page: Page::Activity, scroll: Page::END });
-            }
             Action::Ask => {
                 if let Some(asked) = &mut self.asked {
                     asked.is_new = false;
@@ -807,11 +832,6 @@ impl App {
             Action::Remember => self.ask(Purpose::Remember, ""),
             Action::Usage => return self.open_usage(),
             Action::Recap => return self.open_recap(this_month()),
-            Action::Standup => self.dialog = Some(Dialog::Page { page: Page::Standup, scroll: 0 }),
-            Action::Sent => {
-                self.dialog = Some(Dialog::Page { page: Page::Sent, scroll: Page::END });
-            }
-            Action::Privacy => self.dialog = Some(Dialog::Page { page: Page::Privacy, scroll: 0 }),
             Action::Settings => self.open_settings(),
             Action::Apps => self.open_apps(0),
             Action::Prompts => self.request = Some(Request::Prompts),
@@ -819,6 +839,9 @@ impl App {
             Action::Check => return self.check(Trigger::Person),
             Action::AddNote => self.ask(Purpose::Note, ""),
             Action::Undo => return self.take_back(),
+            Action::Redo => return self.do_again(),
+            Action::Suspend => self.request = Some(Request::Suspend),
+            Action::Redraw => self.request = Some(Request::Redraw),
             Action::Item(action) => return self.act_on_item(action),
         }
         Ok(())
@@ -838,18 +861,39 @@ impl App {
                 self.show_progress(&doing);
                 Ok(())
             }
-            News::CheckFinished(result) => self.finish_check(result),
+            News::CheckFinished(result) => {
+                let is_for_me = result.as_ref().is_ok_and(|it| !it.needs_you.is_empty());
+                let rung = if is_for_me { self.ring() } else { Ok(()) };
+                self.finish_check(result).and(rung)
+            }
             News::Woke(items) => {
                 match items.as_slice() {
                     [item] => self.say(format!("{}: {}", item.name(), item.note)),
                     many => self.say(format!("{} items are back", many.len())),
                 }
-                self.reload()
+                self.ring().and(self.reload())
             }
             News::Problem(error) => Err(error),
         };
         self.guard_selection(before.as_ref());
         self.report_problem(result);
+    }
+
+    /// Over SSH, a notification would show on the other computer, and only a bell arrives here.
+    fn ring(&self) -> Result<()> {
+        let is_far = std::env::var_os("SSH_CONNECTION").is_some();
+        if is_far && self.workspace.config.notify { screen::ring() } else { Ok(()) }
+    }
+
+    /// The title of the window: how much needs the person, also while another one is in front.
+    pub fn window_title(&self) -> String {
+        let name = self.workspace.paths.profile.as_ref();
+        let name = name.map_or_else(|| "couplet".into(), |name| format!("couplet {name}"));
+        match self.items.iter().filter(|item| item.needs_action()).count() {
+            0 => name,
+            1 => format!("{name} · 1 needs you"),
+            count => format!("{name} · {count} need you"),
+        }
     }
 
     /// Handles the report of a job.
@@ -925,13 +969,23 @@ impl App {
         let report = match result {
             // New settings stopped it, and the engine starts it again when it is due.
             Err(Error::Cancelled) if !was_shown => return Ok(()),
-            result => result?,
+            Ok(report) => report,
+            Err(error) => {
+                // Whoever stops a check wants quiet, and after a failure the next one fails too.
+                self.check_next.clear();
+                return Err(error);
+            }
         };
         match report.problem() {
             Some(problem) => self.toast(format!("{}. {problem}", report.summary()), true),
             None => self.say(report.summary()),
         }
-        Ok(())
+        self.check_what_waits()
+    }
+
+    /// Reads the next item that somebody wanted to have read again during the check.
+    fn check_what_waits(&mut self) -> Result<()> {
+        self.check_next.pop_front().map_or(Ok(()), |id| self.check(Trigger::Item(id)))
     }
 
     /// Stops the check that is running, whoever started it.
@@ -982,11 +1036,12 @@ impl App {
 
     pub(super) fn toast(&mut self, text: impl Into<String>, is_problem: bool) {
         let stay = if is_problem { PROBLEM_FOR } else { TOAST_FOR };
-        self.toast = Some(Toast {
-            text: text::single_line(&text.into()),
-            is_problem,
-            until: Instant::now() + stay,
-        });
+        let text = text::single_line(&text.into());
+        self.said.push_back(Said { at: Timestamp::now(), text: text.clone(), is_problem });
+        if self.said.len() > MAX_SAID {
+            self.said.pop_front();
+        }
+        self.toast = Some(Toast { text, is_problem, until: Instant::now() + stay });
     }
 
     pub(super) fn report_problem(&mut self, result: Result<()>) {

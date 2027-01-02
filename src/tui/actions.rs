@@ -27,6 +27,8 @@ use crate::text;
 
 /// From more items than this, finishing asks first. It is what fits on a screen.
 const MANY: usize = 20;
+/// Two presses of `d` within this time are one. Tests press faster than people.
+const DOUBLE_PRESS: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 250 });
 /// Longest title of a note. A longer one is kept whole below its title.
 const MAX_TITLE_CHARS: usize = 300;
 
@@ -43,6 +45,35 @@ pub(super) struct HandOver {
 }
 
 impl App {
+    /// Whether the key may be meant for another item than this one. Says so, if it is.
+    fn is_unsure(&mut self, item: &Item, action: ItemAction) -> bool {
+        // `dd` is one thing in Vim, and a key that is held down is one press. The second item
+        // would be gone before anybody saw its name.
+        if action == ItemAction::Finish
+            && self.put_away_at.is_some_and(|at| at.elapsed() < DOUBLE_PRESS)
+        {
+            self.put_away_at = Some(Instant::now());
+            return true;
+        }
+        let is_moved = self.guard_until.take().is_some_and(|until| Instant::now() < until);
+        if is_moved && self.marked.is_empty() {
+            let say = format!("This is {} now. Press it again if you mean it", item.short_name());
+            // Whoever types a sentence next would run its letters as commands. A box takes them.
+            let key = match action {
+                ItemAction::Wish => "w",
+                ItemAction::HandOver => "M",
+                ItemAction::Tell => "T",
+                _ => {
+                    self.say(say);
+                    return true;
+                }
+            };
+            self.dialog = Some(Dialog::Notice { text: say, keys: key });
+            return true;
+        }
+        false
+    }
+
     /// Does what a key stands for, to the selected item.
     pub(super) fn act_on_item(&mut self, action: ItemAction) -> Result<()> {
         if self.other().is_some() {
@@ -56,20 +87,7 @@ impl App {
         let Some(item) = self.item().cloned() else {
             return Ok(());
         };
-        let is_moved = self.guard_until.take().is_some_and(|until| Instant::now() < until);
-        if is_moved && self.marked.is_empty() {
-            let say = format!("This is {} now. Press it again if you mean it", item.short_name());
-            // Whoever types a sentence next would run its letters as commands. A box takes them.
-            let key = match action {
-                ItemAction::Wish => "w",
-                ItemAction::HandOver => "M",
-                ItemAction::Tell => "T",
-                _ => {
-                    self.say(say);
-                    return Ok(());
-                }
-            };
-            self.dialog = Some(Dialog::Notice { text: say, keys: key });
+        if self.is_unsure(&item, action) {
             return Ok(());
         }
         if !self.marked.is_empty() && !is_for_many(action) {
@@ -153,8 +171,12 @@ impl App {
     /// Starts a check, or stops the one that runs.
     pub(super) fn check(&mut self, trigger: Trigger) -> Result<()> {
         if self.check.is_some() {
-            if matches!(trigger, Trigger::Item(_)) {
-                self.say("A check is running. Press R again when it is done");
+            if let Trigger::Item(id) = trigger {
+                let name = self.item_by_id(id).map(Item::short_name).unwrap_or_default();
+                if !self.check_next.contains(&id) {
+                    self.check_next.push_back(id);
+                }
+                self.say(format!("A check is running. {name} is read again right after it"));
             } else {
                 self.cancel_check();
             }
@@ -468,27 +490,10 @@ impl App {
             let changed =
                 self.workspace.store.change_and_log(item.id, log.as_slice(), |item| edit(item))?;
             let Some(changed) = changed else { continue };
-            steps_back.push(Before {
-                item_id: item.id,
-                state: item.state,
-                note: item.note,
-                steps: item.triage.steps,
-                waits_on: item.waits_on,
-                follow_up_at: item.follow_up_at,
-                is_muted: item.is_muted,
-                urgency: item.triage.urgency,
-                own_urgency: item.own_urgency,
-                needs_me: item.needs_me,
-                topic: item.triage.topic,
-                after: (
-                    changed.state,
-                    changed.triage.steps,
-                    changed.own_urgency,
-                    changed.triage.topic,
-                    changed.note,
-                ),
-                logged: log,
-            });
+            let mut before = Before::of(&item);
+            before.came_to(&changed);
+            (before.logged, before.is_logged) = (log, true);
+            steps_back.push(before);
         }
         match (say, steps_back.len()) {
             _ if has_news.is_some() => {
@@ -504,7 +509,11 @@ impl App {
             (Some(say), count) => self.say(format!("{say}, {count} items. Press u to undo")),
         }
         self.remember(Undo::Items(steps_back));
+        let before = self.selected.clone();
         self.reload()?;
+        if self.selected != before {
+            self.put_away_at = Some(Instant::now());
+        }
         self.go_on_in_search(place);
         Ok(())
     }
