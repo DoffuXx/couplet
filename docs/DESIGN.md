@@ -281,11 +281,13 @@ Left out:
   the files of Claude Code when somebody looks, because their turns don't pass through Couplet.
 - **The recap** is made from what the log already had. Nothing is summed up ahead of time, so a better recap also works for
   the months before.
-- **Markdown files** only grow, and Couplet never reads them. With two places to read from, one of them would be wrong.
+- **Markdown files** only grow, and Couplet takes no facts from them. With two places to read from, one of them would be
+  wrong. The folder can hold notes of the person, so a file is only touched when the mark at its top says whose it is.
+  A name is no proof. What was written last is remembered as a hash, which tells whether the person wrote into it since.
 - **The morning check** uses the timer of the system. A program of our own that waits all night is one more thing that can
   stop.
 - **The morning brief** comes from the database alone, so it costs nothing and is there at once. Five items have a
-  number, because a longer list is the inbox again. What looks like a scam is not in it.
+  number, because a longer list is the inbox again. What looks like a scam gets no number, only a line that says so.
 - **Quick answers** come with the check that reads the conversation, so they cost no run of their own. They go through the
   same question as every other reply.
 - **A question about the inbox** goes to Claude with a short form of every item, and without any tool. So an answer can
@@ -295,7 +297,12 @@ Left out:
 - **`:mute`** keeps the item up to date and only takes its voice. `:forget` can't do that, because the next check would find
   the item again and could not know it.
 - **`couplet demo`**: the whole app with a made-up team, without an account.
-- **Undo** for what you did to an item: done, later, waiting, a tick, a new draft, a note. A sent reply stays sent.
+- **Undo** for what you did to an item: done, later, waiting, a tick, a new draft, a note. A sent reply stays sent. Each step
+  back is also a step forward, so `Ctrl+r` needs no code of its own for what it does again.
+- **A short wait before Enter sends.** Whoever presses it twice has not read the question. The same goes for `dd`.
+- **From other tools**: redo and questions that stay around come from OpenCode, a request that waits for the one that
+  runs, the title of the window and the list of messages from Codex, and `Ctrl+z` and the keys of a shell in every text
+  field from Claude Code.
 - **`couplet tidy`** removes old worktrees, and leaves everything alone that could hold work.
 
 ## What was left out, and why
