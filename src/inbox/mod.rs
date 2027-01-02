@@ -17,7 +17,7 @@ pub use item::{
     Draft, DraftOrigin, Item, Kind, Message, Person, PullRequest, PullState, Session,
     SessionStatus, State, Step, Triage, Urgency,
 };
-pub use journal::Journal;
+pub use journal::{ItemFile, Journal};
 pub use merge::{Change, SENT_FROM_HERE};
 pub use morning::{Morning, morning};
 pub use own_tab::{OwnTab, OwnTabs};

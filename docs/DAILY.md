@@ -117,7 +117,8 @@ The inbox sorts itself. For a release, a client or "after lunch", make a tab and
 | `couplet standup` | One bullet for each item with its status: what is done, next and waiting. `--days 0` is only today, `--links` makes each title a link |
 | `couplet next` | Goes to the next session that waits for you, also to one that was prepared with `b` |
 | `couplet status` | Counts for a status line, such as `◆1 ●2 !2 5`: Claude asks, Claude is ready, urgent, and the rest that needs you |
-| `couplet forget WEB-142` | Deletes an item with its messages and log, after a question. Of replies that were posted, time and place stay |
+| `couplet forget WEB-142` | Deletes an item with its messages, its log and its Markdown file, after a question. `--all jonas` takes everything that has the word. Of replies that were posted, time and place stay |
+| `couplet export FOLDER` | Writes each task as a Markdown file, also what is finished |
 | `couplet prompt WEB-142` | What Claude gets about that item, the same as `P` |
 | `couplet done WEB-142` | The same as `d`, `couplet prepare WEB-142` as `b`, and `couplet tell WEB-142 "run the tests"` as `T` |
 | `couplet list --json` | Everything, for scripts |

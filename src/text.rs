@@ -213,6 +213,18 @@ pub fn initials(name: &str) -> String {
     format!("{:<2}", letters.to_uppercase())
 }
 
+/// FNV-1a. It tells two texts apart, and keeps no secret.
+pub fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// [`hash`] as a short word.
+pub fn fingerprint(text: &str) -> String {
+    format!("{:016x}", hash(text))
+}
+
 /// A short name that is safe as a branch, a folder and a tmux window name.
 ///
 /// tmux expands `#(…)` in names to shell commands, so only plain characters pass.

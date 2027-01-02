@@ -119,20 +119,9 @@ pub fn search(items: &[Item], words: &str) -> Vec<Row> {
         .enumerate()
         .filter_map(|(index, item)| {
             let name = format!("{} {}", item.reference, item.title).to_lowercase();
-            let triage = &item.triage;
-            let rest = format!(
-                "{} {} {} {} {}",
-                item.source, item.place, item.from, triage.topic, triage.why
-            )
-            .to_lowercase();
-            let in_messages = |word: &String| {
-                item.messages.iter().any(|message| message.text.to_lowercase().contains(word))
-            };
-            let is_match =
-                words.iter().all(|w| name.contains(w) || rest.contains(w) || in_messages(w));
             let in_name = words.iter().all(|word| name.contains(word));
             let is_away = item.state != State::Open;
-            is_match.then_some((is_away, !in_name, order(item, Tab::Inbox), index))
+            item.has_words(&words).then_some((is_away, !in_name, order(item, Tab::Inbox), index))
         })
         .collect();
     found.sort_unstable();

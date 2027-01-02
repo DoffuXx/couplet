@@ -131,7 +131,9 @@ pub enum Command {
     /// Remove the worktrees of finished items, after a question
     Tidy,
     /// Delete an item with its messages, replies and log, after a question
-    Forget(ItemArgs),
+    Forget(ForgetArgs),
+    /// Write every item into a folder as Markdown, also what is finished
+    Export(ExportArgs),
     /// Mark an item as done, the same as `d`
     Done(ItemArgs),
     /// Let Claude prepare an item in the background, the same as `b`
@@ -215,6 +217,27 @@ pub struct ItemArgs {
     /// The item: its name such as WEB-142, or words of its title.
     #[arg(required = true)]
     pub item: Vec<String>,
+}
+
+/// What `couplet forget` needs.
+#[derive(Debug, Args)]
+pub struct ForgetArgs {
+    /// The item: its name such as WEB-142, or words of its title.
+    #[arg(required = true)]
+    pub item: Vec<String>,
+    /// Every item that has these words anywhere, such as everything about one topic or person.
+    #[arg(long)]
+    pub all: bool,
+    /// Leave the Markdown files where they are.
+    #[arg(long)]
+    pub keep_files: bool,
+}
+
+/// What `couplet export` needs.
+#[derive(Debug, Args)]
+pub struct ExportArgs {
+    /// The folder. It is made when it is missing, and nothing in it is changed.
+    pub folder: PathBuf,
 }
 
 /// What `couplet tell` needs.

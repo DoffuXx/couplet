@@ -572,6 +572,10 @@ impl App {
     fn do_what_is_due(&mut self) -> Result<bool> {
         self.now = ZonedDateTime::now();
         let mut changed = false;
+        if let Some(problem) = self.workspace.store.take_file_problem() {
+            self.toast(problem, true);
+            changed = true;
+        }
         if self.toast.as_ref().is_some_and(|toast| toast.until <= Instant::now()) {
             self.toast = None;
             changed = true;

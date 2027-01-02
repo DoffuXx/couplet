@@ -40,7 +40,7 @@ pub use log::{log, receipt};
 pub use profile::profile;
 pub use recap::{recap, recap_text, this_month};
 pub use schedule::{run_morning, schedule, schedule_lines};
-pub use sessions::{done, forget, next, prepare, prompt, tell, tidy};
+pub use sessions::{done, export, forget, next, prepare, prompt, tell, tidy};
 pub use standup::{standup, standup_text};
 pub use usage::{
     DAYS as USAGE_DAYS, FILLS as USAGE_FILLS, PARTS as USAGE_PARTS, UsageLine, UsageReport, short,

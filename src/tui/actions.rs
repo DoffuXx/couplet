@@ -8,8 +8,8 @@ use jiff::Timestamp;
 use super::app::Side;
 use super::app::{App, Jump, Request, RunningCheck, Target, Work};
 use super::dialog::{
-    Confirm, Dialog, FolderDialog, Page, Purpose, SessionDialog, SessionField, SnoozeDialog,
-    TextDialog, Then,
+    Confirm, Dialog, FolderDialog, Forget, Page, Purpose, SessionDialog, SessionField,
+    SnoozeDialog, TextDialog, Then,
 };
 use super::keys::ItemAction;
 use super::line_editor::LineEditor;
@@ -21,7 +21,7 @@ use crate::clock::{self, Reminder};
 use crate::config::OpenIn;
 use crate::engine::Trigger;
 use crate::error::{Error, Result};
-use crate::inbox::{Item, Kind, LogKind, Message, Session, SessionStatus, State};
+use crate::inbox::{Item, Kind, LogKind, Message, SessionStatus, State};
 use crate::session::{self, LaunchOptions, Opened};
 use crate::text;
 
@@ -137,7 +137,7 @@ impl App {
             ItemAction::Wish => self.ask_wish(&item),
             ItemAction::CopyDraft => self.copy(item.draft.as_ref().map(|it| &*it.text), "reply")?,
             ItemAction::Finish => self.finish_chosen()?,
-            ItemAction::Forget => self.ask_forget(&item),
+            ItemAction::Forget => self.ask_forget(),
             ItemAction::Snooze => {
                 let is_snoozed = |item: &Item| matches!(item.state, State::Snoozed { .. });
                 let items = self.chosen();
@@ -545,13 +545,49 @@ impl App {
     }
 
     /// Asks before an item is deleted. An open session would only write it again.
-    fn ask_forget(&mut self, item: &Item) {
-        let is_open = |session: &Session| session.status != SessionStatus::Closed;
-        self.dialog = Some(if item.session.as_ref().is_some_and(is_open) {
-            Dialog::notice("Its session is still open. Close it first")
-        } else {
-            Dialog::Confirm(Confirm::Forget(item.id, item.short_name()))
-        });
+    fn ask_forget(&mut self) {
+        let is_open = |item: &&Item| {
+            item.session.as_ref().is_some_and(|it| it.status != SessionStatus::Closed)
+        };
+        let items = self.chosen();
+        if let Some(item) = items.iter().find(is_open) {
+            let text = format!("The session of {} is still open. Close it first", item.name());
+            self.dialog = Some(Dialog::notice(text));
+            return;
+        }
+        let (name, titles) = match items.as_slice() {
+            [item] => (item.short_name(), Vec::new()),
+            many => (
+                format!("these {}", many.len()),
+                many.iter().map(|item| format!("{} {}", item.reference, item.title)).collect(),
+            ),
+        };
+        let files = items.iter().flat_map(|item| self.workspace.store.files_of(item)).collect();
+        let items = items.iter().map(|item| item.id).collect();
+        self.dialog = Some(Dialog::Confirm(Confirm::Forget(Forget { items, name, titles, files })));
+    }
+
+    /// Deletes items for good, and everything of them that is still around in here.
+    pub(super) fn forget(&mut self, what: &Forget, with_files: bool) -> Result<()> {
+        self.marked.clear();
+        for id in &what.items {
+            let Some(item) = self.workspace.store.item(*id)? else { continue };
+            self.workspace.store.forget(&item, with_files)?;
+            self.keep_steps(|step| !step.is_about(item.id));
+            self.drop_from_tabs(item.id)?;
+            self.kept_words.remove(&Purpose::Wish(item.id));
+            self.kept_words.remove(&Purpose::Tell(item.id));
+        }
+        // A question, its answer or a message can hold words of any item.
+        (self.asked, self.asked_before, self.asked_after) = (None, Vec::new(), Vec::new());
+        self.said.clear();
+        self.kept_words.remove(&Purpose::Ask);
+        self.save_words(Purpose::Ask, "");
+        self.remember(Undo::Forgotten(what.name.clone()));
+        let kept =
+            if with_files || what.files.is_empty() { "" } else { ". Its files are still there" };
+        self.say(format!("Deleted {}{kept}", what.name));
+        self.reload()
     }
 
     pub(super) fn finish_chosen(&mut self) -> Result<()> {
@@ -887,11 +923,21 @@ impl App {
 /// Whether a key works on all marked items, or on none.
 fn is_for_many(action: ItemAction) -> bool {
     use ItemAction::{
-        Finish, HandOver, LessUrgent, Mark, MoreUrgent, Mute, Prepare, Snooze, Topic, Wait,
+        Finish, Forget, HandOver, LessUrgent, Mark, MoreUrgent, Mute, Prepare, Snooze, Topic, Wait,
     };
     matches!(
         action,
-        Finish | HandOver | LessUrgent | Mark | MoreUrgent | Mute | Prepare | Snooze | Topic | Wait
+        Finish
+            | Forget
+            | HandOver
+            | LessUrgent
+            | Mark
+            | MoreUrgent
+            | Mute
+            | Prepare
+            | Snooze
+            | Topic
+            | Wait
     )
 }
 

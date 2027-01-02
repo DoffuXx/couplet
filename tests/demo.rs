@@ -919,7 +919,7 @@ fn what_was_undone_can_be_done_again() {
     terminal.press(&["u"]);
     terminal.sees("Inbox 7");
     terminal.press(&["C-r"]);
-    terminal.sees("Done again: ");
+    terminal.sees("Redone: ");
     terminal.sees("Inbox 6");
     // And it is in the log only once.
     assert_eq!(run(&terminal.home(), &["standup"]).matches("Sticky header").count(), 1);
@@ -929,7 +929,7 @@ fn what_was_undone_can_be_done_again() {
     terminal.sees("Nothing to do again");
     terminal.press(&[":", "m", "e", "s", "s", "a", "g", "e", "s", "Enter"]);
     terminal.sees("What was said at the bottom");
-    terminal.sees("Done again: ");
+    terminal.sees("Redone: ");
 }
 
 #[test]
@@ -960,6 +960,43 @@ fn a_late_stop_starts_no_other_check() {
     terminal.sees("That check was done already");
     terminal.press(&["?"]);
     terminal.sees("A key with this sign uses your Claude limits. Usually about");
+}
+
+#[test]
+fn a_topic_is_forgotten_with_its_files_or_without() {
+    let Some(terminal) = Terminal::open(120, 40) else { return };
+    let home = terminal.home();
+    let folder = home.join("notes");
+    let settings = format!("markdown = '{}'\n{}", folder.display(), terminal.settings());
+    let settings = settings.replace("sam's", "sam\\u0027s").replace('\'', "\"");
+    fs::write(home.join("config.toml"), settings).expect("settings");
+    run(&home, &["add", "Call the printer"]);
+    let notes = || {
+        let files = fs::read_dir(&folder).expect("a folder").flatten();
+        files.map(|file| file.path()).collect::<Vec<_>>()
+    };
+    let [note] = &notes()[..] else { panic!("one file") };
+    let text = fs::read_to_string(note).expect("file") + "\nA thought of my own\n";
+    fs::write(note, text).expect("written");
+
+    terminal.press(&["/", "p", "r", "i", "n", "t", "e", "r", "Enter"]);
+    terminal.press(&[":", "f", "o", "r", "g", "e", "t", "Enter"]);
+    terminal.sees("This Markdown file goes too with what you wrote into it");
+    terminal.press(&["k"]);
+    terminal.sees("Its files are still there");
+    assert_eq!(notes().len(), 1);
+
+    terminal.press(&["/", "C-u", "c", "h", "e", "c", "k", "o", "u", "t", "Enter", "V"]);
+    terminal.press(&[":", "f", "o", "r", "g", "e", "t", "Enter"]);
+    terminal.sees("Delete these ");
+    terminal.press(&["y"]);
+    terminal.sees("Deleted these ");
+    assert!(!run(&home, &["list", "--json"]).contains("Which discount wins"));
+
+    let out = home.join("out");
+    let said = run(&home, &["export", &out.display().to_string()]);
+    assert!(said.contains("one Markdown file for each"), "{said}");
+    assert!(fs::read_dir(out).expect("a folder").count() > 5);
 }
 
 #[test]
@@ -1106,7 +1143,7 @@ fn tabs_of_ones_own_keep_their_order() {
     terminal.press(&["u"]);
     terminal.sees("Release 2");
     terminal.press(&["C-r"]);
-    terminal.sees("Done again. Your tabs");
+    terminal.sees("Redone. Your tabs");
     terminal.sees("Inbox 7");
 }
 

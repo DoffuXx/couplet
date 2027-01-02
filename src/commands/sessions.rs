@@ -8,6 +8,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 
 use crate::claude::{Prompt, brief, prompt_text};
+use crate::cli::ForgetArgs;
 use crate::config::OpenIn;
 use crate::error::{Error, Result};
 use crate::inbox::{Item, LogKind, Session, SessionStatus, State, find};
@@ -77,25 +78,65 @@ pub fn prompt(workspace: &Workspace, name: &str) -> Result<()> {
 }
 
 /// Deletes an item and everything that is written down about it, after a question.
-pub fn forget(workspace: &Workspace, name: &str) -> Result<()> {
+pub fn forget(workspace: &Workspace, args: &ForgetArgs) -> Result<()> {
+    let name = args.item.join(" ");
     let items = workspace.store.items()?;
-    let item = find(&items, name)?;
-    println!("{}", format!("{} {}", item.reference, item.title).trim());
-    println!("  {} messages, the reply, and what the log says about it", item.messages.len());
-    println!("  Of replies that were posted, only time and place stay");
-    if item.session.as_ref().is_some_and(|session| session.status != SessionStatus::Closed) {
-        return Err(Error::other("Its session is still open. Close it first"));
+    let chosen: Vec<_> = if args.all {
+        let words: Vec<_> = name.split_whitespace().map(str::to_lowercase).collect();
+        items.iter().filter(|item| item.has_words(&words)).collect()
+    } else {
+        vec![find(&items, &name)?]
+    };
+    let is_open = |item: &&&Item| {
+        item.session.as_ref().is_some_and(|session| session.status != SessionStatus::Closed)
+    };
+    if let Some(item) = chosen.iter().find(is_open) {
+        let text = format!("the session of {} is still open. Close it first", item.name());
+        return Err(Error::other(text));
     }
-    if item.session.is_some() {
-        println!("  Its Claude session stays in Claude Code. Delete it there");
+    let Some(first) = chosen.first() else {
+        return Err(Error::other(format!("nothing here has the words {name}")));
+    };
+    for item in &chosen {
+        println!("{}", format!("{} {}", item.reference, item.title).trim());
+        println!(
+            "  {} messages, the reply, and what was written down about it",
+            item.messages.len()
+        );
+        for file in workspace.store.files_of(item) {
+            let own = if file.has_own_words { ", with what you wrote into it" } else { "" };
+            let does = if args.keep_files { "It stays" } else { "It goes too" };
+            println!("  {}{own}. {does}", file.path.display());
+        }
+        if item.session.is_some() {
+            println!("  Its Claude session stays in Claude Code. Delete it there");
+        }
+        if item.state == State::Open && workspace.connector_of(item).is_some() {
+            println!("  It is still open here, so a check can bring it back");
+        }
     }
-    if item.state == State::Open && workspace.connector_of(item).is_some() {
-        println!("  It is still open here, so a check can bring it back");
-    }
-    if confirm("Delete it here for good?")? {
-        workspace.store.forget(item)?;
+    println!(
+        "\nOf replies that you sent, `couplet log --sent` keeps when and where, without words"
+    );
+    let question = match chosen.len() {
+        1 => format!("Delete {} here for good?", first.short_name()),
+        count => format!("Delete these {count} here for good?"),
+    };
+    if confirm(&question)? {
+        for item in &chosen {
+            workspace.store.forget(item, !args.keep_files)?;
+        }
         println!("✓ Deleted");
     }
+    Ok(())
+}
+
+/// Writes every item into a folder, for whoever wants to read it without Couplet.
+pub fn export(workspace: &Workspace, folder: &Path) -> Result<()> {
+    let count = workspace.store.export(folder.to_owned())?;
+    let items = if count == 1 { "1 item is" } else { &format!("{count} items are") };
+    println!("✓ {items} in {}, one Markdown file for each", folder.display());
+    println!("`couplet list --json` has the same for a program");
     Ok(())
 }
 

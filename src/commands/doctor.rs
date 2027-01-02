@@ -141,7 +141,7 @@ fn look(workspace: &Workspace) -> Diagnosis {
 fn markdown(config: &Config) -> Option<Diagnosis> {
     let folder = config.markdown_folder()?;
     let shown = folder.display().to_string();
-    Some(match Journal::new(folder).test() {
+    Some(match Journal::test(&folder) {
         Ok(()) => Diagnosis::Good(format!("Each task has a Markdown file in {shown}")),
         Err(error) => {
             Diagnosis::Broken(format!("No Markdown file can be written to {shown}: {error}"))

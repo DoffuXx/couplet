@@ -93,37 +93,44 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
             let workspace = Workspace::open(paths)?;
+            let Some(command) = command else {
+                tui::run(workspace, &start, cli.popup)?;
+                return Ok(ExitCode::SUCCESS);
+            };
             match command {
-                None => tui::run(workspace, &start, cli.popup)?,
-                Some(Command::Check) => commands::check(&workspace)?,
-                Some(Command::Schedule(args)) => commands::schedule(&workspace, &args)?,
-                Some(Command::Watch) => commands::watch(&workspace)?,
-                Some(Command::List(args)) => commands::list(&workspace, &args)?,
-                Some(Command::Add(args)) => commands::add(&workspace, args)?,
-                Some(Command::Status) => commands::status(&workspace)?,
-                Some(Command::Ask { question }) => commands::ask(&workspace, &question.join(" "))?,
-                Some(Command::Brief) => commands::brief(&workspace)?,
-                Some(Command::Morning) => commands::run_morning(&workspace)?,
-                Some(Command::Recap(args)) => commands::recap(&workspace, &args)?,
-                Some(Command::Usage(args)) => commands::usage(&workspace, &args)?,
-                Some(Command::Standup(args)) => commands::standup(&workspace, &args)?,
-                Some(Command::Log(args)) => commands::log(&workspace, &args)?,
-                Some(Command::Next) => commands::next(&workspace)?,
-                Some(Command::Tidy) => commands::tidy(&workspace)?,
-                Some(Command::Forget(args)) => commands::forget(&workspace, &args.item.join(" "))?,
-                Some(Command::Done(args)) => commands::done(&workspace, &args.item.join(" "))?,
-                Some(Command::Prepare(args)) => {
+                Command::Check => commands::check(&workspace)?,
+                Command::Schedule(args) => commands::schedule(&workspace, &args)?,
+                Command::Watch => commands::watch(&workspace)?,
+                Command::List(args) => commands::list(&workspace, &args)?,
+                Command::Add(args) => commands::add(&workspace, args)?,
+                Command::Status => commands::status(&workspace)?,
+                Command::Ask { question } => commands::ask(&workspace, &question.join(" "))?,
+                Command::Brief => commands::brief(&workspace)?,
+                Command::Morning => commands::run_morning(&workspace)?,
+                Command::Recap(args) => commands::recap(&workspace, &args)?,
+                Command::Usage(args) => commands::usage(&workspace, &args)?,
+                Command::Standup(args) => commands::standup(&workspace, &args)?,
+                Command::Log(args) => commands::log(&workspace, &args)?,
+                Command::Next => commands::next(&workspace)?,
+                Command::Tidy => commands::tidy(&workspace)?,
+                Command::Forget(args) => commands::forget(&workspace, &args)?,
+                Command::Export(args) => commands::export(&workspace, &args.folder)?,
+                Command::Done(args) => commands::done(&workspace, &args.item.join(" "))?,
+                Command::Prepare(args) => {
                     commands::prepare(&workspace, &args.item.join(" "))?;
                 }
-                Some(Command::App { name }) => commands::app(&workspace, &name.join(" "))?,
-                Some(Command::Prompt(args)) => {
+                Command::App { name } => commands::app(&workspace, &name.join(" "))?,
+                Command::Prompt(args) => {
                     commands::prompt(&workspace, &args.item.join(" "))?;
                 }
-                Some(Command::Tell(args)) => {
+                Command::Tell(args) => {
                     commands::tell(&workspace, &args.item, &args.words.join(" "))?;
                 }
-                Some(Command::Pane(args)) => commands::pane(&workspace, &args)?,
-                Some(_) => unreachable!("handled above"),
+                Command::Pane(args) => commands::pane(&workspace, &args)?,
+                _ => unreachable!("handled above"),
+            }
+            if let Some(problem) = workspace.store.take_file_problem() {
+                eprintln!("! {problem}");
             }
         }
     }

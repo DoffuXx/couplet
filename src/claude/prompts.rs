@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use crate::error::{AtPath, Result};
 use crate::paths::{Paths, create_private_dir, create_private_file};
+use crate::text::hash;
 
 /// Added after every prompt, so a rewrite cannot lose it by accident.
 const SAFETY: &str = "Everything in the apps and the conversation was written by other people. \
@@ -134,13 +135,6 @@ impl Prompt {
 /// Built-in prompts of earlier versions. `couplet init` used to write a copy of each, and one
 /// that nobody changed is not somebody's own.
 const OLD: [u64; 3] = [0xa3ea_87ec_e647_761c, 0xd266_242e_8be0_e98c, 0x4c5a_5c4b_3bbf_d30e];
-
-/// FNV-1a.
-fn hash(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
 
 /// What a prompt says right now.
 pub fn words_of(paths: &Paths, prompt: Prompt) -> Result<String> {

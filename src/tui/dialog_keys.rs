@@ -20,7 +20,6 @@ use super::picks::skill_line;
 use super::reports::RecapKey;
 use super::screen;
 use super::settings::SettingsDialog;
-use super::undo::Undo;
 use crate::clock::{self, Snooze};
 use crate::commands::standup_text;
 use crate::engine::Trigger;
@@ -151,6 +150,12 @@ impl App {
             }
             Dialog::Confirm(what) => match key.code {
                 KeyCode::Char('y') => self.do_confirmed(&what),
+                KeyCode::Char('k')
+                    if let Confirm::Forget(it) = &what
+                        && !it.files.is_empty() =>
+                {
+                    self.forget(it, false)
+                }
                 KeyCode::Char('n') => Ok(()),
                 _ => {
                     self.dialog = Some(Dialog::Confirm(what));
@@ -402,22 +407,7 @@ impl App {
             Confirm::Finish(_) | Confirm::OpenAgain(_) => self.finish_chosen(),
             Confirm::Mute(_) => self.mute(),
             Confirm::LearnStyle(..) => self.learn_style(),
-            Confirm::Forget(id, name) => {
-                if let Some(item) = self.workspace.store.item(*id)? {
-                    self.workspace.store.forget(&item)?;
-                    self.keep_steps(|step| !step.is_about(item.id));
-                    self.drop_from_tabs(item.id)?;
-                    // A question or its answer can hold words of any item.
-                    self.asked = None;
-                    self.kept_words.remove(&Purpose::Ask);
-                    self.save_words(Purpose::Ask, "");
-                    self.kept_words.remove(&Purpose::Wish(item.id));
-                    self.kept_words.remove(&Purpose::Tell(item.id));
-                    self.remember(Undo::Forgotten(name.clone()));
-                    self.say(format!("Deleted {name}"));
-                }
-                self.reload()
-            }
+            Confirm::Forget(what) => self.forget(what, true),
         }
     }
 

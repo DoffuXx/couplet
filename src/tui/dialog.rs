@@ -15,7 +15,7 @@ use crate::claude::Prompt;
 use crate::clock;
 use crate::config::{OpenIn, SessionMode};
 use crate::connector::OutgoingReply;
-use crate::inbox::Item;
+use crate::inbox::{Item, ItemFile};
 use crate::session::LaunchOptions;
 
 /// The dialog on top of the inbox.
@@ -65,6 +65,18 @@ impl Dialog {
     }
 }
 
+/// Items that are about to be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forget {
+    pub items: Vec<i64>,
+    /// What they are called in a sentence.
+    pub name: String,
+    /// Their titles, when it is more than one.
+    pub titles: Vec<String>,
+    /// Their Markdown files. They go too, unless the person keeps them.
+    pub files: Vec<ItemFile>,
+}
+
 /// What [`Dialog::Confirm`] asks about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirm {
@@ -76,8 +88,8 @@ pub enum Confirm {
     LearnStyle(usize, String),
     /// Bring this many finished items back at once.
     OpenAgain(usize),
-    /// Delete an item, with its number and its name, and everything about it.
-    Forget(i64, String),
+    /// Delete items for good.
+    Forget(Forget),
 }
 
 /// The commands to choose from.

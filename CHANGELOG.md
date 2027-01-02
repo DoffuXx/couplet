@@ -18,12 +18,17 @@ Six people tested Couplet, one after the other, and each of them changed it.
 - In `Q`, `Ctrl+p` and `Ctrl+n` go through earlier questions, and `Ctrl+y` copies the answer.
 - `?` marks each key that uses Claude with `✦`, and says what a check, a reply and a question usually take.
 - In `E`, `b` goes back to a built-in prompt, and shows it below yours. Your own one stays next to it as `NAME.md.old`.
+- `:forget` takes selected tasks, so a search and `V` clear a whole topic. `couplet forget --all jonas` does it in the shell.
+- `couplet export FOLDER` writes every task as Markdown, for the day you leave.
 - The title of the window says how many items need you. Over SSH, the bell rings where a notification would not arrive.
 - `Ctrl+z` goes to the shell, and `Ctrl+l` draws the screen again. Text fields know `Ctrl+k`, `Ctrl+←` and `Ctrl+→`.
 - `M` and `z` understand `next friday`.
 
 ### Changed
 
+- Markdown files have a mark at the top, so you can rename them and move them into other folders. They also say when a
+  tick was taken back, and the inbox says when one could not be written.
+- Before a file is deleted, the question names it, says when you wrote into it, and can keep it.
 - A check that failed shows at every window size, and the brief starts with the reason.
 - In the dialog of `F`, every letter starts the name of a new tab. What changes a tab is behind `→`.
 - The question before a reply is sent waits a moment, so that a double press of `Enter` sends nothing. `dd` finishes one
@@ -36,6 +41,9 @@ Six people tested Couplet, one after the other, and each of them changed it.
 
 ### Fixed
 
+- **With Markdown files on, a note of your own whose name starts with a number, such as `0001-interview.md`, could be
+  taken for a file of Couplet: it got new lines, and `couplet forget` could delete it.** Now only files that Couplet made
+  are touched. This was wrong in 0.5.0, where the files are off at first.
 - Opening a finished task again and then undoing that keeps the day on which it was finished.
 - After a reply was sent, `u` no longer says that it changed.
 - `7` without a seventh tab says so, and no longer asks where a task belongs.

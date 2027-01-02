@@ -144,7 +144,7 @@ impl App {
             self.say("Nothing to do again. u undoes, and this takes that back");
             return Ok(());
         };
-        let step = self.turn_back(step, "Done again")?;
+        let step = self.turn_back(step, "Redone")?;
         self.undo.extend(step);
         Ok(())
     }

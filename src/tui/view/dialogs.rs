@@ -19,7 +19,7 @@ use crate::tui::actions::HandOver;
 use crate::tui::app::{App, Tab};
 use crate::tui::apps::{AppsDialog, AppsRow};
 use crate::tui::dialog::{
-    CommandsDialog, Confirm, Dialog, FolderDialog, Page, Purpose, SendChoice, SendDialog,
+    CommandsDialog, Confirm, Dialog, FolderDialog, Forget, Page, Purpose, SendChoice, SendDialog,
     SessionDialog, SessionField, SnoozeDialog, TextDialog,
 };
 use crate::tui::dialog_keys::snooze_until;
@@ -364,18 +364,39 @@ fn confirm(theme: Theme, what: &Confirm, width: usize) -> Sheet {
             "They go back to the inbox. u takes that back while this window is open.",
             "open them again",
         ),
-        Confirm::Forget(_, name) => (
-            format!("Delete {name} for good?"),
-            "Its messages, its reply and its log go. Of what you posted, only time and place stay. \
-             Its Claude session stays in Claude Code. A check can bring back what is open in its app. `:mute` keeps it away.",
-            "delete it",
-        ),
+        Confirm::Forget(Forget { name, titles, files, .. }) => {
+            let own = if files.iter().any(|file| file.has_own_words) {
+                " with what you wrote into it"
+            } else {
+                ""
+            };
+            let lines = files
+                .iter()
+                .map(|file| format!("\nThis Markdown file goes too{own}: {}", file.path.display()));
+            let files = lines.collect::<Vec<_>>().concat();
+            let lines = titles.iter().map(|title| format!("· {}\n", title.trim()));
+            let titles = lines.collect::<Vec<_>>().concat();
+            (
+                format!("Delete {name} for good?"),
+                &*format!(
+                    "{titles}The messages, the reply and what was written down about it go. Of \
+                     replies that you sent, :sent keeps when and where, without the words. A \
+                     Claude session stays in Claude Code. A check can bring back what is open in \
+                     its app, and :mute keeps that away.{files}"
+                ),
+                "delete",
+            )
+        }
     };
+    let mut hints = vec![("y", does), ("n", "cancel"), ("Esc", "cancel")];
+    if matches!(what, Confirm::Forget(Forget { files, .. }) if !files.is_empty()) {
+        hints.insert(1, ("k", "delete, but keep the files"));
+    }
     Sheet {
         title,
         text: wrap(text, width, Vec::new(), theme.text()),
         pinned: Vec::new(),
-        hints: vec![("y", does), ("n", "cancel"), ("Esc", "cancel")],
+        hints,
         scroll: 0,
     }
 }
